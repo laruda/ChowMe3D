@@ -176,7 +176,7 @@ In short: **Blender for making, Chowme 3D for seeing.**
 
 ## Updates and quality
 
-Chowme 3D is actively developed and will keep receiving updates and quality improvements: stability and performance work, better format handling, rendering improvements, new inspection tools, accessibility and polish. Version 1.0.0 is the starting point, not the finish line.
+Chowme 3D is actively developed, and I have many ideas that I want to implement in this software. More updates are coming soon, with improvements to every area: stability, performance, format support, rendering quality, shading, lighting, tools, interface and overall polish. Every section of the application will continue to receive improvements. Version 1.0.0 is the starting point, not the finish line.
 
 Feedback, bug reports and feature requests are welcome. The goal is simple: a viewer that is fast, beautiful, dependable, and respectful of your time.
 
@@ -193,6 +193,10 @@ Chowme 3D is a passion project. If it saves you time or makes your 3D workflow b
 - **Sharing it** with artists, modders and developers who work with 3D assets.
 - **Reporting bugs and suggesting features** — real use cases shape the roadmap.
 - **Following [@CruelBoxDevs on X](https://x.com/CruelBoxDevs)** for updates.
+
+### Found a bug or a problem?
+
+Please report it! Open an issue on the GitHub Issues page and **include images or screenshots** that show the problem. If you can, also add the steps to reproduce it, the model or file format involved, your Windows version and your GPU model. Clear reports with pictures help me fix problems faster and improve the next updates.
 
 Thank you for using Chowme 3D.
 
