@@ -33,6 +33,7 @@ public sealed class SceneSettings
     // HDR environment and tone mapping
     public EnvironmentMap? Environment { get; set; }
     public float EnvironmentRotationDeg { get; set; }
+    public float EnvironmentBackground { get; set; } // 0 hides the HDR sky, 1 shows it as the viewport background
     public string Tonemap { get; set; } = "aces"; // "aces", "reinhard", "neutral", "agx"
     public float Contrast { get; set; } = 1.0f;
     public float Saturation { get; set; } = 1.0f;
@@ -57,6 +58,78 @@ public sealed class SceneSettings
     public float ToonHighlightSharpness { get; set; } = 48f; // anime specular exponent
     public float ToonLightMix { get; set; } = 1.0f;          // how much the key light color tints lit areas
     public float EmissiveBoost { get; set; } = 1.0f;         // emissive multiplier for stylized shading
+
+    // Cel / anime shading
+    public float AnimeTextureBrightness { get; set; } = 1.2f;
+    public float AnimeShadowSoftness { get; set; } = 0.5f;
+    public bool AnimeReceiveShadow { get; set; } = true;
+    public bool ShadowEdge { get; set; }
+    public float ShadowEdgeIntensity { get; set; } = 0.45f;
+    public float ShadowEdgeWidth { get; set; } = 1.0f;
+    public Vector3 ShadowEdgeColor { get; set; } = new(1.0f, 0.7098f, 0.4941f);
+    public bool ThreeShade { get; set; }
+    public float SecondShadeThreshold { get; set; } = 0.2f;
+    public Vector3 SecondShadeColor { get; set; } = new(0.72f, 0.55f, 0.62f);
+    public float SecondShadeSmooth { get; set; } = 0.05f;
+    public bool SoftGradient { get; set; }
+    public Vector3 SoftGradientColor { get; set; } = new(0.75f, 0.70f, 0.85f);
+    public float SoftGradientIntensity { get; set; } = 1.0f;
+    public float SoftGradientRange { get; set; } = 1.0f;
+    public float HairHighlightValue { get; set; }
+    public Vector3 HairColor { get; set; } = Vector3.One;
+    public Vector3 AnimeEmissiveColor { get; set; } = Vector3.One;
+    public float AnimeEmissiveIntensity { get; set; }
+    public float MetalIntensity { get; set; } = 1.0f;
+    public bool UseMetalRamp { get; set; } = true;
+    public bool SoftLight { get; set; } = true;
+    public float SoftLightHighlight { get; set; } = 0.5f;
+    public bool AnimeRimUseLightColor { get; set; }
+    public float AnimeAlphaValue { get; set; } = 1.0f;
+    public bool MatCapEnabled { get; set; } = true;
+    public float MatCapIntensity { get; set; } = 1.0f;
+    public float MatCapHue { get; set; }
+    public bool MatCapMultiply { get; set; }
+    public float MatCapShadowFade { get; set; }
+    public Vector3 MatCapColor { get; set; } = Vector3.One;
+    public bool Halftone { get; set; }
+    public int PatternType { get; set; } // 0 dots, 1 lines, 2 cross
+    public int PatternApply { get; set; } // 0 shadow, 1 second shadow, 2 all
+    public int PatternSource { get; set; } // 0 math, 1 texture
+    public int PatternSpace { get; set; } // 0 surface, 1 screen
+    public float PatternDensity { get; set; } = 64f;
+    public float PatternMinPx { get; set; } = 3f;
+    public float PatternScreenCells { get; set; } = 80f;
+    public float PatternRefDistance { get; set; } = 3f;
+    public float PatternDistanceScale { get; set; } = 1f;
+    public float PatternAngle { get; set; } = 45f;
+    public float PatternRangeStart { get; set; } = 0.05f;
+    public float PatternRangeEnd { get; set; } = 0.6f;
+    public float PatternSoftness { get; set; }
+    public Vector3 PatternColor { get; set; } = new(0.05f, 0.04f, 0.06f);
+    public float PatternStrength { get; set; } = 1f;
+    public float DissolveValue { get; set; }
+    public float StartDissolve { get; set; }
+    public float EndDissolve { get; set; } = 0.5f;
+    public float DissolveGlowSize { get; set; } = 0.05f;
+    public Vector3 DissolveColor { get; set; } = Vector3.One;
+    public bool FaceMode { get; set; }
+    public float FaceShadowUVScale { get; set; } = 1f;
+    public float FaceShadowUVOffsetX { get; set; }
+    public float FaceShadowUVOffsetY { get; set; }
+    public bool FlipUvFace { get; set; }
+    public bool Indicator { get; set; }
+    public float IndicatorStrength { get; set; }
+    public Vector3 IndicatorColor { get; set; } = Vector3.One;
+    public float IndicatorFresnelPower { get; set; } = 1f;
+    public bool GetHit { get; set; }
+    public float GetHitStrength { get; set; }
+    public Vector3 GetHitColor { get; set; } = Vector3.One;
+    public float GetHitFresnelPower { get; set; } = 1f;
+    public bool Upgrade { get; set; }
+    public float UpgradeActive { get; set; }
+    public Vector3 UpgradeColor { get; set; } = new(1f, 0.75f, 0.5f);
+    public float UpgradeIntensity { get; set; } = 5f;
+    public float UpgradeMinBrightness { get; set; } = 0.5f;
 
     // PBR shader tweaks
     public float ShadowStrength { get; set; } = 0.86f; // cast shadow strength (0..1)
@@ -92,6 +165,76 @@ public sealed class SceneSettings
         ShadowStrength = 0.86f;
         NormalStrength = 1.0f;
         SpecularScale = 1.0f;
+        AnimeTextureBrightness = 1.2f;
+        AnimeShadowSoftness = 0.5f;
+        AnimeReceiveShadow = true;
+        ShadowEdge = false;
+        ShadowEdgeIntensity = 0.45f;
+        ShadowEdgeWidth = 1.0f;
+        ShadowEdgeColor = new Vector3(1.0f, 0.7098f, 0.4941f);
+        ThreeShade = false;
+        SecondShadeThreshold = 0.2f;
+        SecondShadeColor = new Vector3(0.72f, 0.55f, 0.62f);
+        SecondShadeSmooth = 0.05f;
+        SoftGradient = false;
+        SoftGradientColor = new Vector3(0.75f, 0.70f, 0.85f);
+        SoftGradientIntensity = 1.0f;
+        SoftGradientRange = 1.0f;
+        HairHighlightValue = 0f;
+        HairColor = Vector3.One;
+        AnimeEmissiveColor = Vector3.One;
+        AnimeEmissiveIntensity = 0f;
+        MetalIntensity = 1.0f;
+        UseMetalRamp = true;
+        SoftLight = true;
+        SoftLightHighlight = 0.5f;
+        AnimeRimUseLightColor = false;
+        AnimeAlphaValue = 1.0f;
+        MatCapEnabled = true;
+        MatCapIntensity = 1.0f;
+        MatCapHue = 0f;
+        MatCapMultiply = false;
+        MatCapShadowFade = 0f;
+        MatCapColor = Vector3.One;
+        Halftone = false;
+        PatternType = 0;
+        PatternApply = 0;
+        PatternSource = 0;
+        PatternSpace = 0;
+        PatternDensity = 64f;
+        PatternMinPx = 3f;
+        PatternScreenCells = 80f;
+        PatternRefDistance = 3f;
+        PatternDistanceScale = 1f;
+        PatternAngle = 45f;
+        PatternRangeStart = 0.05f;
+        PatternRangeEnd = 0.6f;
+        PatternSoftness = 0f;
+        PatternColor = new Vector3(0.05f, 0.04f, 0.06f);
+        PatternStrength = 1f;
+        DissolveValue = 0f;
+        StartDissolve = 0f;
+        EndDissolve = 0.5f;
+        DissolveGlowSize = 0.05f;
+        DissolveColor = Vector3.One;
+        FaceMode = false;
+        FaceShadowUVScale = 1f;
+        FaceShadowUVOffsetX = 0f;
+        FaceShadowUVOffsetY = 0f;
+        FlipUvFace = false;
+        Indicator = false;
+        IndicatorStrength = 0f;
+        IndicatorColor = Vector3.One;
+        IndicatorFresnelPower = 1f;
+        GetHit = false;
+        GetHitStrength = 0f;
+        GetHitColor = Vector3.One;
+        GetHitFresnelPower = 1f;
+        Upgrade = false;
+        UpgradeActive = 0f;
+        UpgradeColor = new Vector3(1f, 0.75f, 0.5f);
+        UpgradeIntensity = 5f;
+        UpgradeMinBrightness = 0.5f;
     }
 
     /// <summary>Restores only the three lights (studio defaults). Environment, grading and background stay intact.</summary>
@@ -115,6 +258,7 @@ public sealed class SceneSettings
         Environment = null;
         EnvironmentIntensity = 0.90f;
         EnvironmentRotationDeg = 0f;
+        EnvironmentBackground = 0f;
         AmbientIntensity = 0.85f;
         AmbientSky = new Vector3(0.34f, 0.42f, 0.68f);
         AmbientGround = new Vector3(0.11f, 0.095f, 0.105f);

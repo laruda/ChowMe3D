@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chowme 3D — Your 3D models, instantly.</title>
+<meta name="description" content="A fast, native, offline 3D model viewer for Windows. Built for anime characters, game assets and everyday 3D files. Free and MIT licensed.">
+<link rel="icon" href="assets/logo.png" type="image/png">
+<script>
+  try { if (localStorage.getItem('chowme-lang') === 'es') document.documentElement.lang = 'es'; } catch (e) {}
+</script>
+<style>
+  :root{
+    --bg:#0e1018;
+    --bg-2:#131622;
+    --line:#262b3d;
+    --line-soft:#1d2130;
+    --text:#e7e8ef;
+    --muted:#9299b0;
+    --dim:#676e85;
+    --accent:#7c5cff;
+    --accent-hi:#957bff;
+    --accent-ink:#ffffff;
+    --mono:ui-monospace,"Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --max:1120px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.65;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:inherit;text-decoration:none}
+  a:hover{color:var(--accent-hi)}
+  img{display:block;max-width:100%}
+  .wrap{max-width:var(--max);margin:0 auto;padding:0 28px}
+  .mono{font-family:var(--mono)}
+
+  /* top bar */
+  header{
+    position:sticky;top:0;z-index:20;
+    background:rgba(14,16,24,.94);
+    border-bottom:1px solid var(--line-soft);
+    backdrop-filter:blur(8px);
+  }
+  .bar{display:flex;align-items:center;gap:24px;height:62px}
+  .brand{display:flex;align-items:center;gap:11px;font-weight:650;letter-spacing:-.02em;white-space:nowrap}
+  .brand img{width:28px;height:28px}
+  .brand span{font-size:15px}
+  .nav{display:flex;gap:22px;margin-left:12px;font-size:13.5px;color:var(--muted)}
+  .nav a:hover{color:var(--text)}
+  .spacer{flex:1}
+  .lang{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;font-family:var(--mono);font-size:11px}
+  .lang button{
+    background:transparent;border:0;color:var(--dim);
+    padding:5px 9px;cursor:pointer;font:inherit;letter-spacing:.04em;
+  }
+  .lang button.on{background:var(--accent);color:#fff}
+  .lang button:not(.on):hover{color:var(--text)}
+  .bar-cta{
+    font-family:var(--mono);font-size:11.5px;letter-spacing:.03em;
+    border:1px solid var(--line);border-radius:4px;padding:6px 11px;color:var(--text);white-space:nowrap;
+  }
+  .bar-cta:hover{border-color:var(--accent);color:var(--accent-hi)}
+
+  /* hero */
+  .hero{padding:76px 0 0}
+  .eyebrow{
+    font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;
+    color:var(--accent-hi);text-transform:uppercase;margin:0 0 22px;
+  }
+  h1{
+    font-size:clamp(38px,5.8vw,64px);line-height:1.08;letter-spacing:-.045em;
+    font-weight:680;margin:0 0 20px;max-width:780px;
+  }
+  .lead{font-size:18px;color:var(--muted);max-width:620px;margin:0 0 30px;line-height:1.6}
+  .actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+  .btn{
+    display:inline-flex;align-items:center;gap:9px;
+    font-size:14px;font-weight:600;padding:11px 18px;border-radius:4px;
+    border:1px solid transparent;cursor:pointer;transition:background .12s,border-color .12s,color .12s;
+  }
+  .btn-primary{background:var(--accent);color:var(--accent-ink)}
+  .btn-primary:hover{background:var(--accent-hi);color:#fff}
+  .btn-ghost{border-color:var(--line);color:var(--text)}
+  .btn-ghost:hover{border-color:var(--muted);color:var(--text)}
+  .btn svg{width:15px;height:15px;flex:none}
+  .note{
+    font-family:var(--mono);font-size:11.5px;color:var(--dim);
+    margin:18px 0 0;letter-spacing:.01em;
+  }
+
+  /* showcase */
+  .showcase{margin:52px 0 0}
+  .tabs{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--line);margin-bottom:14px}
+  .tab{
+    background:none;border:0;border-bottom:2px solid transparent;
+    font-family:var(--mono);font-size:12px;color:var(--dim);
+    padding:11px 18px 10px 0;margin-right:26px;cursor:pointer;letter-spacing:.02em;
+  }
+  .tab:hover{color:var(--text)}
+  .tab.on{color:var(--text);border-bottom-color:var(--accent)}
+  .tab .num{color:var(--accent-hi);margin-right:7px}
+  .frame{
+    background:var(--bg-2);border:1px solid var(--line);border-radius:5px;
+    overflow:hidden;cursor:zoom-in;position:relative;
+  }
+  .frame img{width:100%;height:auto}
+  .caption{
+    display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+    padding:11px 14px;border-top:1px solid var(--line);
+    font-family:var(--mono);font-size:11.5px;color:var(--muted);
+  }
+  .caption .hint{color:var(--dim)}
+
+  /* sections */
+  section{padding:78px 0;border-top:1px solid var(--line-soft);margin-top:78px}
+  .kicker{
+    font-family:var(--mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--dim);margin:0 0 10px;
+  }
+  h2{
+    font-size:clamp(25px,3.2vw,34px);letter-spacing:-.035em;font-weight:640;
+    line-height:1.2;margin:0 0 26px;
+  }
+  .formats{
+    display:flex;flex-wrap:wrap;gap:8px 6px;font-family:var(--mono);font-size:12.5px;color:var(--muted);
+  }
+  .formats span{padding:3px 7px;border:1px solid var(--line-soft);border-radius:3px;background:var(--bg-2)}
+
+  .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:38px}
+  .col h3{
+    font-size:15px;font-weight:620;margin:0 0 14px;letter-spacing:-.01em;
+    padding-bottom:11px;border-bottom:1px solid var(--line);
+  }
+  .col h3 .idx{font-family:var(--mono);font-size:11px;color:var(--accent-hi);margin-right:8px}
+  .col ul{list-style:none;margin:0;padding:0}
+  .col li{
+    position:relative;padding-left:15px;margin:0 0 13px;
+    font-size:14px;color:var(--muted);line-height:1.58;
+  }
+  .col li::before{
+    content:"";position:absolute;left:0;top:9px;width:5px;height:1px;background:var(--accent);
+  }
+  .col li strong{color:var(--text);font-weight:600}
+
+  /* why */
+  .why{max-width:760px}
+  .why blockquote{
+    margin:0;padding:2px 0 2px 24px;border-left:2px solid var(--accent);
+    font-size:19px;line-height:1.65;letter-spacing:-.012em;color:var(--text);
+  }
+  .why .sig{
+    font-family:var(--mono);font-size:12px;color:var(--dim);margin:20px 0 0 26px;
+  }
+  .why .after{color:var(--muted);font-size:15px;margin:24px 0 0 26px;max-width:660px}
+
+  /* specs */
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  tr{border-top:1px solid var(--line-soft)}
+  tr:last-child{border-bottom:1px solid var(--line-soft)}
+  th,td{text-align:left;padding:12px 14px 12px 0;vertical-align:top}
+  th{
+    width:190px;font-family:var(--mono);font-size:11.5px;font-weight:500;
+    letter-spacing:.06em;text-transform:uppercase;color:var(--dim);
+  }
+  td{color:var(--muted)}
+  td strong{color:var(--text);font-weight:600}
+
+  .compare{margin-top:36px;display:grid;grid-template-columns:1fr 1fr;gap:0 40px}
+  .cmp{padding:13px 0;border-top:1px solid var(--line-soft);font-size:13.5px;color:var(--muted)}
+  .cmp b{color:var(--text);font-weight:600;margin-right:8px}
+
+  /* closing */
+  .closing{padding:64px 0 72px;border-top:1px solid var(--line-soft);margin-top:78px}
+  .closing h2{margin-bottom:14px}
+  .closing p{color:var(--muted);max-width:620px;margin:0 0 26px}
+  .closing .actions{margin-bottom:0}
+  .closing .small-link{font-family:var(--mono);font-size:12px;color:var(--dim);margin-left:6px}
+  .closing .small-link:hover{color:var(--accent-hi)}
+
+  /* footer */
+  footer{border-top:1px solid var(--line);padding:30px 0 40px}
+  .foot{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+  .foot-brand{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+  .foot-brand img{width:22px;height:22px}
+  .foot-meta{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+  .foot-right{display:flex;align-items:center;gap:14px;margin-left:auto}
+  .stamp{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:4px;padding:5px 9px 5px 5px}
+  .stamp img{width:32px;height:32px;border-radius:2px}
+  .stamp div{font-family:var(--mono);font-size:10px;line-height:1.35;color:var(--muted);letter-spacing:.04em}
+  .stamp a{color:var(--dim)}
+  .stamp a:hover{color:var(--accent-hi)}
+
+  /* lightbox */
+  .lb{
+    position:fixed;inset:0;z-index:50;background:rgba(7,8,13,.94);
+    display:none;align-items:center;justify-content:center;padding:28px;cursor:zoom-out;
+  }
+  .lb.open{display:flex}
+  .lb img{max-width:100%;max-height:100%;border:1px solid var(--line)}
+
+  @media (max-width:900px){
+    .cols{grid-template-columns:1fr;gap:30px}
+    .compare{grid-template-columns:1fr}
+    .nav{display:none}
+  }
+  @media (max-width:600px){
+    .wrap{padding:0 18px}
+    .hero{padding-top:52px}
+    .bar{gap:12px}
+    .bar-cta{display:none}
+    section{margin-top:56px;padding:56px 0}
+    th{width:110px}
+    .foot-right{margin-left:0}
+  }
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top"><img src="assets/logo.png" alt=""><span>Chowme 3D</span></a>
+    <nav class="nav">
+      <a href="#formats" data-i18n="nav.formats">Formats</a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#why" data-i18n="nav.why">Why</a>
+      <a href="#details" data-i18n="nav.details">Details</a>
+    </nav>
+    <span class="spacer"></span>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" id="btn-en" class="on" data-lang="en">EN</button>
+      <button type="button" id="btn-es" data-lang="es">ES</button>
+    </div>
+    <a class="bar-cta" href="https://github.com/laruda/ChowMe3D/releases/latest" data-i18n="nav.release">Releases ↗</a>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap">
+    <div class="hero">
+      <p class="eyebrow">v1.0.0 &nbsp;·&nbsp; Windows 10 / 11 &nbsp;·&nbsp; MIT</p>
+      <h1 data-i18n="hero.title">Your 3D models, instantly.</h1>
+      <p class="lead" data-i18n="hero.lead">A fast, native, offline 3D model viewer for Windows — built for anime characters, game assets and everyday 3D files.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/laruda/ChowMe3D/releases/latest">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M2.5 11.5v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1"/></svg>
+          <span data-i18n="hero.download">Download for Windows</span>
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/laruda/ChowMe3D" data-i18n="hero.source">View source</a>
+      </div>
+      <p class="note" data-i18n="hero.note">No browser. No Electron. No account. No upload. No project file.</p>
+
+      <div class="showcase">
+        <div class="tabs" role="tablist">
+          <button class="tab on" type="button" data-shot="0" role="tab" aria-selected="true"><span class="num">01</span><span data-i18n="tab.anime">Anime shading</span></button>
+          <button class="tab" type="button" data-shot="1" role="tab" aria-selected="false"><span class="num">02</span><span data-i18n="tab.hdr">HDR environment</span></button>
+        </div>
+        <div class="frame" id="frame" title="Click to enlarge">
+          <img id="shot-img" src="assets/view-anime.png" alt="Chowme 3D showing an anime character with shading controls">
+        </div>
+        <div class="caption">
+          <span id="shot-cap" data-i18n="cap.anime">Ater_A.sample_Farm · shading and rim controls</span>
+          <span class="hint" data-i18n="cap.hint">click to view full size</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section id="formats">
+    <div class="wrap">
+      <p class="kicker" data-i18n="formats.kicker">One window</p>
+      <h2 data-i18n="formats.title">21 formats. Drag a file and it opens.</h2>
+      <div class="formats">
+        <span>.fbx</span><span>.glb</span><span>.gltf</span><span>.vrm</span><span>.pmx</span>
+        <span>.obj</span><span>.stl</span><span>.ply</span><span>.dae</span><span>.3ds</span>
+        <span>.3mf</span><span>.usd</span><span>.usda</span><span>.usdc</span><span>.usdz</span>
+        <span>.md2</span><span>.md3</span><span>.md5mesh</span><span>.wrl</span><span>.vrml</span><span>.x</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <p class="kicker" data-i18n="feat.kicker">What is in there</p>
+      <h2 data-i18n="feat.title">Built for looking at models, not building scenes in them.</h2>
+      <div class="cols">
+        <div class="col">
+          <h3><span class="idx">01</span><span data-i18n="feat.a.title">Open and inspect</span></h3>
+          <ul>
+            <li data-i18n="feat.a.1"><strong>Drag and drop</strong> files or whole folders, plus a recent files list and hierarchy panel with per-node visibility.</li>
+            <li data-i18n="feat.a.2"><strong>Animations</strong> with play, pause, frame stepping, looping and an FPS cap. <strong>Shape keys</strong> deform the model live with sliders.</li>
+            <li data-i18n="feat.a.3"><strong>Stats window</strong> with model info and VRM metadata: authors, license, allowed usage, humanoid bones, MToon materials.</li>
+            <li data-i18n="feat.a.4"><strong>Face orientation</strong> overlay (blue front, red back), wireframe, ruler in cm or ft, and side-by-side compare mode with synced cameras.</li>
+          </ul>
+        </div>
+        <div class="col">
+          <h3><span class="idx">02</span><span data-i18n="feat.b.title">Look and render</span></h3>
+          <ul>
+            <li data-i18n="feat.b.1"><strong>PBR, Toon and Anime</strong> shading with outlines, plus VRM MToon support and double-sided rendering for flipped normals.</li>
+            <li data-i18n="feat.b.2"><strong>Shader tweaks:</strong> toon cutoff, softness, shadow multiplier, rim light, highlight band, outline width, shade tint and emissive boost.</li>
+            <li data-i18n="feat.b.3"><strong>Lighting presets</strong> (Studio, Sunset, Ocean, Night; Unity, Unreal, Godot looks) and editable key, fill and rim lights.</li>
+            <li data-i18n="feat.b.4"><strong>HDR / EXR environments</strong>, ACES / Reinhard / Khronos Neutral / AgX tone mapping, bloom, vignette, chromatic aberration, grain and sharpening.</li>
+          </ul>
+        </div>
+        <div class="col">
+          <h3><span class="idx">03</span><span data-i18n="feat.c.title">Make it yours</span></h3>
+          <ul>
+            <li data-i18n="feat.c.1"><strong>13 themes</strong>: Default, Light, Darkness, Ocean, Sakura, Forest, Sunset, Nord, Dracula, Matrix, Mocha, Lavender and Cyberpunk.</li>
+            <li data-i18n="feat.c.2"><strong>Custom background image</strong> behind the panels and toolbar.</li>
+            <li data-i18n="feat.c.3"><strong>Remappable shortcuts</strong>, grouped by category in one place.</li>
+            <li data-i18n="feat.c.4"><strong>English and Spanish UI</strong>, switched from the title bar with one click.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="why">
+    <div class="wrap why">
+      <p class="kicker" data-i18n="why.kicker">Why it exists</p>
+      <blockquote data-i18n="why.quote">I searched the internet for a 3D viewer that could do what I actually wanted and needed — and I never found one. I wanted to open anime models without jumping through hoops, preview animations from assets I had bought without importing them into Unity and waiting for shaders to compile. So I built the tool I always needed.</blockquote>
+      <p class="sig">— Richard A. Nuñez V.</p>
+      <p class="after" data-i18n="why.after">You bought a 3D asset, downloaded a VRM avatar, or exported a character from Blender. You just want to see it — properly, quickly, now. That is what Chowme 3D is for. Version 1.0.0 is the starting point, not the finish line.</p>
+    </div>
+  </section>
+
+  <section id="details">
+    <div class="wrap">
+      <p class="kicker" data-i18n="det.kicker">Under the hood</p>
+      <h2 data-i18n="det.title">Native Windows, no wrappers.</h2>
+      <table>
+        <tbody>
+          <tr><th data-i18n="det.t1">Application</th><td data-i18n="det.d1"><strong>C# / .NET 10 / WPF</strong> on Windows x64</td></tr>
+          <tr><th data-i18n="det.t2">Graphics</th><td data-i18n="det.d2"><strong>Direct3D 11</strong> through Veldrid 4.9, created directly on the native viewport window</td></tr>
+          <tr><th data-i18n="det.t3">Shaders</th><td data-i18n="det.d3">Custom <strong>HLSL</strong> compiled at runtime: PBR metallic-roughness, toon/anime with outlines, shadow maps, HDR lighting, post-processing and overlays</td></tr>
+          <tr><th data-i18n="det.t4">Loaders</th><td data-i18n="det.d4">AssimpNetter 6.0.6 plus custom loaders for <strong>VRM, PMX, VRML, OpenUSD</strong> and glTF content</td></tr>
+          <tr><th data-i18n="det.t5">Install</th><td data-i18n="det.d5">Self-contained publish + Inno Setup. Per-user, <strong>no administrator rights</strong>, no runtime to install</td></tr>
+          <tr><th data-i18n="det.t6">Minimum</th><td data-i18n="det.d6">Windows 10 1809+ or 11 x64, dual-core CPU, 4 GB RAM, DX11 Shader Model 5.0 GPU, ~200 MB free</td></tr>
+          <tr><th data-i18n="det.t7">Note</th><td data-i18n="det.d7">No native Linux or macOS build yet. It is an ambition for later, not a 1.0.0 feature.</td></tr>
+        </tbody>
+      </table>
+
+      <div class="compare">
+        <div class="cmp"><b>Blender</b><span data-i18n="cmp.blender">Full DCC. Chowme 3D opens the file instantly, with no project setup.</span></div>
+        <div class="cmp"><b>MeshLab</b><span data-i18n="cmp.meshlab">Geometry and cleanup. Chowme 3D focuses on how the model looks.</span></div>
+        <div class="cmp"><b>Web viewers</b><span data-i18n="cmp.web">Browser and often uploads. Chowme 3D is native, offline and private.</span></div>
+        <div class="cmp"><b>Unity / Unreal</b><span data-i18n="cmp.engines">For making games. No import or shader compile just to take a look.</span></div>
+      </div>
+      <p class="note" style="margin-top:22px;color:var(--text)" data-i18n="det.line">Blender for making, Chowme 3D for seeing.</p>
+    </div>
+  </section>
+
+  <div class="wrap closing">
+    <p class="kicker" data-i18n="close.kicker">Free &amp; MIT</p>
+    <h2 data-i18n="close.title">Open source, no strings attached.</h2>
+    <p data-i18n="close.text">Chowme 3D is free under the MIT license. Feedback, bug reports and feature requests are welcome — screenshots with a bug report help a lot. If it saves you time, starring the repo or sharing it with someone who works with 3D assets is appreciated.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/laruda/ChowMe3D/releases/latest">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M2.5 11.5v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1"/></svg>
+        <span data-i18n="hero.download">Download for Windows</span>
+      </a>
+      <a class="small-link" href="https://github.com/laruda/ChowMe3D/issues" data-i18n="close.issues">Report a bug ↗</a>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="foot-brand" href="#top"><img src="assets/logo.png" alt=""><span>Chowme 3D</span></a>
+    <span class="foot-meta" data-i18n="foot.meta">v1.0.0 · MIT License · by Richard A. Nuñez V.</span>
+    <div class="foot-right">
+      <a class="foot-meta" href="https://x.com/CruelBoxDevs">@CruelBoxDevs ↗</a>
+      <a class="stamp" href="https://x.com/CruelBoxDevs" title="CruelBox Devs">
+        <img src="assets/cruelbox.png" alt="CruelBox Devs">
+        <div>CRUEL BOX<br>DEVS · X</div>
+      </a>
+    </div>
+  </div>
+</footer>
+
+<div class="lb" id="lb"><img id="lb-img" src="" alt=""></div>
+
+<script>
+const I18N = {
+  en: {
+    "nav.formats":"Formats","nav.features":"Features","nav.why":"Why","nav.details":"Details","nav.release":"Releases ↗",
+    "hero.title":"Your 3D models, instantly.",
+    "hero.lead":"A fast, native, offline 3D model viewer for Windows — built for anime characters, game assets and everyday 3D files.",
+    "hero.download":"Download for Windows","hero.source":"View source",
+    "hero.note":"No browser. No Electron. No account. No upload. No project file.",
+    "tab.anime":"Anime shading","tab.hdr":"HDR environment",
+    "cap.anime":"Ater_A.sample_Farm · shading and rim controls","cap.hdr":"dutch_ship_large_02_4k · HDR environment and lighting",
+    "cap.hint":"click to view full size",
+    "formats.kicker":"One window","formats.title":"21 formats. Drag a file and it opens.",
+    "feat.kicker":"What is in there","feat.title":"Built for looking at models, not building scenes in them.",
+    "feat.a.title":"Open and inspect",
+    "feat.a.1":"<strong>Drag and drop</strong> files or whole folders, plus a recent files list and hierarchy panel with per-node visibility.",
+    "feat.a.2":"<strong>Animations</strong> with play, pause, frame stepping, looping and an FPS cap. <strong>Shape keys</strong> deform the model live with sliders.",
+    "feat.a.3":"<strong>Stats window</strong> with model info and VRM metadata: authors, license, allowed usage, humanoid bones, MToon materials.",
+    "feat.a.4":"<strong>Face orientation</strong> overlay (blue front, red back), wireframe, ruler in cm or ft, and side-by-side compare mode with synced cameras.",
+    "feat.b.title":"Look and render",
+    "feat.b.1":"<strong>PBR, Toon and Anime</strong> shading with outlines, plus VRM MToon support and double-sided rendering for flipped normals.",
+    "feat.b.2":"<strong>Shader tweaks:</strong> toon cutoff, softness, shadow multiplier, rim light, highlight band, outline width, shade tint and emissive boost.",
+    "feat.b.3":"<strong>Lighting presets</strong> (Studio, Sunset, Ocean, Night; Unity, Unreal, Godot looks) and editable key, fill and rim lights.",
+    "feat.b.4":"<strong>HDR / EXR environments</strong>, ACES / Reinhard / Khronos Neutral / AgX tone mapping, bloom, vignette, chromatic aberration, grain and sharpening.",
+    "feat.c.title":"Make it yours",
+    "feat.c.1":"<strong>13 themes</strong>: Default, Light, Darkness, Ocean, Sakura, Forest, Sunset, Nord, Dracula, Matrix, Mocha, Lavender and Cyberpunk.",
+    "feat.c.2":"<strong>Custom background image</strong> behind the panels and toolbar.",
+    "feat.c.3":"<strong>Remappable shortcuts</strong>, grouped by category in one place.",
+    "feat.c.4":"<strong>English and Spanish UI</strong>, switched from the title bar with one click.",
+    "why.kicker":"Why it exists",
+    "why.quote":"I searched the internet for a 3D viewer that could do what I actually wanted and needed — and I never found one. I wanted to open anime models without jumping through hoops, preview animations from assets I had bought without importing them into Unity and waiting for shaders to compile. So I built the tool I always needed.",
+    "why.after":"You bought a 3D asset, downloaded a VRM avatar, or exported a character from Blender. You just want to see it — properly, quickly, now. That is what Chowme 3D is for. Version 1.0.0 is the starting point, not the finish line.",
+    "det.kicker":"Under the hood","det.title":"Native Windows, no wrappers.",
+    "det.t1":"Application","det.d1":"<strong>C# / .NET 10 / WPF</strong> on Windows x64",
+    "det.t2":"Graphics","det.d2":"<strong>Direct3D 11</strong> through Veldrid 4.9, created directly on the native viewport window",
+    "det.t3":"Shaders","det.d3":"Custom <strong>HLSL</strong> compiled at runtime: PBR metallic-roughness, toon/anime with outlines, shadow maps, HDR lighting, post-processing and overlays",
+    "det.t4":"Loaders","det.d4":"AssimpNetter 6.0.6 plus custom loaders for <strong>VRM, PMX, VRML, OpenUSD</strong> and glTF content",
+    "det.t5":"Install","det.d5":"Self-contained publish + Inno Setup. Per-user, <strong>no administrator rights</strong>, no runtime to install",
+    "det.t6":"Minimum","det.d6":"Windows 10 1809+ or 11 x64, dual-core CPU, 4 GB RAM, DX11 Shader Model 5.0 GPU, ~200 MB free",
+    "det.t7":"Note","det.d7":"No native Linux or macOS build yet. It is an ambition for later, not a 1.0.0 feature.",
+    "cmp.blender":"Full DCC. Chowme 3D opens the file instantly, with no project setup.",
+    "cmp.meshlab":"Geometry and cleanup. Chowme 3D focuses on how the model looks.",
+    "cmp.web":"Browser and often uploads. Chowme 3D is native, offline and private.",
+    "cmp.engines":"For making games. No import or shader compile just to take a look.",
+    "det.line":"Blender for making, Chowme 3D for seeing.",
+    "close.kicker":"Free & MIT","close.title":"Open source, no strings attached.",
+    "close.text":"Chowme 3D is free under the MIT license. Feedback, bug reports and feature requests are welcome — screenshots with a bug report help a lot. If it saves you time, starring the repo or sharing it with someone who works with 3D assets is appreciated.",
+    "close.issues":"Report a bug ↗",
+    "foot.meta":"v1.0.0 · MIT License · by Richard A. Nuñez V.",
+    "page.title":"Chowme 3D — Your 3D models, instantly.",
+    "shot.alt.a":"Chowme 3D showing an anime character with shading controls",
+    "shot.alt.b":"Chowme 3D showing a ship model with HDR environment lighting"
+  },
+  es: {
+    "nav.formats":"Formatos","nav.features":"Qué hace","nav.why":"Por qué","nav.details":"Detalles","nav.release":"Releases ↗",
+    "hero.title":"Tus modelos 3D, al instante.",
+    "hero.lead":"Un visor de modelos 3D nativo, rápido y sin conexión para Windows. Hecho para personajes de anime, assets de juegos y archivos 3D de todos los días.",
+    "hero.download":"Descargar para Windows","hero.source":"Ver el código",
+    "hero.note":"Sin navegador. Sin Electron. Sin cuenta. Sin subir archivos. Sin archivo de proyecto.",
+    "tab.anime":"Sombreado anime","tab.hdr":"Entorno HDR",
+    "cap.anime":"Ater_A.sample_Farm · controles de sombreado y luz de borde","cap.hdr":"dutch_ship_large_02_4k · entorno HDR e iluminación",
+    "cap.hint":"clic para ver a tamaño completo",
+    "formats.kicker":"Una sola ventana","formats.title":"21 formatos. Arrastres el archivo y se abre.",
+    "feat.kicker":"Lo que trae","feat.title":"Hecho para ver modelos, no para armar escenas dentro.",
+    "feat.a.title":"Abrir e inspeccionar",
+    "feat.a.1":"<strong>Arrastrar y soltar</strong> archivos o carpetas enteras, lista de archivos recientes y panel de jerarquía con visibilidad por nodo.",
+    "feat.a.2":"<strong>Animaciones</strong> con reproducción, pausa, avance cuadro a cuadro, bucle y límite de FPS. Los <strong>shape keys</strong> deforman el modelo en vivo con deslizadores.",
+    "feat.a.3":"<strong>Ventana de estadísticas</strong> con datos del modelo y metadatos VRM: autores, licencia, uso permitido, huesos humanoides y materiales MToon.",
+    "feat.a.4":"<strong>Orientación de caras</strong> (azul delantera, rojo trasera), wireframe, regla en cm o pies y modo comparar lado a lado con cámaras sincronizadas.",
+    "feat.b.title":"Ver y renderizar",
+    "feat.b.1":"<strong>PBR, Toon y Anime</strong> con contornos, soporte de MToon para VRM y renderizado de doble cara para normales invertidas.",
+    "feat.b.2":"<strong>Ajustes de shader:</strong> corte toon, suavidad, multiplicador de sombra, luz de borde, banda de brillo, grosor del contorno, tinte de sombra y emisivo.",
+    "feat.b.3":"<strong>Preajustes de luz</strong> (Studio, Sunset, Ocean, Night; looks de Unity, Unreal y Godot) y luces key, fill y rim editables.",
+    "feat.b.4":"<strong>Entornos HDR / EXR</strong>, tone mapping ACES / Reinhard / Khronos Neutral / AgX, bloom, viñeta, aberración cromática, grano y nitidez.",
+    "feat.c.title":"A tu manera",
+    "feat.c.1":"<strong>13 temas</strong>: Default, Light, Darkness, Ocean, Sakura, Forest, Sunset, Nord, Dracula, Matrix, Mocha, Lavender y Cyberpunk.",
+    "feat.c.2":"<strong>Imagen de fondo personalizada</strong> detrás de los paneles y la barra de herramientas.",
+    "feat.c.3":"<strong>Atajos de teclado reasignables</strong>, agrupados por categoría en un solo lugar.",
+    "feat.c.4":"<strong>Interfaz en inglés y español</strong>, se cambia desde la barra de título con un clic.",
+    "why.kicker":"Por qué existe",
+    "why.quote":"Busqué en internet un visor 3D que hiciera lo que yo realmente quería y necesitaba, y nunca lo encontré. Quería abrir modelos de anime sin dar rodeos, previsualizar animaciones de assets que había comprado sin importarlos a Unity ni esperar a que compilaran los shaders. Así que hice la herramienta que siempre me faltó.",
+    "why.after":"Compraste un asset 3D, descargaste un avatar VRM o exportaste un personaje desde Blender. Solo quieres verlo — bien, rápido y ya. Para eso está Chowme 3D. La versión 1.0.0 es el punto de partida, no la meta.",
+    "det.kicker":"Por dentro","det.title":"Windows nativo, sin envoltorios.",
+    "det.t1":"Aplicación","det.d1":"<strong>C# / .NET 10 / WPF</strong> en Windows x64",
+    "det.t2":"Gráficos","det.d2":"<strong>Direct3D 11</strong> a través de Veldrid 4.9, creado directamente sobre la ventana nativa del viewport",
+    "det.t3":"Shaders","det.d3":"<strong>HLSL</strong> propios compilados en tiempo de ejecución: PBR metallic-roughness, toon/anime con contornos, mapas de sombra, luz HDR, post-procesado y overlays",
+    "det.t4":"Cargadores","det.d4":"AssimpNetter 6.0.6 más cargadores propios para <strong>VRM, PMX, VRML, OpenUSD</strong> y contenido glTF",
+    "det.t5":"Instalación","det.d5":"Publicación autocontenida + Inno Setup. Por usuario, <strong>sin permisos de administrador</strong> y sin instalar runtime",
+    "det.t6":"Mínimo","det.d6":"Windows 10 1809+ u 11 x64, CPU dual-core, 4 GB RAM, GPU DX11 Shader Model 5.0, ~200 MB libres",
+    "det.t7":"Nota","det.d7":"Todavía no hay versión nativa para Linux ni macOS. Es una ambición para más adelante, no una función de la 1.0.0.",
+    "cmp.blender":"Suite completa. Chowme 3D abre el archivo al instante, sin configurar proyecto.",
+    "cmp.meshlab":"Geometría y limpieza. Chowme 3D se centra en cómo se ve el modelo.",
+    "cmp.web":"Navegador y, a menudo, subir archivos. Chowme 3D es nativo, offline y privado.",
+    "cmp.engines":"Para hacer juegos. Sin importar ni compilar shaders solo para echar un vistazo.",
+    "det.line":"Blender para crear, Chowme 3D para ver.",
+    "close.kicker":"Gratis y MIT","close.title":"Código abierto, sin letra pequeña.",
+    "close.text":"Chowme 3D es gratis bajo licencia MIT. Los comentarios, reportes de errores y sugerencias son bienvenidos — adjuntar capturas al reportar un fallo ayuda mucho. Si te ahorra tiempo, dar una estrella al repo o compartirlo con alguien que trabaje con assets 3D se agradece.",
+    "close.issues":"Reportar un error ↗",
+    "foot.meta":"v1.0.0 · Licencia MIT · por Richard A. Nuñez V.",
+    "page.title":"Chowme 3D — Tus modelos 3D, al instante.",
+    "shot.alt.a":"Chowme 3D mostrando un personaje de anime con los controles de sombreado",
+    "shot.alt.b":"Chowme 3D mostrando un barco con iluminación de entorno HDR"
+  }
+};
+
+const SHOTS = [
+  {src:"assets/view-anime.png", cap:"cap.anime", alt:"shot.alt.a"},
+  {src:"assets/view-ship.png",  cap:"cap.hdr",   alt:"shot.alt.b"}
+];
+
+let lang = "en";
+try { if (localStorage.getItem("chowme-lang") === "es") lang = "es"; } catch (e) {}
+
+function applyLang(next){
+  lang = next;
+  const dict = I18N[lang];
+  document.documentElement.lang = lang;
+  document.title = dict["page.title"];
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const v = dict[el.getAttribute("data-i18n")];
+    if (v === undefined) return;
+    if (v.indexOf("<") !== -1) el.innerHTML = v; else el.textContent = v;
+  });
+  document.getElementById("btn-en").classList.toggle("on", lang === "en");
+  document.getElementById("btn-es").classList.toggle("on", lang === "es");
+  document.getElementById("shot-cap").textContent = dict[SHOTS[current].cap];
+  document.getElementById("shot-img").alt = dict[SHOTS[current].alt];
+  try { localStorage.setItem("chowme-lang", lang); } catch (e) {}
+}
+
+let current = 0;
+function selectShot(i){
+  current = i;
+  document.getElementById("shot-img").src = SHOTS[i].src;
+  document.getElementById("shot-img").alt = I18N[lang][SHOTS[i].alt];
+  document.getElementById("shot-cap").textContent = I18N[lang][SHOTS[i].cap];
+  document.querySelectorAll(".tab").forEach((t, idx) => {
+    t.classList.toggle("on", idx === i);
+    t.setAttribute("aria-selected", idx === i ? "true" : "false");
+  });
+}
+
+document.getElementById("btn-en").addEventListener("click", () => applyLang("en"));
+document.getElementById("btn-es").addEventListener("click", () => applyLang("es"));
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => selectShot(+t.dataset.shot)));
+
+const lb = document.getElementById("lb"), lbImg = document.getElementById("lb-img");
+document.getElementById("frame").addEventListener("click", () => {
+  lbImg.src = SHOTS[current].src;
+  lbImg.alt = I18N[lang][SHOTS[current].alt];
+  lb.classList.add("open");
+});
+lb.addEventListener("click", () => lb.classList.remove("open"));
+document.addEventListener("keydown", e => { if (e.key === "Escape") lb.classList.remove("open"); });
+
+applyLang(lang);
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,6 +39,8 @@ public partial class EffectsWindow : Window
     private readonly SceneSettings _settings;
     private readonly Action _onChanged;
     private string _currentTab = "post";
+    private readonly Dictionary<string, bool> _collapsedGroups = new();
+    private CollapsibleSection? _activeGroup;
 
     public EffectsWindow(SceneSettings settings, Action onChanged)
     {
@@ -106,6 +108,7 @@ public partial class EffectsWindow : Window
 
     private void BuildPostTab()
     {
+        _activeGroup = null;
         AddSectionHeader("insp.scene.grading");
         AddSegment("insp.scene.tonemap", new[]
         {
@@ -113,7 +116,13 @@ public partial class EffectsWindow : Window
             ("reinhard", "insp.scene.tonemap.reinhard"),
             ("neutral", "insp.scene.tonemap.neutral"),
             ("agx", "insp.scene.tonemap.agx")
-        }, () => _settings.Tonemap, v => _settings.Tonemap = v);
+        }, () => _settings.Tonemap, v => _settings.Tonemap = v, new Dictionary<string, string>
+        {
+            ["aces"] = "insp.scene.tonemap.aces.tip",
+            ["reinhard"] = "insp.scene.tonemap.reinhard.tip",
+            ["neutral"] = "insp.scene.tonemap.neutral.tip",
+            ["agx"] = "insp.scene.tonemap.agx.tip"
+        });
         AddSlider("insp.scene.exposure", 0.4, 2.0, _settings.Exposure, "0.00", v => _settings.Exposure = (float)v);
         AddSlider("insp.scene.contrast", 0.5, 1.5, _settings.Contrast, "0.00", v => _settings.Contrast = (float)v);
         AddSlider("insp.scene.saturation", 0.0, 1.5, _settings.Saturation, "0.00", v => _settings.Saturation = (float)v);
@@ -140,6 +149,7 @@ public partial class EffectsWindow : Window
 
     private void BuildShadersTab()
     {
+        _activeGroup = null;
         AddSectionHeader("fx.shaders.mode");
         AddSegment("fx.shaders.mode", new[]
         {
@@ -158,7 +168,7 @@ public partial class EffectsWindow : Window
         bool anime = _settings.Shading == "anime";
 
         // Shadow strength and normal map strength are used by every shading mode.
-        AddSectionHeader("fx.shaders.section.common");
+        AddSectionHeader("fx.shaders.section.common", anime);
         AddSlider("fx.shaders.shadowstrength", 0, 1, _settings.ShadowStrength, "0.00", v => _settings.ShadowStrength = (float)v);
         AddSlider("fx.shaders.normalstrength", 0, 2, _settings.NormalStrength, "0.00", v => _settings.NormalStrength = (float)v);
 
@@ -169,7 +179,7 @@ public partial class EffectsWindow : Window
         }
         else
         {
-            AddSectionHeader("fx.shaders.section.toon");
+            AddSectionHeader("fx.shaders.section.toon", anime);
             AddSlider("insp.model.tweaks.cutoff", -0.5, 0.5, _settings.ToonCutoff, "+0.00;-0.00;0.00", v => _settings.ToonCutoff = (float)v);
             AddSlider("insp.model.tweaks.softness", 0, 1, _settings.ToonSoftness, "0.00", v => _settings.ToonSoftness = (float)v);
             AddSlider("insp.model.tweaks.shadow", 0, 1.5, _settings.ToonShadow, "0.00", v => _settings.ToonShadow = (float)v);
@@ -195,6 +205,94 @@ public partial class EffectsWindow : Window
             }
         }
 
+        if (anime)
+        {
+            AddSectionHeader("fx.shaders.section.anime", true);
+            AddSlider("fx.shaders.animetexbright", 0, 3, _settings.AnimeTextureBrightness, "0.00", v => _settings.AnimeTextureBrightness = (float)v);
+            AddSlider("fx.shaders.shadowsoftness", 0, 1, _settings.AnimeShadowSoftness, "0.00", v => _settings.AnimeShadowSoftness = (float)v);
+            AddCheck("fx.shaders.receiveshadow", _settings.AnimeReceiveShadow, v => _settings.AnimeReceiveShadow = v);
+            AddCheck("fx.shaders.shadowedge", _settings.ShadowEdge, v => _settings.ShadowEdge = v, true);
+            if (_settings.ShadowEdge)
+            {
+                AddSlider("fx.shaders.shadowedge.intensity", 0, 2, _settings.ShadowEdgeIntensity, "0.00", v => _settings.ShadowEdgeIntensity = (float)v);
+                AddSlider("fx.shaders.shadowedge.width", 0, 4, _settings.ShadowEdgeWidth, "0.00", v => _settings.ShadowEdgeWidth = (float)v);
+                AddColorRow("fx.shaders.shadowedge.color", RimPalette, () => _settings.ShadowEdgeColor, v => _settings.ShadowEdgeColor = v);
+            }
+            AddCheck("fx.shaders.threeshade", _settings.ThreeShade, v => _settings.ThreeShade = v, true);
+            if (_settings.ThreeShade)
+            {
+                AddSlider("fx.shaders.secondshade", -1, 1, _settings.SecondShadeThreshold, "0.00", v => _settings.SecondShadeThreshold = (float)v);
+                AddSlider("fx.shaders.secondshade.smooth", 0, 1, _settings.SecondShadeSmooth, "0.00", v => _settings.SecondShadeSmooth = (float)v);
+                AddColorRow("fx.shaders.secondshade.color", ShadePalette, () => _settings.SecondShadeColor, v => _settings.SecondShadeColor = v);
+            }
+            AddCheck("fx.shaders.softgradient", _settings.SoftGradient, v => _settings.SoftGradient = v, true);
+            if (_settings.SoftGradient)
+            {
+                AddSlider("fx.shaders.softgradient.intensity", 0, 3, _settings.SoftGradientIntensity, "0.00", v => _settings.SoftGradientIntensity = (float)v);
+                AddSlider("fx.shaders.softgradient.range", 0, 3, _settings.SoftGradientRange, "0.00", v => _settings.SoftGradientRange = (float)v);
+                AddColorRow("fx.shaders.softgradient.color", ShadePalette, () => _settings.SoftGradientColor, v => _settings.SoftGradientColor = v);
+            }
+            AddSlider("fx.shaders.hairhighlight", 0, 1, _settings.HairHighlightValue, "0.00", v => _settings.HairHighlightValue = (float)v);
+            AddColorRow("fx.shaders.haircolor", HighlightPalette, () => _settings.HairColor, v => _settings.HairColor = v);
+            AddSlider("fx.shaders.animeemissive", 0, 4, _settings.AnimeEmissiveIntensity, "0.00", v => _settings.AnimeEmissiveIntensity = (float)v);
+            AddColorRow("fx.shaders.animeemissive.color", HighlightPalette, () => _settings.AnimeEmissiveColor, v => _settings.AnimeEmissiveColor = v);
+            AddSlider("fx.shaders.metalintensity", 0, 2, _settings.MetalIntensity, "0.00", v => _settings.MetalIntensity = (float)v);
+            AddCheck("fx.shaders.metalramp", _settings.UseMetalRamp, v => _settings.UseMetalRamp = v);
+            AddCheck("fx.shaders.softlight", _settings.SoftLight, v => _settings.SoftLight = v, true);
+            if (_settings.SoftLight)
+                AddSlider("fx.shaders.softlight.highlight", 0, 1, _settings.SoftLightHighlight, "0.00", v => _settings.SoftLightHighlight = (float)v);
+            AddCheck("fx.shaders.rimlightcolor", _settings.AnimeRimUseLightColor, v => _settings.AnimeRimUseLightColor = v);
+            AddSlider("fx.shaders.animealpha", 0, 1, _settings.AnimeAlphaValue, "0.00", v => _settings.AnimeAlphaValue = (float)v);
+
+            AddSectionHeader("fx.shaders.section.matcap", true);
+            AddCheck("fx.shaders.matcap.enabled", _settings.MatCapEnabled, v => _settings.MatCapEnabled = v, true);
+            if (_settings.MatCapEnabled)
+            {
+                AddSlider("fx.shaders.matcap.intensity", 0, 3, _settings.MatCapIntensity, "0.00", v => _settings.MatCapIntensity = (float)v);
+                AddSlider("fx.shaders.matcap.hue", 0, 1, _settings.MatCapHue, "0.00", v => _settings.MatCapHue = (float)v);
+                AddSlider("fx.shaders.matcap.shadowfade", 0, 1, _settings.MatCapShadowFade, "0.00", v => _settings.MatCapShadowFade = (float)v);
+                AddCheck("fx.shaders.matcap.multiply", _settings.MatCapMultiply, v => _settings.MatCapMultiply = v);
+                AddColorRow("fx.shaders.matcap.color", RimPalette, () => _settings.MatCapColor, v => _settings.MatCapColor = v);
+            }
+
+            AddSectionHeader("fx.shaders.section.halftone", true);
+            AddCheck("fx.shaders.halftone.enabled", _settings.Halftone, v => _settings.Halftone = v, true);
+            if (_settings.Halftone)
+            {
+                AddSegment("fx.shaders.halftone.type", new[] { ("0", "fx.shaders.halftone.type.dots"), ("1", "fx.shaders.halftone.type.lines"), ("2", "fx.shaders.halftone.type.cross") },
+                    () => _settings.PatternType.ToString(), v => _settings.PatternType = int.Parse(v));
+                AddSegment("fx.shaders.halftone.apply", new[] { ("0", "fx.shaders.halftone.apply.shadow"), ("1", "fx.shaders.halftone.apply.second"), ("2", "fx.shaders.halftone.apply.all") },
+                    () => _settings.PatternApply.ToString(), v => _settings.PatternApply = int.Parse(v));
+                AddSegment("fx.shaders.halftone.source", new[] { ("0", "fx.shaders.halftone.source.math"), ("1", "fx.shaders.halftone.source.texture") },
+                    () => _settings.PatternSource.ToString(), v => _settings.PatternSource = int.Parse(v));
+                AddSegment("fx.shaders.halftone.space", new[] { ("0", "fx.shaders.halftone.space.surface"), ("1", "fx.shaders.halftone.space.screen") },
+                    () => _settings.PatternSpace.ToString(), v => _settings.PatternSpace = int.Parse(v));
+                AddSlider("fx.shaders.halftone.density", 1, 256, _settings.PatternDensity, "0", v => _settings.PatternDensity = (float)v);
+                AddSlider("fx.shaders.halftone.minpx", 0, 32, _settings.PatternMinPx, "0", v => _settings.PatternMinPx = (float)v);
+                AddSlider("fx.shaders.halftone.screencells", 8, 256, _settings.PatternScreenCells, "0", v => _settings.PatternScreenCells = (float)v);
+                AddSlider("fx.shaders.halftone.refdistance", 0.1, 30, _settings.PatternRefDistance, "0.0", v => _settings.PatternRefDistance = (float)v);
+                AddSlider("fx.shaders.halftone.distancescale", 0, 4, _settings.PatternDistanceScale, "0.00", v => _settings.PatternDistanceScale = (float)v);
+                AddSlider("fx.shaders.halftone.angle", 0, 360, _settings.PatternAngle, "0", v => _settings.PatternAngle = (float)v);
+                AddSlider("fx.shaders.halftone.range", 0, 1, _settings.PatternRangeStart, "0.00", v => _settings.PatternRangeStart = (float)v);
+                AddSlider("fx.shaders.halftone.rangeend", 0, 1, _settings.PatternRangeEnd, "0.00", v => _settings.PatternRangeEnd = (float)v);
+                AddSlider("fx.shaders.halftone.softness", 0, 1, _settings.PatternSoftness, "0.00", v => _settings.PatternSoftness = (float)v);
+                AddSlider("fx.shaders.halftone.strength", 0, 1, _settings.PatternStrength, "0.00", v => _settings.PatternStrength = (float)v);
+                AddColorRow("fx.shaders.halftone.color", OutlinePalette, () => _settings.PatternColor, v => _settings.PatternColor = v);
+            }
+
+            AddSectionHeader("fx.shaders.section.face", true);
+            AddCheck("fx.shaders.face.mode", _settings.FaceMode, v => _settings.FaceMode = v, true);
+            if (_settings.FaceMode)
+            {
+                AddSlider("fx.shaders.face.uvscale", 0.1, 4, _settings.FaceShadowUVScale, "0.00", v => _settings.FaceShadowUVScale = (float)v);
+                AddSlider("fx.shaders.face.offsetx", -2, 2, _settings.FaceShadowUVOffsetX, "0.00", v => _settings.FaceShadowUVOffsetX = (float)v);
+                AddSlider("fx.shaders.face.offsety", -2, 2, _settings.FaceShadowUVOffsetY, "0.00", v => _settings.FaceShadowUVOffsetY = (float)v);
+                AddCheck("fx.shaders.face.flip", _settings.FlipUvFace, v => _settings.FlipUvFace = v);
+            }
+
+        }
+
+        _activeGroup = null;
         AddButton("fx.shaders.reset", () =>
         {
             _settings.ResetShaderTweaks();
@@ -206,8 +304,20 @@ public partial class EffectsWindow : Window
 
     // ------------------------------------------------------------------ Control builders
 
-    private void AddSectionHeader(string key)
+    private StackPanel TargetPanel => _activeGroup?.Body ?? ContentPanel;
+
+    private void AddSectionHeader(string key, bool collapsible = false)
     {
+        if (collapsible)
+        {
+            bool expanded = !_collapsedGroups.TryGetValue(key, out bool saved) || saved;
+            var section = new CollapsibleSection(Loc.T(key), expanded, "FxGroup_" + key.Replace(".", "_"));
+            section.ExpandedChanged += (_, _) => _collapsedGroups[key] = section.IsExpanded;
+            _activeGroup = section;
+            ContentPanel.Children.Add(section);
+            return;
+        }
+        _activeGroup = null;
         ContentPanel.Children.Add(new TextBlock
         {
             Text = Loc.T(key).ToUpperInvariant(),
@@ -220,7 +330,7 @@ public partial class EffectsWindow : Window
 
     private void AddHint(string key)
     {
-        ContentPanel.Children.Add(new TextBlock
+        TargetPanel.Children.Add(new TextBlock
         {
             Text = Loc.T(key),
             FontSize = 11.5,
@@ -236,14 +346,16 @@ public partial class EffectsWindow : Window
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 7) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(146) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54) });
+        string tip = Loc.Tip(labelKey);
 
         var label = new TextBlock
         {
             Text = Loc.T(labelKey),
             Style = (Style)FindResource("SliderLabel"),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 6, 0)
+            Margin = new Thickness(0, 0, 6, 0),
+            ToolTip = tip
         };
         grid.Children.Add(label);
 
@@ -252,42 +364,41 @@ public partial class EffectsWindow : Window
             Style = (Style)FindResource("SliderStyle"),
             Minimum = min,
             Maximum = max,
-            Value = Math.Clamp(value, min, max)
+            Value = Math.Clamp(value, min, max),
+            ToolTip = tip
         };
         Grid.SetColumn(slider, 1);
         grid.Children.Add(slider);
 
-        var valueText = new TextBlock
-        {
-            Text = slider.Value.ToString(format, Loc.Culture),
-            Style = (Style)FindResource("SliderValue")
-        };
-        Grid.SetColumn(valueText, 2);
-        grid.Children.Add(valueText);
+        var valueBox = NumericField.CreateForSlider(slider, format, true, "FxValue_" + labelKey, tip);
+        Grid.SetColumn(valueBox, 2);
+        grid.Children.Add(valueBox);
 
         string logKey = labelKey;
         slider.ValueChanged += (_, e) =>
         {
-            valueText.Text = e.NewValue.ToString(format, Loc.Culture);
             apply(e.NewValue);
             _onChanged();
             ViewportHost.LogDiag($"fx {logKey}={e.NewValue:0.####}");
         };
-        ContentPanel.Children.Add(grid);
+        TargetPanel.Children.Add(grid);
     }
 
-    private void AddSegment(string labelKey, (string Id, string LabelKey)[] options, Func<string> get, Action<string> apply)
+    private void AddSegment(string labelKey, (string Id, string LabelKey)[] options, Func<string> get, Action<string> apply,
+        IReadOnlyDictionary<string, string>? optionTipKeys = null)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(146) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
+        string tip = Loc.Tip(labelKey);
         var label = new TextBlock
         {
             Text = Loc.T(labelKey),
             Style = (Style)FindResource("SliderLabel"),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 6, 0)
+            Margin = new Thickness(0, 0, 6, 0),
+            ToolTip = tip
         };
         grid.Children.Add(label);
 
@@ -298,13 +409,15 @@ public partial class EffectsWindow : Window
         for (int i = 0; i < options.Length; i++)
         {
             var opt = options[i];
+            string optionTip = Loc.Tip(optionTipKeys != null && optionTipKeys.TryGetValue(opt.Id, out var tipKey) ? tipKey : labelKey);
             var toggle = new ToggleButton
             {
                 Content = new TextBlock { Text = Loc.T(opt.LabelKey), FontSize = 11.5 },
                 Style = (Style)FindResource("SegmentToggle"),
                 Padding = new Thickness(4, 6, 4, 6),
                 IsChecked = current == opt.Id,
-                Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0)
+                Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),
+                ToolTip = optionTip
             };
             toggle.Click += (_, _) =>
             {
@@ -317,7 +430,7 @@ public partial class EffectsWindow : Window
             panel.Children.Add(toggle);
         }
         grid.Children.Add(panel);
-        ContentPanel.Children.Add(grid);
+        TargetPanel.Children.Add(grid);
     }
 
     private void AddColorRow(string labelKey, string[] palette, Func<Vector3> get, Action<Vector3> apply)
@@ -331,7 +444,8 @@ public partial class EffectsWindow : Window
             Text = Loc.T(labelKey),
             Style = (Style)FindResource("SliderLabel"),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 6, 0)
+            Margin = new Thickness(0, 0, 6, 0),
+            ToolTip = Loc.Tip(labelKey)
         };
         grid.Children.Add(label);
 
@@ -363,7 +477,30 @@ public partial class EffectsWindow : Window
         }));
         Grid.SetColumn(panel, 1);
         grid.Children.Add(panel);
-        ContentPanel.Children.Add(grid);
+        TargetPanel.Children.Add(grid);
+    }
+
+    private void AddCheck(string labelKey, bool value, Action<bool> apply, bool rebuild = false)
+    {
+        string tip = Loc.Tip(labelKey);
+        var checkText = new TextBlock { Text = Loc.T(labelKey), FontSize = 11.5, Foreground = (Brush)FindResource("TextDimBrush"), ToolTip = tip };
+        var check = new CheckBox
+        {
+            Content = checkText,
+            Style = (Style)FindResource("DarkCheckBox"),
+            IsChecked = value,
+            Margin = new Thickness(0, 0, 0, 8),
+            ToolTip = tip
+        };
+        check.Click += (_, _) =>
+        {
+            bool v = check.IsChecked == true;
+            apply(v);
+            _onChanged();
+            ViewportHost.LogDiag($"fx-check {labelKey}={v}");
+            if (rebuild) ShowTab("shaders");
+        };
+        TargetPanel.Children.Add(check);
     }
 
     private void AddButton(string labelKey, Action action)
@@ -377,6 +514,6 @@ public partial class EffectsWindow : Window
             Padding = new Thickness(14, 8, 14, 8)
         };
         button.Click += (_, _) => action();
-        ContentPanel.Children.Add(button);
+        TargetPanel.Children.Add(button);
     }
 }

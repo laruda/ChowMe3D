@@ -1,4 +1,4 @@
-namespace Chowme.Rendering;
+﻿namespace Chowme.Rendering;
 
 /// <summary>HLSL shader sources compiled at runtime by Veldrid's Direct3D 11 backend.</summary>
 internal static class Shaders
@@ -24,7 +24,7 @@ internal static class Shaders
             float4 CameraRight;       // xyz camera right, w tan(half fov horizontal)
             float4 CameraUp;          // xyz camera up, w tan(half fov vertical)
             float4 CameraForward;     // xyz camera forward
-            float4 EnvironmentParams; // x has environment, y rotation radians, z intensity
+            float4 EnvironmentParams; // x has environment, y rotation radians, z intensity, w background visibility (0..1)
             float4 ShadingParams;     // x shading mode (0 PBR, 1 Toon, 2 Anime), y outline width, z environment max mip level
             float4 ToonTweaks;        // x light cutoff shift, y softness (0..1), z shadow brightness, w rim strength
             float4 OutlineColor;      // rgb outline color
@@ -38,6 +38,32 @@ internal static class Shaders
             float4 ToonTweaks3;       // x light color mix, y emissive boost
             float4 WireColor;         // rgb wireframe color
             float4 BackgroundImageParams; // x has custom background image, y image aspect, z view aspect, w unused
+            float4 AnimeToggles;      // x shadowEdge, y threeShade, z softGradient, w halftone
+            float4 AnimeToggles2;     // x rimLight, y matCap, z metalRamp, w softLight
+            float4 AnimeToggles3;     // x faceMode, y indicator, z getHit, w upgrade
+            float4 AnimeParams1;      // x ramp smoothness, y texture brightness, z receiveShadow, w alphaValue
+            float4 AnimeParams2;      // x second threshold, y second smooth, z soft gradient intensity, w soft gradient range
+            float4 AnimeParams3;      // x metal intensity, y hair highlight value, z soft light highlight, w rim use light color
+            float4 AnimeParams4;      // x matCap intensity, y matCap hue, z matCap shadow fade, w matCap multiply
+            float4 AnimeParams5;      // x pattern density, y pattern angle, z pattern strength, w pattern softness
+            float4 AnimeParams6;      // x pattern type, y pattern apply, z pattern source, w pattern space
+            float4 AnimeParams7;      // x pattern min px, y pattern screen cells, z pattern ref distance, w pattern distance scale
+            float4 AnimeParams8;      // x pattern range start, y pattern range end, z dissolve value, w start dissolve
+            float4 AnimeParams9;      // x end dissolve, y glow size, z face UV scale, w flip UV face
+            float4 AnimeParams10;     // x face UV offset x, y face UV offset y, z indicator strength, w indicator fresnel power
+            float4 AnimeParams11;     // x getHit strength, y getHit fresnel power, z upgrade active, w upgrade intensity
+            float4 AnimeParams12;     // x upgrade min brightness, y shadow edge intensity, z shadow edge width, w emissive intensity
+            float4 AnimeShadowEdgeColor;
+            float4 AnimeSecondShadeColor;
+            float4 AnimeSoftGradientColor;
+            float4 AnimeHairColor;
+            float4 AnimeEmissiveColor;
+            float4 AnimeMatCapColor;
+            float4 AnimeDissolveColor;
+            float4 AnimePatternColor;
+            float4 AnimeIndicatorColor;
+            float4 AnimeGetHitColor;
+            float4 AnimeUpgradeColor;
         };
         """;
 
@@ -67,6 +93,33 @@ internal static class Shaders
             float4 ObjShadeColor;   // rgb shade tint
             float4 ObjHighlightColor; // rgb anime highlight color
             float4 ObjOutlineColor; // rgb outline color
+            float4 MapParams3;      // x matCap scale
+            float4 ObjAnimeToggles;
+            float4 ObjAnimeToggles2;
+            float4 ObjAnimeToggles3;
+            float4 ObjAnimeParams1;
+            float4 ObjAnimeParams2;
+            float4 ObjAnimeParams3;
+            float4 ObjAnimeParams4;
+            float4 ObjAnimeParams5;
+            float4 ObjAnimeParams6;
+            float4 ObjAnimeParams7;
+            float4 ObjAnimeParams8;
+            float4 ObjAnimeParams9;
+            float4 ObjAnimeParams10;
+            float4 ObjAnimeParams11;
+            float4 ObjAnimeParams12;
+            float4 ObjAnimeShadowEdgeColor;
+            float4 ObjAnimeSecondShadeColor;
+            float4 ObjAnimeSoftGradientColor;
+            float4 ObjAnimeHairColor;
+            float4 ObjAnimeEmissiveColor;
+            float4 ObjAnimeMatCapColor;
+            float4 ObjAnimeDissolveColor;
+            float4 ObjAnimePatternColor;
+            float4 ObjAnimeIndicatorColor;
+            float4 ObjAnimeGetHitColor;
+            float4 ObjAnimeUpgradeColor;
         };
 
         Texture2D BaseColorTex : register(t0);
@@ -76,6 +129,10 @@ internal static class Shaders
         Texture2D EmissiveTex : register(t4);
         Texture2D ShadowMap : register(t5);
         Texture2D EnvTex : register(t6);
+        Texture2D MatCapTex : register(t7);
+        Texture2D FaceTex : register(t8);
+        Texture2D DissolveTex : register(t9);
+        Texture2D PatternTex : register(t10);
         SamplerState MatSampler : register(s0);
         SamplerState ShadowSampler : register(s1);
         SamplerState EnvSampler : register(s2);
@@ -99,6 +156,32 @@ internal static class Shaders
         float3 EffRimColor() { return ObjOverride() ? ObjRimColor.rgb : StyledRimColor.rgb; }
         float3 EffShadeColor() { return ObjOverride() ? ObjShadeColor.rgb : ToonShadeColor.rgb; }
         float3 EffHighlightColor() { return ObjOverride() ? ObjHighlightColor.rgb : ToonHighlightColor.rgb; }
+        float4 EffAnimeToggles() { return ObjOverride() ? ObjAnimeToggles : AnimeToggles; }
+        float4 EffAnimeToggles2() { return ObjOverride() ? ObjAnimeToggles2 : AnimeToggles2; }
+        float4 EffAnimeToggles3() { return ObjOverride() ? ObjAnimeToggles3 : AnimeToggles3; }
+        float4 EffAnimeParams1() { return ObjOverride() ? ObjAnimeParams1 : AnimeParams1; }
+        float4 EffAnimeParams2() { return ObjOverride() ? ObjAnimeParams2 : AnimeParams2; }
+        float4 EffAnimeParams3() { return ObjOverride() ? ObjAnimeParams3 : AnimeParams3; }
+        float4 EffAnimeParams4() { return ObjOverride() ? ObjAnimeParams4 : AnimeParams4; }
+        float4 EffAnimeParams5() { return ObjOverride() ? ObjAnimeParams5 : AnimeParams5; }
+        float4 EffAnimeParams6() { return ObjOverride() ? ObjAnimeParams6 : AnimeParams6; }
+        float4 EffAnimeParams7() { return ObjOverride() ? ObjAnimeParams7 : AnimeParams7; }
+        float4 EffAnimeParams8() { return ObjOverride() ? ObjAnimeParams8 : AnimeParams8; }
+        float4 EffAnimeParams9() { return ObjOverride() ? ObjAnimeParams9 : AnimeParams9; }
+        float4 EffAnimeParams10() { return ObjOverride() ? ObjAnimeParams10 : AnimeParams10; }
+        float4 EffAnimeParams11() { return ObjOverride() ? ObjAnimeParams11 : AnimeParams11; }
+        float4 EffAnimeParams12() { return ObjOverride() ? ObjAnimeParams12 : AnimeParams12; }
+        float3 EffAnimeShadowEdgeColor() { return ObjOverride() ? ObjAnimeShadowEdgeColor.rgb : AnimeShadowEdgeColor.rgb; }
+        float3 EffAnimeSecondShadeColor() { return ObjOverride() ? ObjAnimeSecondShadeColor.rgb : AnimeSecondShadeColor.rgb; }
+        float3 EffAnimeSoftGradientColor() { return ObjOverride() ? ObjAnimeSoftGradientColor.rgb : AnimeSoftGradientColor.rgb; }
+        float3 EffAnimeHairColor() { return ObjOverride() ? ObjAnimeHairColor.rgb : AnimeHairColor.rgb; }
+        float3 EffAnimeEmissiveColor() { return ObjOverride() ? ObjAnimeEmissiveColor.rgb : AnimeEmissiveColor.rgb; }
+        float3 EffAnimeMatCapColor() { return ObjOverride() ? ObjAnimeMatCapColor.rgb : AnimeMatCapColor.rgb; }
+        float3 EffAnimeDissolveColor() { return ObjOverride() ? ObjAnimeDissolveColor.rgb : AnimeDissolveColor.rgb; }
+        float3 EffAnimePatternColor() { return ObjOverride() ? ObjAnimePatternColor.rgb : AnimePatternColor.rgb; }
+        float3 EffAnimeIndicatorColor() { return ObjOverride() ? ObjAnimeIndicatorColor.rgb : AnimeIndicatorColor.rgb; }
+        float3 EffAnimeGetHitColor() { return ObjOverride() ? ObjAnimeGetHitColor.rgb : AnimeGetHitColor.rgb; }
+        float3 EffAnimeUpgradeColor() { return ObjOverride() ? ObjAnimeUpgradeColor.rgb : AnimeUpgradeColor.rgb; }
 
         struct VSInput
         {
@@ -115,6 +198,7 @@ internal static class Shaders
             float3 Normal : TEXCOORD1;
             float2 UV : TEXCOORD2;
             float4 Color : COLOR0;
+            float2 ScreenUV : TEXCOORD3;
         };
 
         VSOut VSMain(VSInput i)
@@ -125,6 +209,7 @@ internal static class Shaders
             o.Normal = i.Nrm;
             o.UV = i.UV;
             o.Color = i.Col;
+            o.ScreenUV = o.Pos.xy * PostParams2.zw;
             return o;
         }
 
@@ -317,15 +402,328 @@ internal static class Shaders
             {
                 for (int y = -1; y <= 1; y++)
                 {
-                    float d = ShadowMap.Sample(ShadowSampler, uv + float2(x, y) * texel * 1.15).r;
+                    float d = ShadowMap.SampleLevel(ShadowSampler, uv + float2(x, y) * texel * 1.15, 0).r;
                     sum += (refDepth <= d) ? 1.0 : 0.0;
                 }
             }
             return lerp(1.0, sum / 9.0, EffShadowStrength());
         }
 
-        // Cel shading used by the Toon and Anime modes: two-tone ramp, tinted shadow and rim light.
-        float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float2 uv, float anime)
+        // ---- Stylized cel shading helpers ----
+        float3 AnimeHueShift(float3 color, float hueDeg)
+        {
+            float s, c;
+            sincos(radians(hueDeg), s, c);
+            const float3 grey = float3(0.57735, 0.57735, 0.57735);
+            float3 shifted = color * c + cross(grey, color) * s + grey * (dot(grey, color) * (1.0 - c));
+            return max(shifted, 0.0);
+        }
+
+        float3 ApplyMatCapColor(float3 color, float3 N, float3 V, int mapFlags, float lightRamp01)
+        {
+            if ((mapFlags & 32) == 0 || EffAnimeToggles2().y < 0.5) return color;
+            float3 camUp = normalize(CameraUp.xyz);
+            float3 right = normalize(cross(V, camUp) + float3(1e-5, 0.0, 0.0));
+            float3 up = cross(right, V);
+            float2 uv = float2(dot(right, N), dot(up, N)) * 0.5 + 0.5;
+            float3 mat = MatCapTex.Sample(MatSampler, uv).rgb * EffAnimeMatCapColor().rgb;
+            mat = AnimeHueShift(mat, EffAnimeParams4().y);
+            if (EffAnimeParams4().w < 0.5)
+            {
+                float shadowFade = lerp(1.0, lightRamp01, EffAnimeParams4().z);
+                return color + mat * (EffAnimeParams4().x * shadowFade);
+            }
+            float strength = saturate(EffAnimeParams4().x);
+            return color * lerp(float3(1.0, 1.0, 1.0), mat, strength);
+        }
+
+        float Hash31(float3 p)
+        {
+            p = frac(p * 0.1031);
+            p += dot(p, p.yzx + 33.33);
+            return frac((p.x + p.y) * p.z);
+        }
+
+        float ValueNoise3(float3 p)
+        {
+            float3 i = floor(p);
+            float3 f = frac(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float n000 = Hash31(i + float3(0, 0, 0));
+            float n100 = Hash31(i + float3(1, 0, 0));
+            float n010 = Hash31(i + float3(0, 1, 0));
+            float n110 = Hash31(i + float3(1, 1, 0));
+            float n001 = Hash31(i + float3(0, 0, 1));
+            float n101 = Hash31(i + float3(1, 0, 1));
+            float n011 = Hash31(i + float3(0, 1, 1));
+            float n111 = Hash31(i + float3(1, 1, 1));
+            float nx00 = lerp(n000, n100, f.x);
+            float nx10 = lerp(n010, n110, f.x);
+            float nx01 = lerp(n001, n101, f.x);
+            float nx11 = lerp(n011, n111, f.x);
+            return lerp(lerp(nx00, nx10, f.y), lerp(nx01, nx11, f.y), f.z);
+        }
+
+        float AnimeSoftLightChannel(float baseC, float level)
+        {
+            float dark = 2.0 * baseC * level + baseC * baseC * (1.0 - 2.0 * level);
+            float bright = sqrt(max(baseC, 0.0)) * (2.0 * level - 1.0) + 2.0 * baseC * (1.0 - level);
+            return lerp(dark, bright, step(0.5, level));
+        }
+
+        float2 AnimePatternRotate(float2 p, float angleDeg)
+        {
+            float s, c;
+            sincos(radians(angleDeg), s, c);
+            return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+        }
+
+        float AnimePatternLayer(float2 p, float patternType, float tone, float cellsPerPx, float softness, int mapFlags)
+        {
+            if (EffAnimeParams6().z > 0.5 && (mapFlags & 256) != 0)
+            {
+                float threshold = PatternTex.Sample(MatSampler, p).r;
+                float edge = max(cellsPerPx * 2.0, 0.02) + softness;
+                edge = min(edge, min(tone, 1.0 - tone) * 2.0);
+                return saturate((tone - threshold) / max(edge, 1e-4) + 0.5);
+            }
+            float2 f = frac(p) - 0.5;
+            float dist;
+            if (patternType < 0.5) dist = length(f) * 2.0;
+            else if (patternType < 1.5) dist = abs(f.y) * 2.0;
+            else dist = min(abs(f.x), abs(f.y)) * 2.0;
+            float radius;
+            if (patternType < 0.5)
+            {
+                float exact = 2.0 * sqrt(saturate(tone) / 3.14159);
+                float fill = smoothstep(0.6, 1.0, saturate(tone));
+                radius = lerp(exact, 1.45, fill);
+            }
+            else if (patternType < 1.5) radius = saturate(tone);
+            else radius = 1.0 - sqrt(max(1.0 - saturate(tone), 0.0));
+            float edge = min(cellsPerPx * 2.0 + softness, max(radius * 2.0, 1e-4));
+            return saturate((radius - dist) / max(edge, 1e-4) + 0.5);
+        }
+
+        float4 AnimeShade(float3 baseCol, float3 rawBase, float3 N, float3 V, float3 worldPos, float2 uv, float2 screenUV,
+                          float metallic, float roughness, float occlusion, int mapFlags)
+        {
+            float3 Lk = normalize(KeyDirIntensity.xyz);
+            float keyAmt = 0.50 + max(KeyDirIntensity.w, 0.0) * 0.12;
+            float3 lightColor = lerp(float3(1.0, 1.0, 1.0), KeyColor.rgb, saturate(EffToonLightMix())) * keyAmt;
+            float castShadow = ComputeShadow(mul(float4(worldPos, 1.0), LightViewProj), saturate(dot(N, Lk)));
+            float rawNdotL = dot(N, Lk);
+            float NdotL = saturate(rawNdotL);
+            float rampSmooth = max(EffAnimeParams1().x * 0.5, 1e-4);
+            float recShadow = lerp(1.0, castShadow, EffAnimeParams1().z);
+            float SwitchFS = NdotL * recShadow + EffToonCutoff();
+            float lightRamp01 = saturate(smoothstep(0.0, rampSmooth, SwitchFS));
+
+            bool faceActive = EffAnimeToggles3().x > 0.5 && (mapFlags & 64) != 0;
+            float faceSecondShadow = 0.0;
+            if (faceActive)
+            {
+                float2 fuv = (uv + float2(EffAnimeParams10().x, EffAnimeParams10().y) - 0.5) * EffAnimeParams9().z + 0.5;
+                if (EffAnimeParams9().w > 0.5) fuv.y = 1.0 - fuv.y;
+                float4 ft = FaceTex.Sample(MatSampler, fuv);
+                float2 ldir = normalize(Lk.xz + float2(1e-5, 1e-5));
+                float faceAngle = dot(float2(0.0, 1.0), -ldir) * 0.5 + 0.5;
+                float sideMask = step(0.0, dot(float2(1.0, 0.0), -ldir));
+                float mask1 = lerp(step(ft.r, faceAngle), step(ft.g, faceAngle), sideMask);
+                float mask2 = lerp(step(ft.b, faceAngle), step(ft.a, faceAngle), sideMask);
+                SwitchFS = (1.0 - saturate(mask1)) * recShadow;
+                lightRamp01 = saturate(smoothstep(0.0, rampSmooth, SwitchFS));
+                faceSecondShadow = mask2 * (1.0 - lightRamp01);
+            }
+
+            float shadowStrength = max(EffToonShadow(), 0.0);
+            float3 shadowTint = EffShadeColor() * shadowStrength;
+            float3 rampShadowColor = shadowTint;
+            float deepShadeMask = 0.0;
+            if (EffAnimeToggles().y > 0.5)
+            {
+                float shadowSide = 1.0 - lightRamp01;
+                if (faceActive)
+                {
+                    deepShadeMask = faceSecondShadow;
+                }
+                else
+                {
+                    float deepHalf = max(EffAnimeParams2().y, 1e-3) * 0.5;
+                    deepShadeMask = (1.0 - smoothstep(-EffAnimeParams2().x - deepHalf, -EffAnimeParams2().x + deepHalf, rawNdotL)) * shadowSide;
+                }
+                rampShadowColor = lerp(shadowTint, EffAnimeSecondShadeColor().rgb * shadowStrength, deepShadeMask);
+            }
+
+            float3 rampLitColor = float3(1.0, 1.0, 1.0);
+            if (EffAnimeToggles().z > 0.5)
+            {
+                float gradEnd = -1.0 + max(2.0 * EffAnimeParams2().w, 1e-3);
+                float gradAmt = EffAnimeParams2().z * (1.0 - smoothstep(-1.0, gradEnd, rawNdotL));
+                float3 gradTint = lerp(float3(1.0, 1.0, 1.0), EffAnimeSoftGradientColor().rgb, saturate(gradAmt));
+                rampLitColor *= gradTint;
+                rampShadowColor *= gradTint;
+            }
+
+            float3 toonColor = lerp(rampShadowColor, rampLitColor, lightRamp01);
+            float3 direct = lerp(toonColor * saturate(lightColor), toonColor * lightColor, lightRamp01);
+            float hemi = N.y * 0.5 + 0.5;
+            float3 ambient = lerp(AmbientGround.rgb, AmbientSky.rgb, hemi) * AmbientSky.w;
+            float3 toonLighting = direct + ambient * toonColor;
+
+            if (EffAnimeToggles().x > 0.5)
+            {
+                float hump = 4.0 * lightRamp01 * (1.0 - lightRamp01);
+                float shapeExp = lerp(6.0, 0.5, saturate(EffAnimeParams12().z));
+                float edge = pow(saturate(hump), shapeExp) * saturate(EffAnimeParams12().y);
+                toonLighting = lerp(toonLighting, toonLighting * EffAnimeShadowEdgeColor().rgb, edge);
+            }
+
+            float3 diffuseBright = baseCol * EffAnimeParams1().y;
+            float3 col = diffuseBright * toonLighting;
+            col *= lerp(1.0, occlusion, 0.8);
+
+            if (EffAnimeParams3().y > 0.0001)
+                col += lightRamp01 * EffAnimeHairColor().rgb * EffAnimeParams3().y * lightColor;
+
+            if (EffAnimeParams12().w > 0.0001)
+                col += diffuseBright * EffAnimeEmissiveColor().rgb * EffAnimeParams12().w;
+
+            float em = max(EffEmissiveBoost(), 0.0);
+            float3 emissive = EmissiveFactorCutoff.rgb;
+            if (Flags2.x > 0.5) emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
+            col += emissive * em;
+
+            if (EffAnimeToggles2().z > 0.5)
+            {
+                float metalMask = saturate(metallic);
+                float metalGrad = smoothstep(0.10, 0.90, NdotL);
+                col += col * (metalGrad * metalMask * EffAnimeParams3().x);
+            }
+
+            float specIntensity = max(EffToonHighlight(), 0.0);
+            if (specIntensity > 0.0001)
+            {
+                float3 H = normalize(Lk + V);
+                float NdotH = saturate(dot(N, H));
+                float specRaw = pow(NdotH, max(EffToonHighlightSharp(), 1.0));
+                float specSoft = lerp(0.5, 0.02, 0.7);
+                float specThr = lerp(0.85, 0.10, saturate(EffToonHighlightSize()));
+                float band = smoothstep(specThr - specSoft, specThr + specSoft, specRaw);
+                col += band * EffHighlightColor() * specIntensity * saturate(lightRamp01 * 2.0) * lightColor;
+            }
+
+            col = ApplyMatCapColor(col, N, V, mapFlags, lightRamp01);
+
+            if (EffAnimeToggles2().x > 0.5)
+            {
+                float3 rimBase = EffAnimeParams3().w > 0.5 ? lightColor : EffRimColor();
+                float litSide = saturate(dot(N, Lk));
+                float fresRim = 1.0 - saturate(dot(N, V));
+                float steps = max(EffToonRimPower(), 1.0);
+                float fresStep = floor(fresRim * steps) / steps;
+                float rimMask = litSide * fresStep;
+                col += rimBase * rimMask * max(EffToonRim(), 0.0);
+            }
+
+            if (EffAnimeToggles2().w > 0.5 && abs(EffAnimeParams3().z) > 0.0001)
+            {
+                float lvl = 0.2;
+                float3 soft = float3(AnimeSoftLightChannel(col.r, lvl), AnimeSoftLightChannel(col.g, lvl), AnimeSoftLightChannel(col.b, lvl));
+                col = lerp(col, soft, EffAnimeParams3().z);
+            }
+
+            if (EffAnimeToggles().w > 0.5)
+            {
+                float3 painted = saturate(rawBase * lerp(rampShadowColor, rampLitColor, lightRamp01));
+                float pShade = 1.0 - dot(painted, float3(0.2126, 0.7152, 0.0722));
+                int pApply = (int)(EffAnimeParams6().y + 0.5);
+                float litInk = pApply > 1 ? 1.0 : 0.0;
+                float shadowInk = pApply == 1 ? 0.0 : 1.0;
+                float region = lerp(lerp(litInk, shadowInk, 1.0 - lightRamp01), 1.0, deepShadeMask);
+                float tone = saturate((saturate(pShade * region) - EffAnimeParams8().x) / max(EffAnimeParams8().y - EffAnimeParams8().x, 1e-3));
+                int pType = (int)(EffAnimeParams6().x + 0.5);
+                float pAng = EffAnimeParams5().y;
+                float pSoft = EffAnimeParams5().w;
+                float coverage = tone;
+                if (EffAnimeParams6().w < 0.5)
+                {
+                    float3 wN = pow(abs(N), 8.0);
+                    wN /= max(wN.x + wN.y + wN.z, 1e-4);
+                    float posPerPx = max((length(ddx(worldPos)) + length(ddy(worldPos))) * 0.5, 1e-5);
+                    float cellsPerPx = EffAnimeParams5().x * posPerPx;
+                    float3 pPos = worldPos;
+                    float covX = AnimePatternLayer(AnimePatternRotate(pPos.zy, pAng) * EffAnimeParams5().x, pType, tone, cellsPerPx, pSoft, mapFlags);
+                    float covY = AnimePatternLayer(AnimePatternRotate(pPos.xz, pAng) * EffAnimeParams5().x, pType, tone, cellsPerPx, pSoft, mapFlags);
+                    float covZ = AnimePatternLayer(AnimePatternRotate(pPos.xy, pAng) * EffAnimeParams5().x, pType, tone, cellsPerPx, pSoft, mapFlags);
+                    coverage = covX * wN.x + covY * wN.y + covZ * wN.z;
+                    float cellPx = (1.0 / max(EffAnimeParams5().x, 1e-3)) / posPerPx;
+                    float fade = saturate((cellPx - EffAnimeParams7().x * 0.5) / max(EffAnimeParams7().x * 0.5, 1e-3));
+                    coverage = lerp(tone, coverage, fade);
+                }
+                else
+                {
+                    float4 anchorCS = mul(float4(0.0, 0.0, 0.0, 1.0), ViewProj);
+                    float2 anchorUV = float2(0.5, 0.5);
+                    if (anchorCS.w > 1e-4)
+                    {
+                        anchorUV = float2(anchorCS.x / anchorCS.w, anchorCS.y / anchorCS.w) * 0.5 + 0.5;
+                        anchorUV.y = 1.0 - anchorUV.y;
+                    }
+                    float aspect = PostParams2.w / max(PostParams2.z, 1e-6);
+                    float2 p = screenUV - anchorUV;
+                    p.x *= aspect;
+                    float d = distance(float3(0.0, 0.0, 0.0), CameraPos.xyz);
+                    float ratio = d / max(EffAnimeParams7().z, 0.01);
+                    float effCells = EffAnimeParams7().y * pow(max(ratio, 1e-3), EffAnimeParams7().w);
+                    p = AnimePatternRotate(p * effCells, pAng);
+                    float cellsPerPx = effCells * PostParams2.w;
+                    coverage = AnimePatternLayer(p, pType, tone, cellsPerPx, pSoft, mapFlags);
+                    float cellPx = 1.0 / max(effCells * PostParams2.w, 1e-4);
+                    float fade = saturate((cellPx - EffAnimeParams7().x * 0.5) / max(EffAnimeParams7().x * 0.5, 1e-3));
+                    coverage = lerp(tone, coverage, fade);
+                }
+                col = lerp(col, EffAnimePatternColor().rgb, coverage * EffAnimeParams5().z);
+            }
+
+            float outAlpha = 1.0;
+            if (EffAnimeParams8().z > 0.00001)
+            {
+                float edge = lerp(EffAnimeParams8().w, EffAnimeParams9().x, EffAnimeParams8().z);
+                float noise;
+                if ((mapFlags & 128) != 0) noise = DissolveTex.Sample(MatSampler, uv).r;
+                else noise = ValueNoise3(worldPos * 12.0 + float3(3.1, 7.7, 1.3));
+                if (noise < edge) outAlpha = 0.0;
+                else
+                {
+                    float glow = smoothstep(edge, edge + max(EffAnimeParams9().y, 1e-4), noise);
+                    col = lerp(EffAnimeDissolveColor().rgb, col, glow);
+                }
+            }
+
+            float dotNV = saturate(dot(N, V));
+            if (EffAnimeToggles3().y > 0.5)
+            {
+                float fres = pow(1.0 - dotNV, EffAnimeParams10().w);
+                col = lerp(col, col + fres * EffAnimeIndicatorColor().rgb, saturate(EffAnimeParams10().z));
+            }
+            if (EffAnimeToggles3().z > 0.5)
+            {
+                float fres = pow(1.0 - dotNV, EffAnimeParams11().y);
+                col = lerp(col, col + fres * EffAnimeGetHitColor().rgb, saturate(EffAnimeParams11().x));
+            }
+            if (EffAnimeToggles3().w > 0.5)
+            {
+                float3 upBase = max(col, EffAnimeParams12().x.xxx);
+                float3 upCol = upBase * EffAnimeUpgradeColor().rgb * EffAnimeParams11().w;
+                col = lerp(col, upCol, saturate(EffAnimeParams11().z));
+            }
+            return float4(col, outAlpha);
+        }
+
+        // Cel shading used by the Toon mode: two-tone ramp, tinted shadow and rim light.
+        float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float2 uv, float anime,
+                             float occlusion, float metallic, float roughness, int mapFlags)
         {
             float3 Lk = normalize(KeyDirIntensity.xyz);
             float ndl = dot(N, Lk);
@@ -339,13 +737,16 @@ internal static class Shaders
             float3 shadeTint = lerp(EffShadeColor(), EffShadeColor() * 0.82, anime);
             float3 shadeCol = albedo * shadeTint * (AmbientSky.rgb * 0.70 + AmbientGround.rgb * 0.35 + KeyColor.rgb * 0.06) * max(EffToonShadow(), 0.0);
             float3 col = lerp(shadeCol, litCol, lit);
+            // Custom AO / metallic / roughness maps work in Toon too.
+            col *= lerp(1.0, occlusion, 0.8);
+            col *= lerp(1.0, 1.0 - metallic * 0.20, saturate(1.0 - roughness));
             float fres = pow(saturate(1.0 - saturate(dot(N, V))), max(EffToonRimPower(), 0.1));
             float3 rimTint = lerp(RimColor.rgb, EffRimColor(), anime * 0.9);
             float rimMask = lerp(1.0, lit, saturate(EffToonRimMix()));
             col += rimTint * fres * lerp(0.22, 0.50, anime) * max(EffToonRim(), 0.0) * rimMask;
+            col += albedo * KeyColor.rgb * metallic * smoothstep(0.25, 1.0, saturate(dot(N, Lk))) * (1.0 - roughness * 0.6) * 0.35;
             if (anime > 0.5)
             {
-                // Anime specular highlight band: size moves the threshold, sharpness controls the tightness.
                 float3 H = normalize(V + Lk);
                 float spec = pow(saturate(dot(N, H)), max(EffToonHighlightSharp(), 1.0));
                 float threshold = lerp(0.85, 0.10, saturate(EffToonHighlightSize()));
@@ -356,6 +757,7 @@ internal static class Shaders
             float3 emissive = EmissiveFactorCutoff.rgb;
             if (Flags2.x > 0.5) emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
             col += emissive * em;
+            col = ApplyMatCapColor(col, N, V, mapFlags, lit);
             return col;
         }
 
@@ -418,12 +820,58 @@ internal static class Shaders
                 if (doubleSided && dot(N, V) < 0.0) N = -N;
             }
 
+            // Custom metallic/roughness/AO maps work in every shading mode, not only PBR.
+            float4 mrSample = float4(1.0, 1.0, 1.0, 1.0);
+            if (Flags.z > 0.5)
+            {
+                mrSample = MetalRoughTex.Sample(MatSampler, i.UV);
+            }
+            // Multipliers scale the material factors/maps too, even without a custom map.
+            float roughScale = max(MapParams.z, 0.0);
+            float metalScale = max(MapParams.y, 0.0);
+            float baseRoughness = clamp(Params.y * roughScale, 0.045, 1.0);
+            float baseMetallic = saturate(Params.x * metalScale);
+            float roughness = Flags.z > 0.5 ? clamp(Params.y * mrSample.g * roughScale, 0.045, 1.0) : baseRoughness;
+            float metallic = Flags.z > 0.5 ? saturate(Params.x * mrSample.b * metalScale) : baseMetallic;
+            if ((mapFlags & 4) != 0)
+            {
+                // Custom roughness map: packed G already stores roughness (smoothness maps are inverted on load).
+                roughness = clamp(mrSample.g * roughScale, 0.045, 1.0);
+            }
+            if ((mapFlags & 1024) != 0) roughness = baseRoughness;
+            if ((mapFlags & 2) != 0)
+            {
+                metallic = saturate(mrSample.b * metalScale);
+            }
+            if ((mapFlags & 512) != 0) metallic = baseMetallic;
+            float occlusion = 1.0;
+            if (Flags.w > 0.5)
+            {
+                float aoSample = OcclusionTex.Sample(MatSampler, i.UV).r;
+                if ((mapFlags & 1) != 0) occlusion = aoSample;
+                else occlusion = lerp(1.0, aoSample, Params.w);
+            }
+            if ((mapFlags & 2048) != 0) occlusion = 1.0;
+            occlusion = saturate(occlusion * max(MapParams.x, 0.0));
+
             // Per-object shading override (Model tab) or the global shading mode (Scene tab).
             int shadingMode = (int)((ShadingOverride.y > 0.5 ? ShadingOverride.x : ShadingParams.x) + 0.5);
             if (shadingMode > 0)
             {
-                float3 stylized = StylizedShade(baseColor.rgb, N, V, i.WorldPos, i.UV, shadingMode > 1 ? 1.0 : 0.0);
-                return float4(ApplyGrade(stylized), alpha);
+                float3 stylized;
+                float outAlpha = alpha;
+                if (shadingMode > 1)
+                {
+                    float4 animeOut = AnimeShade(baseColor.rgb, texBase.rgb, N, V, i.WorldPos, i.UV, i.ScreenUV, metallic, roughness, occlusion, mapFlags);
+                    if (animeOut.a < 0.5) discard;
+                    stylized = animeOut.rgb;
+                    outAlpha = saturate(alpha * saturate(EffAnimeParams1().w));
+                }
+                else
+                {
+                    stylized = StylizedShade(baseColor.rgb, N, V, i.WorldPos, i.UV, 0.0, occlusion, metallic, roughness, mapFlags);
+                }
+                return float4(ApplyGrade(stylized), outAlpha);
             }
 
             // Approximate MToon (VRM avatars): two-tone toon shading, shade color, rim light and emissive.
@@ -446,34 +894,6 @@ internal static class Shaders
                 toonColor += toonEmissive;
                 return float4(ApplyGrade(toonColor), alpha);
             }
-
-            float4 mrSample = float4(1.0, 1.0, 1.0, 1.0);
-            if (Flags.z > 0.5)
-            {
-                mrSample = MetalRoughTex.Sample(MatSampler, i.UV);
-            }
-            // Multipliers scale the material factors/maps too, even without a custom map.
-            float roughness = clamp(Params.y * mrSample.g * max(MapParams.z, 0.0), 0.045, 1.0);
-            float metallic = saturate(Params.x * mrSample.b * max(MapParams.y, 0.0));
-
-            if ((mapFlags & 4) != 0)
-            {
-                // Custom roughness map: packed G already stores roughness (smoothness maps are inverted on load).
-                roughness = clamp(mrSample.g * max(MapParams.z, 0.0), 0.045, 1.0);
-            }
-            if ((mapFlags & 2) != 0)
-            {
-                metallic = saturate(mrSample.b * max(MapParams.y, 0.0));
-            }
-
-            float occlusion = 1.0;
-            if (Flags.w > 0.5)
-            {
-                float aoSample = OcclusionTex.Sample(MatSampler, i.UV).r;
-                if ((mapFlags & 1) != 0) occlusion = aoSample;
-                else occlusion = lerp(1.0, aoSample, Params.w);
-            }
-            occlusion = saturate(occlusion * max(MapParams.x, 0.0));
 
             float3 albedo = baseColor.rgb;
             float3 F0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
@@ -535,6 +955,8 @@ internal static class Shaders
                 emissive *= ToLinear(EmissiveTex.Sample(MatSampler, i.UV).rgb);
             }
             color += emissive;
+            // Custom MatCap maps also show in PBR so assigning one always has an effect.
+            color = ApplyMatCapColor(color, N, V, mapFlags, saturate(dot(N, normalize(KeyDirIntensity.xyz))));
 
             return float4(ApplyGrade(color), alpha);
         }
@@ -603,6 +1025,7 @@ internal static class Shaders
             float4 ObjShadeColor;
             float4 ObjHighlightColor;
             float4 ObjOutlineColor;
+            float4 MapParams3;
         };
 
         struct VSInput
@@ -790,9 +1213,15 @@ internal static class Shaders
                 img *= 1.0 - 0.18 * v;
                 return float4(img, 1.0);
             }
-            if (EnvironmentParams.x > 0.5)
+            float t = saturate(i.UV.y);
+            float3 c = lerp(BackgroundTop.rgb, BackgroundBottom.rgb, t);
+            float2 d = i.UV - float2(0.5, 0.42);
+            c += BackgroundTop.rgb * 0.16 * exp(-dot(d, d) * 2.6);
+            c *= 1.0 - 0.22 * v;
+            float envBgMix = saturate(EnvironmentParams.w);
+            if (EnvironmentParams.x > 0.5 && envBgMix > 0.0001)
             {
-                // Reconstruct the world-space view ray and sample the equirectangular environment.
+                // The HDR sky is optional: it blends over the plain background with the visibility slider.
                 float2 ndc = float2(i.UV.x * 2.0 - 1.0, 1.0 - i.UV.y * 2.0);
                 float3 dir = normalize(CameraForward.xyz + CameraRight.xyz * (ndc.x * CameraRight.w) + CameraUp.xyz * (ndc.y * CameraUp.w));
                 float rot = EnvironmentParams.y;
@@ -802,15 +1231,9 @@ internal static class Shaders
                 float w = acos(clamp(dir.y, -1.0, 1.0)) / PI;
                 float3 env = EnvTex.Sample(EnvSampler, float2(u, w)).rgb;
                 env *= max(EnvironmentParams.z, 0.0);
-                float3 cOut = ApplyGrade(env);
-                cOut *= 1.0 - 0.16 * v;
-                return float4(cOut, 1.0);
+                float3 envOut = ApplyGrade(env) * (1.0 - 0.16 * v);
+                c = lerp(c, envOut, envBgMix);
             }
-            float t = saturate(i.UV.y);
-            float3 c = lerp(BackgroundTop.rgb, BackgroundBottom.rgb, t);
-            float2 d = i.UV - float2(0.5, 0.42);
-            c += BackgroundTop.rgb * 0.16 * exp(-dot(d, d) * 2.6);
-            c *= 1.0 - 0.22 * v;
             return float4(c, 1.0);
         }
         """;

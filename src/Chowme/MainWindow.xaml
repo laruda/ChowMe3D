@@ -489,22 +489,22 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="KeyIntensityLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="KeyIntensitySlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="6" Value="3.1" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="KeyIntensityValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="KeyIntensityValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,7">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                     <ColumnDefinition Width="28"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="KeyAzimuthLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="KeyAzimuthSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="-180" Maximum="180" Value="-36" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="KeyAzimuthValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="KeyAzimuthValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                                 <Button x:Name="KeyAzimuthAnimateButton" Grid.Column="3" Style="{StaticResource GhostButton}" Click="OnAzimuthAnimateClick" Padding="2,1" HorizontalAlignment="Right" VerticalAlignment="Center"
                                                         AutomationProperties.AutomationId="KeyAzimuthAnimateButton" ToolTipService.ShowOnDisabled="True">
                                                     <TextBlock x:Name="KeyAzimuthAnimateIcon" Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource TextDimBrush}" RenderTransformOrigin="0.5,0.5">
@@ -518,11 +518,11 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="KeyElevationLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="KeyElevationSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="2" Maximum="88" Value="42" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="KeyElevationValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="KeyElevationValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,2">
                                                 <Grid.ColumnDefinitions>
@@ -540,11 +540,11 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="FillIntensityLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="FillIntensitySlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="2.5" Value="0.55" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="FillIntensityValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="FillIntensityValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,2">
                                                 <Grid.ColumnDefinitions>
@@ -562,11 +562,11 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="RimIntensityLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="RimIntensitySlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="3" Value="1.05" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="RimIntensityValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="RimIntensityValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,2">
                                                 <Grid.ColumnDefinitions>
@@ -612,41 +612,51 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="AmbientLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="AmbientSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="2" Value="0.85" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="AmbientValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="AmbientValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,7">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="ReflectionsLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="EnvSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="2" Value="0.9" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="EnvValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="EnvValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,7">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="EnvRotationLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="EnvRotationSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="360" Value="0" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="EnvRotationValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="EnvRotationValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Grid Margin="0,0,0,7">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="40"/>
+                                                    <ColumnDefinition Width="48"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="EnvBackgroundLabel" Style="{StaticResource SliderLabel}"/>
+                                                <Slider x:Name="EnvBackgroundSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="1" Value="0" ValueChanged="OnSceneSliderChanged"/>
+                                                <TextBox x:Name="EnvBackgroundValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="48"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="FovLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="FovSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="15" Maximum="80" Value="36" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBlock x:Name="FovValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+                                                <TextBox x:Name="FovValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
                                             <Border Height="1" Background="{DynamicResource BorderSoftBrush}" Margin="0,6,0,10"/>
                                             <Grid Margin="0,0,0,8">
@@ -745,14 +755,6 @@
                                     </Button>
                                     <Border x:Name="ModelShadingCard" Style="{StaticResource Card}">
                                         <StackPanel>
-                                            <UniformGrid Columns="2" Margin="0,0,0,8">
-                                                <ToggleButton x:Name="ModelShadingScopeAll" Style="{StaticResource SegmentToggle}" Click="OnModelShadingScopeClick" Tag="all" Padding="4,5">
-                                                    <TextBlock x:Name="ModelShadingScopeAllText" FontSize="11.5"/>
-                                                </ToggleButton>
-                                                <ToggleButton x:Name="ModelShadingScopeSel" Style="{StaticResource SegmentToggle}" Click="OnModelShadingScopeClick" Tag="selected" Padding="4,5" Margin="2,0,0,0">
-                                                    <TextBlock x:Name="ModelShadingScopeSelText" FontSize="11.5"/>
-                                                </ToggleButton>
-                                            </UniformGrid>
                                             <UniformGrid Columns="3">
                                                 <ToggleButton x:Name="ModelShadingPbr" Style="{StaticResource SegmentToggle}" Click="OnModelShadingClick" Tag="pbr" Padding="4,6">
                                                     <TextBlock x:Name="ModelShadingPbrText" FontSize="11.5"/>

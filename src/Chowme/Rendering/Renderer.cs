@@ -48,6 +48,32 @@ public sealed class Renderer : IDisposable
         public Vector4 ToonTweaks3;
         public Vector4 WireColor;
         public Vector4 BackgroundImageParams;
+        public Vector4 AnimeToggles;   // x shadowEdge, y threeShade, z softGradient, w halftone
+        public Vector4 AnimeToggles2;  // x rimLight, y matCap, z metalRamp, w softLight
+        public Vector4 AnimeToggles3;  // x faceMode, y indicator, z getHit, w upgrade
+        public Vector4 AnimeParams1;   // x ramp smoothness, y texture brightness, z receiveShadow, w alphaValue
+        public Vector4 AnimeParams2;   // x second threshold, y second smooth, z soft gradient intensity, w soft gradient range
+        public Vector4 AnimeParams3;   // x metal intensity, y hair highlight value, z soft light highlight, w rim use light color
+        public Vector4 AnimeParams4;   // x matCap intensity, y matCap hue, z matCap shadow fade, w matCap multiply
+        public Vector4 AnimeParams5;   // x pattern density, y pattern angle, z pattern strength, w pattern softness
+        public Vector4 AnimeParams6;   // x pattern type, y pattern apply, z pattern source, w pattern space
+        public Vector4 AnimeParams7;   // x pattern min px, y pattern screen cells, z pattern ref distance, w pattern distance scale
+        public Vector4 AnimeParams8;   // x pattern range start, y pattern range end, z dissolve value, w start dissolve
+        public Vector4 AnimeParams9;   // x end dissolve, y glow size, z face UV scale, w flip UV face
+        public Vector4 AnimeParams10;  // x face UV offset x, y face UV offset y, z indicator strength, w indicator fresnel power
+        public Vector4 AnimeParams11;  // x getHit strength, y getHit fresnel power, z upgrade active, w upgrade intensity
+        public Vector4 AnimeParams12;  // x upgrade min brightness, y shadow edge intensity, z shadow edge width, w emissive intensity
+        public Vector4 AnimeShadowEdgeColor;
+        public Vector4 AnimeSecondShadeColor;
+        public Vector4 AnimeSoftGradientColor;
+        public Vector4 AnimeHairColor;
+        public Vector4 AnimeEmissiveColor;
+        public Vector4 AnimeMatCapColor;
+        public Vector4 AnimeDissolveColor;
+        public Vector4 AnimePatternColor;
+        public Vector4 AnimeIndicatorColor;
+        public Vector4 AnimeGetHitColor;
+        public Vector4 AnimeUpgradeColor;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -73,6 +99,33 @@ public sealed class Renderer : IDisposable
         public Vector4 ObjShadeColor;   // rgb shade tint
         public Vector4 ObjHighlightColor; // rgb anime highlight color
         public Vector4 ObjOutlineColor; // rgb outline color
+        public Vector4 MapParams3;      // x matCap scale
+        public Vector4 ObjAnimeToggles;
+        public Vector4 ObjAnimeToggles2;
+        public Vector4 ObjAnimeToggles3;
+        public Vector4 ObjAnimeParams1;
+        public Vector4 ObjAnimeParams2;
+        public Vector4 ObjAnimeParams3;
+        public Vector4 ObjAnimeParams4;
+        public Vector4 ObjAnimeParams5;
+        public Vector4 ObjAnimeParams6;
+        public Vector4 ObjAnimeParams7;
+        public Vector4 ObjAnimeParams8;
+        public Vector4 ObjAnimeParams9;
+        public Vector4 ObjAnimeParams10;
+        public Vector4 ObjAnimeParams11;
+        public Vector4 ObjAnimeParams12;
+        public Vector4 ObjAnimeShadowEdgeColor;
+        public Vector4 ObjAnimeSecondShadeColor;
+        public Vector4 ObjAnimeSoftGradientColor;
+        public Vector4 ObjAnimeHairColor;
+        public Vector4 ObjAnimeEmissiveColor;
+        public Vector4 ObjAnimeMatCapColor;
+        public Vector4 ObjAnimeDissolveColor;
+        public Vector4 ObjAnimePatternColor;
+        public Vector4 ObjAnimeIndicatorColor;
+        public Vector4 ObjAnimeGetHitColor;
+        public Vector4 ObjAnimeUpgradeColor;
     }
 
     /// <summary>GPU textures for one per-object custom map configuration.</summary>
@@ -89,6 +142,12 @@ public sealed class Renderer : IDisposable
         public TextureView? MrView;
         public Texture? EmissiveTexture;
         public TextureView? EmissiveView;
+        public Texture? MatCapTexture;
+        public TextureView? MatCapView;
+        public Texture? FaceTexture;
+        public TextureView? FaceView;
+        public Texture? PatternTexture;
+        public TextureView? PatternView;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -291,6 +350,10 @@ public sealed class Renderer : IDisposable
                 new ResourceLayoutElementDescription("OcclusionTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("EmissiveTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("ShadowMap", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("MatCapTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("FaceTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("DissolveTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("PatternTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("MaterialSampler", ResourceKind.Sampler, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("ShadowSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
 
@@ -738,6 +801,7 @@ public sealed class Renderer : IDisposable
     private ResourceSet CreateMaterialSet(MaterialData md, MapOverrideConfig? mapCfg, DeviceBuffer buffer)
     {
         TextureView? aoView = null, mrView = null, baseView = null, normalView = null, emissiveView = null;
+        TextureView? matCapView = null, faceView = null, patternView = null;
         if (mapCfg != null && _mapOverrides.TryGetValue(mapCfg, out var gpu))
         {
             aoView = gpu.AoView;
@@ -745,6 +809,9 @@ public sealed class Renderer : IDisposable
             baseView = gpu.BaseColorView;
             normalView = gpu.NormalView;
             emissiveView = gpu.EmissiveView;
+            matCapView = gpu.MatCapView;
+            faceView = gpu.FaceView;
+            patternView = gpu.PatternView;
         }
         return _factory.CreateResourceSet(new ResourceSetDescription(
             _materialLayout,
@@ -755,6 +822,10 @@ public sealed class Renderer : IDisposable
             aoView ?? ViewFor(md.OcclusionTexture, _whiteView),
             emissiveView ?? ViewFor(md.EmissiveTexture, _whiteView),
             _shadowView,
+            matCapView ?? _whiteView,
+            faceView ?? _whiteView,
+            _whiteView,
+            patternView ?? _whiteView,
             _materialSampler,
             _shadowSampler));
     }
@@ -771,8 +842,20 @@ public sealed class Renderer : IDisposable
         bool customMetallic = mapCfg?.MetallicMap != null;
         bool customRough = mapCfg?.RoughnessMap != null;
         bool customEmissive = mapCfg?.EmissiveMap != null;
+        bool customMatCap = mapCfg?.MatCapMap != null;
+        bool customFace = mapCfg?.FaceMap != null;
+        bool customPattern = mapCfg?.PatternMap != null;
+        bool clearBase = mapCfg?.BaseColorCleared == true;
+        bool clearNormal = mapCfg?.NormalCleared == true;
+        bool clearAo = mapCfg?.AoCleared == true;
+        bool clearMetallic = mapCfg?.MetallicCleared == true;
+        bool clearRough = mapCfg?.RoughnessCleared == true;
+        bool clearEmissive = mapCfg?.EmissiveCleared == true;
         int mapFlags = (customAo ? 1 : 0) | (customMetallic ? 2 : 0) | (customRough ? 4 : 0)
-                       | (customBase ? 8 : 0) | (customNormal ? 16 : 0);
+                       | (customBase ? 8 : 0) | (customNormal ? 16 : 0)
+                       | (customMatCap ? 32 : 0) | (customFace ? 64 : 0)
+                       | (customPattern ? 256 : 0)
+                       | (clearMetallic ? 512 : 0) | (clearRough ? 1024 : 0) | (clearAo ? 2048 : 0);
         // The emissive multiplier applies to the material emissive even without a custom emissive map.
         float emissiveScale = MathF.Max(mapCfg?.EmissiveScale ?? 1f, 0f);
         Vector4 emissive;
@@ -791,12 +874,12 @@ public sealed class Renderer : IDisposable
             EmissiveFactorCutoff = emissive,
             Params = new Vector4(md.Metallic, md.Roughness, md.NormalScale, md.OcclusionStrength),
             Flags = new Vector4(
-                md.BaseColorTexture != null || customBase ? 1 : 0,
-                md.NormalTexture != null || customNormal ? 1 : 0,
-                md.MetalRoughTexture != null || customMetallic || customRough ? 1 : 0,
-                md.OcclusionTexture != null || customAo ? 1 : 0),
+                (md.BaseColorTexture != null && !clearBase) || customBase ? 1 : 0,
+                (md.NormalTexture != null && !clearNormal) || customNormal ? 1 : 0,
+                (md.MetalRoughTexture != null && !(clearMetallic && clearRough)) || customMetallic || customRough ? 1 : 0,
+                (md.OcclusionTexture != null && !clearAo) || customAo ? 1 : 0),
             Flags2 = new Vector4(
-                md.EmissiveTexture != null || customEmissive ? 1 : 0,
+                (md.EmissiveTexture != null && !clearEmissive) || customEmissive ? 1 : 0,
                 _settings.DoubleSided ? 1 : 0,
                 md.AlphaMode == AlphaMode.Mask ? 1 : 0,
                 md.Unlit ? 1 : 0),
@@ -814,7 +897,66 @@ public sealed class Renderer : IDisposable
             ObjRimColor = new Vector4(sc?.ToonRimColor ?? Vector3.One, 1f),
             ObjShadeColor = new Vector4(sc?.ToonShadeColor ?? new Vector3(0.52f, 0.56f, 0.70f), 1f),
             ObjHighlightColor = new Vector4(sc?.ToonHighlightColor ?? Vector3.One, 1f),
-            ObjOutlineColor = new Vector4(sc?.OutlineColor ?? new Vector3(0.025f, 0.025f, 0.035f), 1f)
+            ObjOutlineColor = new Vector4(sc?.OutlineColor ?? new Vector3(0.025f, 0.025f, 0.035f), 1f),
+            MapParams3 = new Vector4(mapCfg?.MatCapScale ?? 1f, 0f, 0f, 0f),
+            ObjAnimeToggles = new Vector4(
+                sc != null && sc.ShadowEdge ? 1f : 0f, sc != null && sc.ThreeShade ? 1f : 0f,
+                sc != null && sc.SoftGradient ? 1f : 0f, sc != null && sc.Halftone ? 1f : 0f),
+            ObjAnimeToggles2 = new Vector4(1f,
+                sc == null || sc.MatCapEnabled ? 1f : 0f,
+                sc == null || sc.UseMetalRamp ? 1f : 0f,
+                sc == null || sc.SoftLight ? 1f : 0f),
+            ObjAnimeToggles3 = new Vector4(
+                sc != null && sc.FaceMode ? 1f : 0f, sc != null && sc.Indicator ? 1f : 0f,
+                sc != null && sc.GetHit ? 1f : 0f, sc != null && sc.Upgrade ? 1f : 0f),
+            ObjAnimeParams1 = new Vector4(
+                Math.Clamp(sc?.ToonSoftness ?? 0f, 0f, 1f),
+                Math.Max(sc?.AnimeTextureBrightness ?? 0f, 0f),
+                sc == null || sc.AnimeReceiveShadow ? 1f : 0f,
+                Math.Clamp(sc?.AnimeAlphaValue ?? 0f, 0f, 1f)),
+            ObjAnimeParams2 = new Vector4(
+                sc?.SecondShadeThreshold ?? 0f, Math.Max(sc?.SecondShadeSmooth ?? 0f, 1e-3f),
+                sc?.SoftGradientIntensity ?? 0f, sc?.SoftGradientRange ?? 0f),
+            ObjAnimeParams3 = new Vector4(
+                Math.Max(sc?.MetalIntensity ?? 0f, 0f), Math.Max(sc?.HairHighlightValue ?? 0f, 0f),
+                sc?.SoftLightHighlight ?? 0f, sc != null && sc.AnimeRimUseLightColor ? 1f : 0f),
+            ObjAnimeParams4 = new Vector4(
+                Math.Max(sc?.MatCapIntensity ?? 0f, 0f), sc?.MatCapHue ?? 0f,
+                Math.Clamp(sc?.MatCapShadowFade ?? 0f, 0f, 1f), sc != null && sc.MatCapMultiply ? 1f : 0f),
+            ObjAnimeParams5 = new Vector4(
+                Math.Max(sc?.PatternDensity ?? 0f, 1f), sc?.PatternAngle ?? 0f,
+                Math.Clamp(sc?.PatternStrength ?? 0f, 0f, 1f), Math.Clamp(sc?.PatternSoftness ?? 0f, 0f, 1f)),
+            ObjAnimeParams6 = new Vector4(
+                sc?.PatternType ?? 0, sc?.PatternApply ?? 0, sc?.PatternSource ?? 0, sc?.PatternSpace ?? 0),
+            ObjAnimeParams7 = new Vector4(
+                Math.Max(sc?.PatternMinPx ?? 0f, 0.1f), Math.Max(sc?.PatternScreenCells ?? 0f, 1f),
+                Math.Max(sc?.PatternRefDistance ?? 0f, 0.01f), sc?.PatternDistanceScale ?? 0f),
+            ObjAnimeParams8 = new Vector4(
+                sc?.PatternRangeStart ?? 0f, sc?.PatternRangeEnd ?? 0f,
+                Math.Clamp(sc?.DissolveValue ?? 0f, 0f, 1f), sc?.StartDissolve ?? 0f),
+            ObjAnimeParams9 = new Vector4(
+                sc?.EndDissolve ?? 0f, Math.Max(sc?.DissolveGlowSize ?? 0f, 0f),
+                Math.Max(sc?.FaceShadowUVScale ?? 0f, 0f), sc != null && sc.FlipUvFace ? 1f : 0f),
+            ObjAnimeParams10 = new Vector4(
+                sc?.FaceShadowUVOffsetX ?? 0f, sc?.FaceShadowUVOffsetY ?? 0f,
+                Math.Clamp(sc?.IndicatorStrength ?? 0f, 0f, 1f), Math.Max(sc?.IndicatorFresnelPower ?? 0f, 0.1f)),
+            ObjAnimeParams11 = new Vector4(
+                Math.Clamp(sc?.GetHitStrength ?? 0f, 0f, 1f), Math.Max(sc?.GetHitFresnelPower ?? 0f, 0.1f),
+                Math.Clamp(sc?.UpgradeActive ?? 0f, 0f, 1f), Math.Max(sc?.UpgradeIntensity ?? 0f, 0f)),
+            ObjAnimeParams12 = new Vector4(
+                sc?.UpgradeMinBrightness ?? 0f, Math.Clamp(sc?.ShadowEdgeIntensity ?? 0f, 0f, 1f),
+                Math.Clamp(sc?.ShadowEdgeWidth ?? 0f, 0f, 1f), Math.Max(sc?.AnimeEmissiveIntensity ?? 0f, 0f)),
+            ObjAnimeShadowEdgeColor = new Vector4(sc?.ShadowEdgeColor ?? new Vector3(1f, 0.7098f, 0.4941f), 1f),
+            ObjAnimeSecondShadeColor = new Vector4(sc?.SecondShadeColor ?? new Vector3(0.72f, 0.55f, 0.62f), 1f),
+            ObjAnimeSoftGradientColor = new Vector4(sc?.SoftGradientColor ?? new Vector3(0.75f, 0.70f, 0.85f), 1f),
+            ObjAnimeHairColor = new Vector4(sc?.HairColor ?? Vector3.One, 1f),
+            ObjAnimeEmissiveColor = new Vector4(sc?.AnimeEmissiveColor ?? Vector3.One, 1f),
+            ObjAnimeMatCapColor = new Vector4(sc?.MatCapColor ?? Vector3.One, 1f),
+            ObjAnimeDissolveColor = new Vector4(sc?.DissolveColor ?? Vector3.One, 1f),
+            ObjAnimePatternColor = new Vector4(sc?.PatternColor ?? new Vector3(0.05f, 0.04f, 0.06f), 1f),
+            ObjAnimeIndicatorColor = new Vector4(sc?.IndicatorColor ?? Vector3.One, 1f),
+            ObjAnimeGetHitColor = new Vector4(sc?.GetHitColor ?? Vector3.One, 1f),
+            ObjAnimeUpgradeColor = new Vector4(sc?.UpgradeColor ?? new Vector3(1f, 0.75f, 0.5f), 1f)
         };
     }
 
@@ -888,6 +1030,9 @@ public sealed class Renderer : IDisposable
         UploadOverride(cfg.BaseColorMap, out gpu.BaseColorTexture, out gpu.BaseColorView);
         UploadOverride(cfg.NormalMap, out gpu.NormalTexture, out gpu.NormalView);
         UploadOverride(cfg.EmissiveMap, out gpu.EmissiveTexture, out gpu.EmissiveView);
+        UploadOverride(cfg.MatCapMap, out gpu.MatCapTexture, out gpu.MatCapView);
+        UploadOverride(cfg.FaceMap, out gpu.FaceTexture, out gpu.FaceView);
+        UploadOverride(cfg.PatternMap, out gpu.PatternTexture, out gpu.PatternView);
         var ao = MapTextureBuilder.PrepareAo(cfg.AoMap, cfg.AoInvert);
         if (ao != null)
         {
@@ -930,6 +1075,12 @@ public sealed class Renderer : IDisposable
             gpu.MrTexture?.Dispose();
             gpu.EmissiveView?.Dispose();
             gpu.EmissiveTexture?.Dispose();
+            gpu.MatCapView?.Dispose();
+            gpu.MatCapTexture?.Dispose();
+            gpu.FaceView?.Dispose();
+            gpu.FaceTexture?.Dispose();
+            gpu.PatternView?.Dispose();
+            gpu.PatternTexture?.Dispose();
         }
         _mapOverrides.Clear();
     }
@@ -1478,7 +1629,7 @@ public sealed class Renderer : IDisposable
             CameraRight = new Vector4(_camera.Right, tanHalfH),
             CameraUp = new Vector4(_camera.Up, tanHalfV),
             CameraForward = new Vector4(_camera.Forward, 0f),
-            EnvironmentParams = new Vector4(s.Environment != null ? 1f : 0f, s.EnvironmentRotationRad, s.EnvironmentIntensity, 0f),
+            EnvironmentParams = new Vector4(s.Environment != null ? 1f : 0f, s.EnvironmentRotationRad, s.EnvironmentIntensity, Math.Clamp(s.EnvironmentBackground, 0f, 1f)),
             ShadingParams = new Vector4(
                 s.ShadingMode,
                 MathF.Max(_scene?.Bounds.Radius ?? 0.1f, 1e-4f) * 0.175f,
@@ -1496,7 +1647,33 @@ public sealed class Renderer : IDisposable
             ToonHighlightColor = new Vector4(s.ToonHighlightColor, 1f),
             ToonTweaks3 = new Vector4(s.ToonLightMix, s.EmissiveBoost, 0f, 0f),
             WireColor = new Vector4(s.WireColor, Math.Clamp(s.WireOpacity, 0f, 1f)),
-            BackgroundImageParams = Vector4.Zero
+            BackgroundImageParams = Vector4.Zero,
+            AnimeToggles = new Vector4(s.ShadowEdge ? 1f : 0f, s.ThreeShade ? 1f : 0f, s.SoftGradient ? 1f : 0f, s.Halftone ? 1f : 0f),
+            AnimeToggles2 = new Vector4(1f, s.MatCapEnabled ? 1f : 0f, s.UseMetalRamp ? 1f : 0f, s.SoftLight ? 1f : 0f),
+            AnimeToggles3 = new Vector4(s.FaceMode ? 1f : 0f, s.Indicator ? 1f : 0f, s.GetHit ? 1f : 0f, s.Upgrade ? 1f : 0f),
+            AnimeParams1 = new Vector4(Math.Clamp(s.ToonSoftness, 0f, 1f), Math.Max(s.AnimeTextureBrightness, 0f), s.AnimeReceiveShadow ? 1f : 0f, Math.Clamp(s.AnimeAlphaValue, 0f, 1f)),
+            AnimeParams2 = new Vector4(s.SecondShadeThreshold, Math.Max(s.SecondShadeSmooth, 1e-3f), s.SoftGradientIntensity, s.SoftGradientRange),
+            AnimeParams3 = new Vector4(Math.Max(s.MetalIntensity, 0f), Math.Max(s.HairHighlightValue, 0f), s.SoftLightHighlight, s.AnimeRimUseLightColor ? 1f : 0f),
+            AnimeParams4 = new Vector4(Math.Max(s.MatCapIntensity, 0f), s.MatCapHue, Math.Clamp(s.MatCapShadowFade, 0f, 1f), s.MatCapMultiply ? 1f : 0f),
+            AnimeParams5 = new Vector4(Math.Max(s.PatternDensity, 1f), s.PatternAngle, Math.Clamp(s.PatternStrength, 0f, 1f), Math.Clamp(s.PatternSoftness, 0f, 1f)),
+            AnimeParams6 = new Vector4(s.PatternType, s.PatternApply, s.PatternSource, s.PatternSpace),
+            AnimeParams7 = new Vector4(Math.Max(s.PatternMinPx, 0.1f), Math.Max(s.PatternScreenCells, 1f), Math.Max(s.PatternRefDistance, 0.01f), s.PatternDistanceScale),
+            AnimeParams8 = new Vector4(s.PatternRangeStart, s.PatternRangeEnd, Math.Clamp(s.DissolveValue, 0f, 1f), s.StartDissolve),
+            AnimeParams9 = new Vector4(s.EndDissolve, Math.Max(s.DissolveGlowSize, 0f), Math.Max(s.FaceShadowUVScale, 0f), s.FlipUvFace ? 1f : 0f),
+            AnimeParams10 = new Vector4(s.FaceShadowUVOffsetX, s.FaceShadowUVOffsetY, Math.Clamp(s.IndicatorStrength, 0f, 1f), Math.Max(s.IndicatorFresnelPower, 0.1f)),
+            AnimeParams11 = new Vector4(Math.Clamp(s.GetHitStrength, 0f, 1f), Math.Max(s.GetHitFresnelPower, 0.1f), Math.Clamp(s.UpgradeActive, 0f, 1f), Math.Max(s.UpgradeIntensity, 0f)),
+            AnimeParams12 = new Vector4(s.UpgradeMinBrightness, Math.Clamp(s.ShadowEdgeIntensity, 0f, 1f), Math.Clamp(s.ShadowEdgeWidth, 0f, 1f), Math.Max(s.AnimeEmissiveIntensity, 0f)),
+            AnimeShadowEdgeColor = new Vector4(s.ShadowEdgeColor, 1f),
+            AnimeSecondShadeColor = new Vector4(s.SecondShadeColor, 1f),
+            AnimeSoftGradientColor = new Vector4(s.SoftGradientColor, 1f),
+            AnimeHairColor = new Vector4(s.HairColor, 1f),
+            AnimeEmissiveColor = new Vector4(s.AnimeEmissiveColor, 1f),
+            AnimeMatCapColor = new Vector4(s.MatCapColor, 1f),
+            AnimeDissolveColor = new Vector4(s.DissolveColor, 1f),
+            AnimePatternColor = new Vector4(s.PatternColor, 1f),
+            AnimeIndicatorColor = new Vector4(s.IndicatorColor, 1f),
+            AnimeGetHitColor = new Vector4(s.GetHitColor, 1f),
+            AnimeUpgradeColor = new Vector4(s.UpgradeColor, 1f)
         };
     }
 

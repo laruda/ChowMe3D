@@ -120,6 +120,30 @@ public sealed class MeshData
     /// <summary>User-controlled shape key weights, one per morph target.</summary>
     public float[] MorphWeights { get; set; } = Array.Empty<float>();
 
+    private bool?[]? _morphModifies;
+
+    /// <summary>True when the shape key changes at least one vertex position or normal.</summary>
+    public bool MorphTargetModifiesMesh(int targetIndex)
+    {
+        if (targetIndex < 0 || targetIndex >= MorphTargets.Count) return false;
+        if (_morphModifies == null || _morphModifies.Length != MorphTargets.Count) _morphModifies = new bool?[MorphTargets.Count];
+        if (_morphModifies[targetIndex].HasValue) return _morphModifies[targetIndex]!.Value;
+        bool changes = false;
+        var tv = MorphTargets[targetIndex].Vertices;
+        int count = Math.Min(Vertices.Length, tv.Length);
+        for (int i = 0; i < count; i++)
+        {
+            if ((Vertices[i].Position - tv[i].Position).LengthSquared() > 1e-10f
+                || (Vertices[i].Normal - tv[i].Normal).LengthSquared() > 1e-8f)
+            {
+                changes = true;
+                break;
+            }
+        }
+        _morphModifies[targetIndex] = changes;
+        return changes;
+    }
+
     /// <summary>Set by the animator when WorldVertices changed and the GPU copy must be refreshed.</summary>
     public bool Dirty { get; set; } = true;
 }
@@ -229,6 +253,7 @@ public struct Bounds3
 public sealed class MapOverrideConfig
 {
     public TextureData? BaseColorMap { get; set; }
+    public bool BaseColorCleared { get; set; }
     public float BaseColorScale { get; set; } = 1f;
     /// <summary>Custom tint multiplied into the base color (map or material).</summary>
     public Vector3 BaseColorTint { get; set; } = Vector3.One;
@@ -236,31 +261,49 @@ public sealed class MapOverrideConfig
     public bool BaseColorTintEnabled { get; set; } = true;
 
     public TextureData? NormalMap { get; set; }
+    public bool NormalCleared { get; set; }
     public float NormalScale { get; set; } = 1f;
     /// <summary>True for OpenGL normal maps (green = Y+), false for DirectX maps (green = Y-).</summary>
     public bool NormalOpenGL { get; set; } = true;
 
     public TextureData? AoMap { get; set; }
+    public bool AoCleared { get; set; }
     public bool AoInvert { get; set; }
     public float AoScale { get; set; } = 1f;
 
     public TextureData? MetallicMap { get; set; }
+    public bool MetallicCleared { get; set; }
     public bool MetallicInvert { get; set; }
     public float MetallicScale { get; set; } = 1f;
 
     public TextureData? RoughnessMap { get; set; }
+    public bool RoughnessCleared { get; set; }
     /// <summary>True reads the map as smoothness (inverts it to roughness).</summary>
     public bool RoughnessInvert { get; set; }
     public float RoughnessScale { get; set; } = 1f;
 
     public TextureData? EmissiveMap { get; set; }
+    public bool EmissiveCleared { get; set; }
     public float EmissiveScale { get; set; } = 1f;
 
-    public bool HasAnyMap => BaseColorMap != null || NormalMap != null || AoMap != null
-                             || MetallicMap != null || RoughnessMap != null || EmissiveMap != null;
+    public TextureData? MatCapMap { get; set; }
+    public float MatCapScale { get; set; } = 1f;
 
-    /// <summary>True when the configuration has any texture or a non-white base color tint.</summary>
-    public bool HasAnySettings => HasAnyMap || (BaseColorTintEnabled && BaseColorTint != Vector3.One);
+    // Anime style maps
+    public TextureData? FaceMap { get; set; }
+    public TextureData? PatternMap { get; set; }
+
+    public bool HasAnyMap => BaseColorMap != null || NormalMap != null || AoMap != null
+                             || MetallicMap != null || RoughnessMap != null || EmissiveMap != null
+                             || MatCapMap != null || FaceMap != null || PatternMap != null;
+
+    /// <summary>True when the configuration has any texture, non-default multiplier, invert flag or tint.</summary>
+    public bool HasAnySettings => HasAnyMap
+        || BaseColorCleared || NormalCleared || AoCleared || MetallicCleared || RoughnessCleared || EmissiveCleared
+        || BaseColorScale != 1f || NormalScale != 1f || AoScale != 1f || MetallicScale != 1f
+        || RoughnessScale != 1f || EmissiveScale != 1f || MatCapScale != 1f
+        || AoInvert || MetallicInvert || RoughnessInvert || !NormalOpenGL
+        || (BaseColorTintEnabled && BaseColorTint != Vector3.One);
 }
 
 /// <summary>Per-object shader settings that replace the global shader values while enabled.</summary>
@@ -288,6 +331,78 @@ public sealed class ObjectShaderOverride
     public Vector3 ToonHighlightColor { get; set; } = new(1f, 0.98f, 0.92f);
     public float OutlineWidth { get; set; } = 0.08f;
     public Vector3 OutlineColor { get; set; } = new(0.025f, 0.025f, 0.035f);
+
+    // Anime style shader options
+    public float AnimeTextureBrightness { get; set; } = 1.2f;
+    public float AnimeShadowSoftness { get; set; } = 0.5f;
+    public bool AnimeReceiveShadow { get; set; } = true;
+    public bool ShadowEdge { get; set; }
+    public float ShadowEdgeIntensity { get; set; } = 0.45f;
+    public float ShadowEdgeWidth { get; set; } = 1.0f;
+    public Vector3 ShadowEdgeColor { get; set; } = new(1.0f, 0.7098f, 0.4941f);
+    public bool ThreeShade { get; set; }
+    public float SecondShadeThreshold { get; set; } = 0.2f;
+    public Vector3 SecondShadeColor { get; set; } = new(0.72f, 0.55f, 0.62f);
+    public float SecondShadeSmooth { get; set; } = 0.05f;
+    public bool SoftGradient { get; set; }
+    public Vector3 SoftGradientColor { get; set; } = new(0.75f, 0.70f, 0.85f);
+    public float SoftGradientIntensity { get; set; } = 1.0f;
+    public float SoftGradientRange { get; set; } = 1.0f;
+    public float HairHighlightValue { get; set; }
+    public Vector3 HairColor { get; set; } = Vector3.One;
+    public Vector3 AnimeEmissiveColor { get; set; } = Vector3.One;
+    public float AnimeEmissiveIntensity { get; set; }
+    public float MetalIntensity { get; set; } = 1.0f;
+    public bool UseMetalRamp { get; set; } = true;
+    public bool SoftLight { get; set; } = true;
+    public float SoftLightHighlight { get; set; } = 0.5f;
+    public bool AnimeRimUseLightColor { get; set; }
+    public float AnimeAlphaValue { get; set; } = 1.0f;
+    public bool MatCapEnabled { get; set; } = true;
+    public float MatCapIntensity { get; set; } = 1.0f;
+    public float MatCapHue { get; set; }
+    public bool MatCapMultiply { get; set; }
+    public float MatCapShadowFade { get; set; }
+    public Vector3 MatCapColor { get; set; } = Vector3.One;
+    public bool Halftone { get; set; }
+    public int PatternType { get; set; }
+    public int PatternApply { get; set; }
+    public int PatternSource { get; set; }
+    public int PatternSpace { get; set; }
+    public float PatternDensity { get; set; } = 64f;
+    public float PatternMinPx { get; set; } = 3f;
+    public float PatternScreenCells { get; set; } = 80f;
+    public float PatternRefDistance { get; set; } = 3f;
+    public float PatternDistanceScale { get; set; } = 1f;
+    public float PatternAngle { get; set; } = 45f;
+    public float PatternRangeStart { get; set; } = 0.05f;
+    public float PatternRangeEnd { get; set; } = 0.6f;
+    public float PatternSoftness { get; set; }
+    public Vector3 PatternColor { get; set; } = new(0.05f, 0.04f, 0.06f);
+    public float PatternStrength { get; set; } = 1f;
+    public float DissolveValue { get; set; }
+    public float StartDissolve { get; set; }
+    public float EndDissolve { get; set; } = 0.5f;
+    public float DissolveGlowSize { get; set; } = 0.05f;
+    public Vector3 DissolveColor { get; set; } = Vector3.One;
+    public bool FaceMode { get; set; }
+    public float FaceShadowUVScale { get; set; } = 1f;
+    public float FaceShadowUVOffsetX { get; set; }
+    public float FaceShadowUVOffsetY { get; set; }
+    public bool FlipUvFace { get; set; }
+    public bool Indicator { get; set; }
+    public float IndicatorStrength { get; set; }
+    public Vector3 IndicatorColor { get; set; } = Vector3.One;
+    public float IndicatorFresnelPower { get; set; } = 1f;
+    public bool GetHit { get; set; }
+    public float GetHitStrength { get; set; }
+    public Vector3 GetHitColor { get; set; } = Vector3.One;
+    public float GetHitFresnelPower { get; set; } = 1f;
+    public bool Upgrade { get; set; }
+    public float UpgradeActive { get; set; }
+    public Vector3 UpgradeColor { get; set; } = new(1f, 0.75f, 0.5f);
+    public float UpgradeIntensity { get; set; } = 5f;
+    public float UpgradeMinBrightness { get; set; } = 0.5f;
 }
 
 public sealed class ModelScene
