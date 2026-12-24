@@ -1,0 +1,16 @@
+# Build outputs
+build/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.log
+
+# Local tooling and chat attachments
+.freebuff/
+.cloud-attachments/
+
+# OS files
+Thumbs.db
+.DS_Store

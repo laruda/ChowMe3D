@@ -1,0 +1,59 @@
+<Window x:Class="Chowme.ColorPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Chowme 3D" Width="350" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI" FontSize="13"
+        Icon="pack://application:,,,/Assets/app.ico" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+            CornerRadius="16" MouseLeftButtonDown="OnDrag">
+        <StackPanel Margin="22,18,22,18">
+            <TextBlock x:Name="TitleText" FontSize="16" FontWeight="SemiBold"/>
+            <Border x:Name="PreviewBorder" Height="52" CornerRadius="10" Margin="0,12,0,10" BorderBrush="#33FFFFFF" BorderThickness="1"/>
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="HexLabel" Style="{StaticResource SliderLabel}" Margin="0,0,10,0"/>
+                <TextBox x:Name="HexBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" MaxLength="7" TextChanged="OnHexTextChanged"/>
+            </Grid>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="34"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="RedLabel" Style="{StaticResource SliderLabel}"/>
+                <Slider x:Name="RedSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="255" Value="255" ValueChanged="OnSliderChanged"/>
+                <TextBlock x:Name="RedValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+            </Grid>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="34"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="GreenLabel" Style="{StaticResource SliderLabel}"/>
+                <Slider x:Name="GreenSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="255" Value="255" ValueChanged="OnSliderChanged"/>
+                <TextBlock x:Name="GreenValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+            </Grid>
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="34"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="BlueLabel" Style="{StaticResource SliderLabel}"/>
+                <Slider x:Name="BlueSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="255" Value="255" ValueChanged="OnSliderChanged"/>
+                <TextBlock x:Name="BlueValue" Grid.Column="2" Style="{StaticResource SliderValue}"/>
+            </Grid>
+            <UniformGrid Columns="2">
+                <Button x:Name="CancelButton" Style="{StaticResource SecondaryButton}" Click="OnCancelClick" Margin="0,0,4,0"/>
+                <Button x:Name="OkButton" Style="{StaticResource PrimaryButton}" Click="OnOkClick" Margin="4,0,0,0"/>
+            </UniformGrid>
+        </StackPanel>
+    </Border>
+</Window>

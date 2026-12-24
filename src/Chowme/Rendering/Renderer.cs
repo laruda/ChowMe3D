@@ -1,0 +1,2159 @@
+using System.Diagnostics;
+using System.IO;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Chowme.Core;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using Veldrid;
+
+namespace Chowme.Rendering;
+
+/// <summary>Direct3D 11 renderer hosted in the WPF viewport. Geometry is baked in world space by the animator.</summary>
+public sealed class Renderer : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct SceneUniform
+    {
+        public Matrix4x4 ViewProj;
+        public Matrix4x4 LightViewProj;
+        public Vector4 CameraPos;
+        public Vector4 KeyDirIntensity;
+        public Vector4 KeyColor;
+        public Vector4 FillDirIntensity;
+        public Vector4 FillColor;
+        public Vector4 RimDirIntensity;
+        public Vector4 RimColor;
+        public Vector4 AmbientSky;
+        public Vector4 AmbientGround;
+        public Vector4 BackgroundTop;
+        public Vector4 BackgroundBottom;
+        public Vector4 ShadowParams;
+        public Vector4 Adjustments;
+        public Vector4 CameraRight;
+        public Vector4 CameraUp;
+        public Vector4 CameraForward;
+        public Vector4 EnvironmentParams;
+        public Vector4 ShadingParams;
+        public Vector4 ToonTweaks;
+        public Vector4 OutlineColor;
+        public Vector4 ShaderTweaks2;
+        public Vector4 ToonShadeColor;
+        public Vector4 PostParams;
+        public Vector4 PostParams2;
+        public Vector4 ToonTweaks2;
+        public Vector4 ToonRimColor;
+        public Vector4 ToonHighlightColor;
+        public Vector4 ToonTweaks3;
+        public Vector4 WireColor;
+        public Vector4 BackgroundImageParams;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct MaterialUniform
+    {
+        public Vector4 BaseColorFactor;
+        public Vector4 EmissiveFactorCutoff;
+        public Vector4 Params;
+        public Vector4 Flags;
+        public Vector4 Flags2;
+        public Vector4 ToonColorParams; // rgb shadeColor, w shadingShift
+        public Vector4 ToonParams;      // x shadingToony, y rimFresnelPower, z rimLift, w rimLightingMix
+        public Vector4 ToonRimColor;    // rgb rimColor, w isToon
+        public Vector4 ShadingOverride; // x shading mode override (-1 inherit, 0 PBR, 1 Toon, 2 Anime), y 1 when active
+        public Vector4 MapParams;       // x AO scale, y metallic scale, z roughness scale, w custom map flags (1 AO, 2 metallic, 4 roughness, 8 base color, 16 normal)
+        public Vector4 MapParams2;      // x base color scale, y normal scale, z normal Y sign (+1 OpenGL, -1 DirectX)
+        public Vector4 BaseColorTint;   // rgb custom base color tint
+        public Vector4 ObjTweaks1;      // x toon cutoff, y softness, z shadow, w rim
+        public Vector4 ObjTweaks2;      // x anime highlight, y rim power, z rim lighting mix, w light color mix
+        public Vector4 ObjTweaks3;      // x outline width, y emissive boost, z shadow strength, w normal strength
+        public Vector4 ObjTweaks4;      // x specular scale, y highlight size, z highlight sharpness, w 1 when override active
+        public Vector4 ObjRimColor;     // rgb stylized rim color
+        public Vector4 ObjShadeColor;   // rgb shade tint
+        public Vector4 ObjHighlightColor; // rgb anime highlight color
+        public Vector4 ObjOutlineColor; // rgb outline color
+    }
+
+    /// <summary>GPU textures for one per-object custom map configuration.</summary>
+    private sealed class MapOverrideGpu
+    {
+        public MapOverrideConfig Config = null!;
+        public Texture? BaseColorTexture;
+        public TextureView? BaseColorView;
+        public Texture? NormalTexture;
+        public TextureView? NormalView;
+        public Texture? AoTexture;
+        public TextureView? AoView;
+        public Texture? MrTexture;
+        public TextureView? MrView;
+        public Texture? EmissiveTexture;
+        public TextureView? EmissiveView;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct OverlayVertex
+    {
+        public Vector3 Position;
+        public Vector4 Color;
+    }
+
+    private sealed class MaterialGpu
+    {
+        public MaterialData Data = null!;
+        public DeviceBuffer Buffer = null!;
+        public ResourceSet Set = null!;
+    }
+
+    private sealed class MeshGpu
+    {
+        public MeshData Mesh = null!;
+        public DeviceBuffer VertexBuffer = null!;
+        public DeviceBuffer IndexBuffer = null!;
+        public MaterialGpu Material = null!;
+        public int MeshIndex;
+        public bool Visible = true;
+        public bool IsBlend;
+        public bool IsMask;
+        public bool DoubleSided;
+        public Vector3 Center;
+        public int ShadingOverride = -1;
+    }
+
+    private const uint ShadowMapSize = 2048;
+    private const int VertexStride = 48;
+
+    private readonly GraphicsDevice _device;
+    private readonly CommandList _cl;
+    private readonly ResourceFactory _factory;
+    private readonly SceneSettings _settings;
+
+    private readonly ResourceLayout _sceneLayout;
+    private readonly ResourceLayout _materialLayout;
+    private readonly ResourceLayout _envLayout;
+    private readonly ResourceLayout _bgImageLayout;
+    private readonly Sampler _bgImageSampler;
+    private ResourceSet? _bgImageSet;
+    private Texture? _bgImageTexture;
+    private TextureView? _bgImageView;
+    private string? _loadedBackgroundImagePath;
+    private bool _bgImageActive;
+    private float _bgImageAspect = 1f;
+    private readonly Sampler _envSampler;
+    private readonly Sampler _envMipSampler;
+    private readonly Texture _envDummyTexture;
+    private readonly TextureView _envDummyView;
+    private ResourceSet _envSet = null!;
+    private ResourceSet _envPbrSet = null!;
+    private Texture? _envTexture;
+    private TextureView? _envView;
+    private EnvironmentMap? _loadedEnvironment;
+    private int _envMipLevels = 1;
+    private readonly DeviceBuffer _sceneBuffer;
+    private readonly ResourceSet _sceneSet;
+
+    private readonly Sampler _materialSampler;
+    private readonly Sampler _shadowSampler;
+    private readonly Texture _whiteTexture;
+    private readonly Texture _flatNormalTexture;
+    private readonly TextureView _whiteView;
+    private readonly TextureView _flatNormalView;
+
+    private readonly Texture _shadowTexture;
+    private readonly TextureView _shadowView;
+    private readonly Framebuffer _shadowFramebuffer;
+    private readonly OutputDescription _shadowOutputs;
+    private readonly OutputDescription _mainOutputs;
+    private readonly PixelFormat _colorFormat;
+    private readonly PixelFormat _depthFormat;
+
+    private readonly Pipeline _pbrOpaqueSingle;
+    private readonly Pipeline _pbrOpaqueDouble;
+    private readonly Pipeline _pbrBlendSingle;
+    private readonly Pipeline _pbrBlendDouble;
+    private readonly Pipeline _wirePipeline;
+    private readonly Pipeline _faceOrientationPipeline;
+    private readonly Pipeline _outlinePipeline;
+    private readonly Pipeline _shadowPipeline;
+    private readonly Pipeline _backgroundPipeline;
+    private readonly Pipeline _gridPipeline;
+    private readonly Pipeline _overlayLinePipeline;
+    private readonly Pipeline _overlayTriPipeline;
+    private readonly Pipeline _postPipeline;
+    private readonly ResourceLayout _postLayout;
+    private readonly Sampler _postSampler;
+    private ResourceSet? _postSet;
+    private Texture? _sceneTargetColor;
+    private TextureView? _sceneTargetColorView;
+    private Texture? _sceneTargetDepth;
+    private Framebuffer? _sceneTargetFb;
+    private uint _sceneTargetW;
+    private uint _sceneTargetH;
+    private readonly Dictionary<MapOverrideConfig, MapOverrideGpu> _mapOverrides = new();
+
+    private readonly OrbitCamera _camera = new();
+    private readonly List<MeshGpu> _meshes = new();
+    private readonly List<MaterialGpu> _materials = new();
+    private readonly Dictionary<TextureData, Texture> _textures = new();
+    private readonly Dictionary<TextureData, TextureView> _textureViews = new();
+    private readonly List<MeshGpu> _blendMeshes = new();
+
+    private ModelScene? _scene;
+    private SceneAnimator? _animator;
+    private DeviceBuffer? _gridBuffer;
+    private uint _gridVertexCount;
+    private DeviceBuffer? _overlayBuffer;
+    private int _overlayCapacity;
+    private DeviceBuffer? _gizmoBuffer;
+    private int _gizmoCapacity;
+    private uint _overlayLineCount;
+    private uint _overlayTriCount;
+    private readonly List<OverlayVertex> _overlayScratch = new();
+    private int _gizmoHoverAxis = -1;
+    private int _gizmoHoverSign;
+
+    private uint _width;
+    private uint _height;
+    private bool _dirty = true;
+    private bool _visibilityDirty = true;
+    private bool _disposed;
+
+    private int _animationIndex = -1;
+    private double _animationTime;
+    private double _animFrameAccumulator;
+    private bool _animationPlaying;
+    private Matrix4x4 _lightViewProj = Matrix4x4.Identity;
+
+    public ModelScene? Scene => _scene;
+    public OrbitCamera Camera => _camera;
+    public SceneSettings Settings => _settings;
+    public int AnimationIndex => _animationIndex;
+    public double AnimationTime => _animationTime;
+    public bool IsAnimationPlaying => _animationPlaying;
+    public bool Loop { get; set; } = true;
+    public double PlaybackSpeed { get; set; } = 1.0;
+    public uint PixelWidth => _width;
+    public uint PixelHeight => _height;
+    public event Action? PlaybackStopped;
+    public event Action? SettingsChangedFromRenderer;
+
+    /// <summary>Called by the viewport after Alt+drag changes the key light.</summary>
+    public void NotifySettingsChangedFromRenderer() => SettingsChangedFromRenderer?.Invoke();
+
+    public Vector3? MeasureStart { get; private set; }
+    public Vector3? MeasureEnd { get; private set; }
+    public bool HasMeasurement => MeasureStart.HasValue && MeasureEnd.HasValue;
+    public event Action? MeasurementChanged;
+
+    public Renderer(IntPtr hwnd, uint width, uint height, SceneSettings settings)
+    {
+        _settings = settings;
+        _width = Math.Max(1, width);
+        _height = Math.Max(1, height);
+
+        var options = new GraphicsDeviceOptions(false, PixelFormat.D32_Float_S8_UInt, false)
+        {
+            ResourceBindingModel = ResourceBindingModel.Improved,
+            SyncToVerticalBlank = false
+        };
+        _device = GraphicsDevice.CreateD3D11(options, hwnd, _width, _height);
+        try
+        {
+            _factory = _device.ResourceFactory;
+            _cl = _factory.CreateCommandList();
+
+            var swapFb = _device.MainSwapchain.Framebuffer;
+            _colorFormat = swapFb.ColorTargets[0].Target.Format;
+            _depthFormat = swapFb.DepthTarget?.Target.Format ?? PixelFormat.D32_Float_S8_UInt;
+
+            _mainOutputs = new OutputDescription
+            {
+                DepthAttachment = new OutputAttachmentDescription(_depthFormat),
+                ColorAttachments = new[] { new OutputAttachmentDescription(_colorFormat) },
+                SampleCount = TextureSampleCount.Count1
+            };
+            _shadowOutputs = new OutputDescription
+            {
+                DepthAttachment = null,
+                ColorAttachments = new[] { new OutputAttachmentDescription(PixelFormat.R32_Float) },
+                SampleCount = TextureSampleCount.Count1
+            };
+
+            // Layout 0: scene constants. Layout 1: material constants + textures + samplers.
+            _sceneLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
+                new ResourceLayoutElementDescription("Scene", ResourceKind.UniformBuffer, ShaderStages.Vertex | ShaderStages.Fragment)));
+
+            _materialLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
+                new ResourceLayoutElementDescription("Material", ResourceKind.UniformBuffer, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("BaseColorTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("NormalTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("MetalRoughTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("OcclusionTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("EmissiveTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("ShadowMap", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("MaterialSampler", ResourceKind.Sampler, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("ShadowSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+
+            _sceneBuffer = _factory.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<SceneUniform>(), BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+            _sceneSet = _factory.CreateResourceSet(new ResourceSetDescription(_sceneLayout, _sceneBuffer));
+
+            // Layout for the HDR environment map used by the background shader.
+            _envLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
+                new ResourceLayoutElementDescription("EnvTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("EnvSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+            _envSampler = _factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Wrap,
+                AddressModeV = SamplerAddressMode.Clamp,
+                AddressModeW = SamplerAddressMode.Clamp,
+                Filter = SamplerFilter.MinLinear_MagLinear_MipLinear,
+                MinimumLod = 0,
+                MaximumLod = 0,
+                LodBias = 0
+            });
+            // Layout for the optional custom background image (background pass only).
+            _bgImageLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
+                new ResourceLayoutElementDescription("BgImageTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("BgImageSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+            _bgImageSampler = _factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Clamp,
+                AddressModeV = SamplerAddressMode.Clamp,
+                AddressModeW = SamplerAddressMode.Clamp,
+                Filter = SamplerFilter.MinLinear_MagLinear_MipLinear,
+                MinimumLod = 0,
+                MaximumLod = 0,
+                LodBias = 0
+            });
+            _envDummyTexture = _factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1, PixelFormat.R16_G16_B16_A16_Float, TextureUsage.Sampled));
+            _device.UpdateTexture(_envDummyTexture, new byte[8], 0, 0, 0, 1, 1, 1, 0, 0);
+            _envDummyView = _factory.CreateTextureView(_envDummyTexture);
+            _envSet = _factory.CreateResourceSet(new ResourceSetDescription(_envLayout, _envDummyView, _envSampler));
+            _envMipSampler = _factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Wrap,
+                AddressModeV = SamplerAddressMode.Clamp,
+                AddressModeW = SamplerAddressMode.Clamp,
+                Filter = SamplerFilter.MinLinear_MagLinear_MipLinear,
+                MinimumLod = 0,
+                MaximumLod = 12,
+                LodBias = 0
+            });
+            _envPbrSet = _factory.CreateResourceSet(new ResourceSetDescription(_envLayout, _envDummyView, _envMipSampler));
+
+            _materialSampler = _factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Wrap,
+                AddressModeV = SamplerAddressMode.Wrap,
+                AddressModeW = SamplerAddressMode.Wrap,
+                Filter = SamplerFilter.MinLinear_MagLinear_MipLinear,
+                MaximumAnisotropy = 8,
+                MinimumLod = 0,
+                MaximumLod = 12,
+                LodBias = 0
+            });
+            _shadowSampler = _factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Clamp,
+                AddressModeV = SamplerAddressMode.Clamp,
+                AddressModeW = SamplerAddressMode.Clamp,
+                Filter = SamplerFilter.MinPoint_MagPoint_MipPoint,
+                MinimumLod = 0,
+                MaximumLod = 0,
+                LodBias = 0
+            });
+
+            _whiteTexture = _factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
+            _device.UpdateTexture(_whiteTexture, new byte[] { 255, 255, 255, 255 }, 0, 0, 0, 1, 1, 1, 0, 0);
+            _whiteView = _factory.CreateTextureView(_whiteTexture);
+            _bgImageSet = _factory.CreateResourceSet(new ResourceSetDescription(_bgImageLayout, _whiteView, _bgImageSampler));
+
+            _flatNormalTexture = _factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
+            _device.UpdateTexture(_flatNormalTexture, new byte[] { 128, 128, 255, 255 }, 0, 0, 0, 1, 1, 1, 0, 0);
+            _flatNormalView = _factory.CreateTextureView(_flatNormalTexture);
+
+            _shadowTexture = _factory.CreateTexture(TextureDescription.Texture2D(ShadowMapSize, ShadowMapSize, 1, 1, PixelFormat.R32_Float, TextureUsage.RenderTarget | TextureUsage.Sampled));
+            _shadowView = _factory.CreateTextureView(_shadowTexture);
+            _shadowFramebuffer = _factory.CreateFramebuffer(new FramebufferDescription(null!, _shadowTexture));
+
+            // Layout for the post-processing pass (scene texture + sampler).
+            _postLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
+                new ResourceLayoutElementDescription("PostTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("PostSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+            _postSampler = _factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Clamp,
+                AddressModeV = SamplerAddressMode.Clamp,
+                AddressModeW = SamplerAddressMode.Clamp,
+                Filter = SamplerFilter.MinLinear_MagLinear_MipLinear,
+                MinimumLod = 0,
+                MaximumLod = 0,
+                LodBias = 0
+            });
+
+            BuildPipelines(out _pbrOpaqueSingle, out _pbrOpaqueDouble, out _pbrBlendSingle, out _pbrBlendDouble,
+                out _wirePipeline, out _faceOrientationPipeline, out _outlinePipeline, out _shadowPipeline, out _backgroundPipeline, out _gridPipeline,
+                out _overlayLinePipeline, out _overlayTriPipeline, out _postPipeline);
+
+            _dirty = true;
+        }
+        catch
+        {
+            _device.Dispose();
+            throw;
+        }
+    }
+
+    private void BuildPipelines(
+        out Pipeline pbrOpaqueSingle, out Pipeline pbrOpaqueDouble, out Pipeline pbrBlendSingle, out Pipeline pbrBlendDouble,
+        out Pipeline wire, out Pipeline faceOrientation, out Pipeline outline, out Pipeline shadow, out Pipeline background, out Pipeline grid,
+        out Pipeline overlayLine, out Pipeline overlayTri, out Pipeline post)
+    {
+        // Vertex layouts
+        var meshLayout = new VertexLayoutDescription(
+            (uint)VertexStride,
+            new VertexElementDescription("Position", VertexElementSemantic.Position, VertexElementFormat.Float3),
+            new VertexElementDescription("Normal", VertexElementSemantic.Normal, VertexElementFormat.Float3),
+            new VertexElementDescription("TexCoord", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float2),
+            new VertexElementDescription("Color", VertexElementSemantic.Color, VertexElementFormat.Float4));
+
+        var overlayLayout = new VertexLayoutDescription(
+            (uint)Marshal.SizeOf<OverlayVertex>(),
+            new VertexElementDescription("Position", VertexElementSemantic.Position, VertexElementFormat.Float3),
+            new VertexElementDescription("Color", VertexElementSemantic.Color, VertexElementFormat.Float4));
+
+        Shader MakeShader(ShaderStages stage, string hlsl, string entry)
+            => _factory.CreateShader(new ShaderDescription(stage, Encoding.UTF8.GetBytes(hlsl), entry));
+
+        var pbrVS = MakeShader(ShaderStages.Vertex, Shaders.PbrHlsl, "VSMain");
+        var pbrPS = MakeShader(ShaderStages.Fragment, Shaders.PbrHlsl, "PSMain");
+        var wirePS = MakeShader(ShaderStages.Fragment, Shaders.PbrHlsl, "WirePS");
+        var faceVS = MakeShader(ShaderStages.Vertex, Shaders.FaceOrientationHlsl, "VS");
+        var facePS = MakeShader(ShaderStages.Fragment, Shaders.FaceOrientationHlsl, "PS");
+        var outlineVS = MakeShader(ShaderStages.Vertex, Shaders.OutlineHlsl, "OutlineVS");
+        var outlinePS = MakeShader(ShaderStages.Fragment, Shaders.OutlineHlsl, "OutlinePS");
+        var shadowVS = MakeShader(ShaderStages.Vertex, Shaders.ShadowHlsl, "ShadowVS");
+        var shadowPS = MakeShader(ShaderStages.Fragment, Shaders.ShadowHlsl, "ShadowPS");
+        var bgVS = MakeShader(ShaderStages.Vertex, Shaders.BackgroundHlsl, "VS");
+        var bgPS = MakeShader(ShaderStages.Fragment, Shaders.BackgroundHlsl, "PS");
+        var overlayVS = MakeShader(ShaderStages.Vertex, Shaders.OverlayHlsl, "VS");
+        var overlayPS = MakeShader(ShaderStages.Fragment, Shaders.OverlayHlsl, "PS");
+        var postVS = MakeShader(ShaderStages.Vertex, Shaders.PostHlsl, "VS");
+        var postPS = MakeShader(ShaderStages.Fragment, Shaders.PostHlsl, "PS");
+
+        var pbrShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, pbrPS });
+        var wireShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, wirePS });
+        var faceShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { faceVS, facePS });
+        var outlineShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { outlineVS, outlinePS });
+        var shadowShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { shadowVS, shadowPS });
+        var bgShaderSet = new ShaderSetDescription(Array.Empty<VertexLayoutDescription>(), new[] { bgVS, bgPS });
+        var overlayShaderSet = new ShaderSetDescription(new[] { overlayLayout }, new[] { overlayVS, overlayPS });
+        var postShaderSet = new ShaderSetDescription(Array.Empty<VertexLayoutDescription>(), new[] { postVS, postPS });
+
+        var singleSided = new RasterizerStateDescription(FaceCullMode.Back, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
+        var doubleSided = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
+        var wireRaster = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Wireframe, FrontFace.CounterClockwise, true, false);
+        var frontCullRaster = new RasterizerStateDescription(FaceCullMode.Front, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
+        var noCull = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
+
+        GraphicsPipelineDescription PbrDesc(RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
+        {
+            BlendState = blend,
+            DepthStencilState = depth,
+            RasterizerState = raster,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = pbrShaderSet,
+            ResourceLayouts = new[] { _sceneLayout, _materialLayout, _envLayout },
+            Outputs = _mainOutputs
+        };
+
+        pbrOpaqueSingle = _factory.CreateGraphicsPipeline(PbrDesc(singleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
+        pbrOpaqueDouble = _factory.CreateGraphicsPipeline(PbrDesc(doubleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
+        pbrBlendSingle = _factory.CreateGraphicsPipeline(PbrDesc(singleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+        pbrBlendDouble = _factory.CreateGraphicsPipeline(PbrDesc(doubleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+
+        wire = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqualRead,
+            RasterizerState = wireRaster,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = wireShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        faceOrientation = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleDisabled,
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqualRead,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = faceShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        outline = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleDisabled,
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqual,
+            RasterizerState = frontCullRaster,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = outlineShaderSet,
+            ResourceLayouts = new[] { _sceneLayout, _materialLayout },
+            Outputs = _mainOutputs
+        });
+
+        shadow = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleDisabled,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = shadowShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _shadowOutputs
+        });
+
+        background = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleDisabled,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = bgShaderSet,
+            ResourceLayouts = new[] { _sceneLayout, _envLayout, _bgImageLayout },
+            Outputs = _mainOutputs
+        });
+
+        grid = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqualRead,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.LineList,
+            ShaderSet = overlayShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        overlayLine = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.LineList,
+            ShaderSet = overlayShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        overlayTri = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = overlayShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        post = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleDisabled,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = postShaderSet,
+            ResourceLayouts = new[] { _sceneLayout, _postLayout },
+            Outputs = _mainOutputs
+        });
+    }
+
+    public void MarkDirty() => _dirty = true;
+
+    /// <summary>Requests a refresh of per-mesh visibility from the scene hierarchy.</summary>
+    public void InvalidateVisibility()
+    {
+        _visibilityDirty = true;
+        _dirty = true;
+    }
+
+    private void UpdateVisibility()
+    {
+        _visibilityDirty = false;
+        if (_scene == null) { foreach (var item in _meshes) item.Visible = true; return; }
+        foreach (var item in _meshes)
+            item.Visible = !_scene.IsMeshHidden(item.MeshIndex, item.Mesh.NodeIndex);
+    }
+
+    /// <summary>Refreshes per-mesh shading overrides chosen in the Model tab or the Object textures Shader tab.</summary>
+    private void UpdateShadingOverrides()
+    {
+        if (_scene == null) return;
+        foreach (var item in _meshes)
+        {
+            int ov = EffectiveOverrideMode(item);
+            // Map configuration stays valid here; map changes are applied through RefreshCustomMaps.
+            if (ov == item.ShadingOverride) continue;
+            item.ShadingOverride = ov;
+            _device.UpdateBuffer(item.Material.Buffer, 0, BuildMaterialUniform(item.Material.Data, ov, MapConfigFor(item), ShaderConfigFor(item)));
+        }
+    }
+
+    private int EffectiveOverrideMode(MeshGpu item)
+        => ShaderConfigFor(item)?.ShadingMode ?? (_scene?.ResolveShadingOverride(item.MeshIndex, item.Mesh.NodeIndex) ?? -1);
+
+    private int EffectiveShadingMode(MeshGpu item)
+        => item.ShadingOverride >= 0 ? item.ShadingOverride : _settings.ShadingMode;
+
+    private float EffectiveOutlineWidth(MeshGpu item)
+        => ShaderConfigFor(item)?.OutlineWidth ?? _settings.OutlineWidth;
+
+    public void Resize(uint width, uint height)
+    {
+        if (_disposed) return;
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+        if (width == _width && height == _height) return;
+        _width = width;
+        _height = height;
+        _device.ResizeMainWindow(width, height);
+        _dirty = true;
+    }
+
+    // ------------------------------------------------------------------ Scene resources
+
+    public void SetScene(ModelScene? scene)
+    {
+        if (_disposed) return;
+        DisposeSceneResources();
+        DisposeMapOverrides();
+        _scene = scene;
+        _visibilityDirty = true;
+        _animator = null;
+        _animationIndex = -1;
+        _animationTime = 0;
+        _animationPlaying = false;
+
+        if (scene != null)
+        {
+            _animator = new SceneAnimator(scene);
+            scene.RecalculateBounds();
+            PrepareMapOverrides(scene);
+            BuildSceneResources(scene);
+            _camera.Fit(scene.Bounds, resetAngles: true);
+            BuildGrid(scene.Bounds);
+        }
+        else
+        {
+            _gridBuffer?.Dispose();
+            _gridBuffer = null;
+            _gridVertexCount = 0;
+            _camera.Fit(Bounds3.Empty, resetAngles: true);
+        }
+
+        _dirty = true;
+    }
+
+    /// <summary>Uniformly rescales the model around the world origin and rebuilds bounds, grid and camera.</summary>
+    public void SetRescaleFactor(float factor)
+    {
+        if (_disposed || _scene == null) return;
+        factor = Math.Clamp(factor, 1e-4f, 1e4f);
+        if (MathF.Abs(_scene.RescaleFactor - factor) < 1e-7f) return;
+        _scene.RescaleFactor = factor;
+        _animator ??= new SceneAnimator(_scene);
+        _animator.Apply(-1, 0);
+        if (_animationIndex >= 0 && _animationIndex < _scene.Animations.Count)
+            _animator.Apply(_animationIndex, _animationTime);
+        _scene.RecalculateBounds();
+        BuildGrid(_scene.Bounds);
+        _camera.Fit(_scene.Bounds, resetAngles: false);
+        _visibilityDirty = true;
+        _dirty = true;
+    }
+
+    private void BuildSceneResources(ModelScene scene)
+    {
+        // Textures
+        foreach (var td in scene.Textures)
+        {
+            if (td.Width <= 0 || td.Height <= 0 || td.Rgba.Length < td.Width * td.Height * 4) continue;
+            var tex = _factory.CreateTexture(TextureDescription.Texture2D((uint)td.Width, (uint)td.Height, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
+            _device.UpdateTexture(tex, td.Rgba, 0, 0, 0, (uint)td.Width, (uint)td.Height, 1, 0, 0);
+            _textures[td] = tex;
+            _textureViews[td] = _factory.CreateTextureView(tex);
+        }
+
+        // Materials: one GPU material per mesh so each object can use its own shading override.
+        var fallbackMat = new MaterialData { Name = "Fallback", BaseColor = new Vector4(0.78f, 0.8f, 0.84f, 1), Roughness = 0.65f };
+
+        // Meshes
+        for (int meshIndex = 0; meshIndex < scene.Meshes.Count; meshIndex++)
+        {
+            var mesh = scene.Meshes[meshIndex];
+            if (mesh.WorldVertices.Length == 0 || mesh.Indices.Length == 0) continue;
+            int matIndex = Math.Clamp(mesh.MaterialIndex, 0, Math.Max(scene.Materials.Count - 1, 0));
+            var md = scene.Materials.Count > 0 ? scene.Materials[matIndex] : fallbackMat;
+            var shaderCfg = scene.ResolveObjectShaderOverride(meshIndex, mesh.NodeIndex);
+            int overrideMode = shaderCfg?.ShadingMode ?? (scene.ResolveShadingOverride(meshIndex, mesh.NodeIndex) ?? -1);
+            var mapCfg = scene.ResolveMapOverride(meshIndex, mesh.NodeIndex);
+            var mat = CreateMeshMaterial(md, overrideMode, mapCfg, shaderCfg);
+            var vb = _factory.CreateBuffer(new BufferDescription((uint)(mesh.WorldVertices.Length * VertexStride), BufferUsage.VertexBuffer));
+            var ib = _factory.CreateBuffer(new BufferDescription((uint)(mesh.Indices.Length * sizeof(uint)), BufferUsage.IndexBuffer));
+            _device.UpdateBuffer(vb, 0, mesh.WorldVertices);
+            _device.UpdateBuffer(ib, 0, mesh.Indices);
+            mesh.Dirty = false;
+
+            var item = new MeshGpu
+            {
+                Mesh = mesh,
+                MeshIndex = meshIndex,
+                VertexBuffer = vb,
+                IndexBuffer = ib,
+                Material = mat,
+                IsBlend = mat.Data.AlphaMode == AlphaMode.Blend,
+                IsMask = mat.Data.AlphaMode == AlphaMode.Mask,
+                DoubleSided = _settings.DoubleSided,
+                Center = ComputeCenter(mesh.WorldVertices),
+                ShadingOverride = overrideMode
+            };
+            _meshes.Add(item);
+            if (item.IsBlend) _blendMeshes.Add(item);
+        }
+    }
+
+    private MaterialGpu CreateMeshMaterial(MaterialData md, int overrideMode, MapOverrideConfig? mapCfg, ObjectShaderOverride? shaderCfg)
+    {
+        var buffer = _factory.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<MaterialUniform>(), BufferUsage.UniformBuffer));
+        var set = CreateMaterialSet(md, mapCfg, buffer);
+        var mg = new MaterialGpu { Data = md, Buffer = buffer, Set = set };
+        _device.UpdateBuffer(buffer, 0, BuildMaterialUniform(md, overrideMode, mapCfg, shaderCfg));
+        return mg;
+    }
+
+    private ResourceSet CreateMaterialSet(MaterialData md, MapOverrideConfig? mapCfg, DeviceBuffer buffer)
+    {
+        TextureView? aoView = null, mrView = null, baseView = null, normalView = null, emissiveView = null;
+        if (mapCfg != null && _mapOverrides.TryGetValue(mapCfg, out var gpu))
+        {
+            aoView = gpu.AoView;
+            mrView = gpu.MrView;
+            baseView = gpu.BaseColorView;
+            normalView = gpu.NormalView;
+            emissiveView = gpu.EmissiveView;
+        }
+        return _factory.CreateResourceSet(new ResourceSetDescription(
+            _materialLayout,
+            buffer,
+            baseView ?? ViewFor(md.BaseColorTexture, _whiteView),
+            normalView ?? ViewFor(md.NormalTexture, _flatNormalView),
+            mrView ?? ViewFor(md.MetalRoughTexture, _whiteView),
+            aoView ?? ViewFor(md.OcclusionTexture, _whiteView),
+            emissiveView ?? ViewFor(md.EmissiveTexture, _whiteView),
+            _shadowView,
+            _materialSampler,
+            _shadowSampler));
+    }
+
+    private TextureView ViewFor(TextureData? td, TextureView fallback)
+        => td != null && _textureViews.TryGetValue(td, out var view) ? view : fallback;
+
+    private MaterialUniform BuildMaterialUniform(MaterialData md, int overrideMode, MapOverrideConfig? mapCfg, ObjectShaderOverride? shaderCfg = null)
+    {
+        var sc = shaderCfg != null && shaderCfg.Enabled ? shaderCfg : null;
+        bool customBase = mapCfg?.BaseColorMap != null;
+        bool customNormal = mapCfg?.NormalMap != null;
+        bool customAo = mapCfg?.AoMap != null;
+        bool customMetallic = mapCfg?.MetallicMap != null;
+        bool customRough = mapCfg?.RoughnessMap != null;
+        bool customEmissive = mapCfg?.EmissiveMap != null;
+        int mapFlags = (customAo ? 1 : 0) | (customMetallic ? 2 : 0) | (customRough ? 4 : 0)
+                       | (customBase ? 8 : 0) | (customNormal ? 16 : 0);
+        // The emissive multiplier applies to the material emissive even without a custom emissive map.
+        float emissiveScale = MathF.Max(mapCfg?.EmissiveScale ?? 1f, 0f);
+        Vector4 emissive;
+        if (customEmissive)
+        {
+            emissive = new Vector4(emissiveScale, emissiveScale, emissiveScale, md.AlphaCutoff);
+        }
+        else
+        {
+            emissive = new Vector4(md.Emissive.X * emissiveScale, md.Emissive.Y * emissiveScale, md.Emissive.Z * emissiveScale, md.AlphaCutoff);
+        }
+        float normalYSign = (mapCfg?.NormalOpenGL ?? true) ? 1f : -1f;
+        return new MaterialUniform
+        {
+            BaseColorFactor = md.BaseColor,
+            EmissiveFactorCutoff = emissive,
+            Params = new Vector4(md.Metallic, md.Roughness, md.NormalScale, md.OcclusionStrength),
+            Flags = new Vector4(
+                md.BaseColorTexture != null || customBase ? 1 : 0,
+                md.NormalTexture != null || customNormal ? 1 : 0,
+                md.MetalRoughTexture != null || customMetallic || customRough ? 1 : 0,
+                md.OcclusionTexture != null || customAo ? 1 : 0),
+            Flags2 = new Vector4(
+                md.EmissiveTexture != null || customEmissive ? 1 : 0,
+                _settings.DoubleSided ? 1 : 0,
+                md.AlphaMode == AlphaMode.Mask ? 1 : 0,
+                md.Unlit ? 1 : 0),
+            ToonColorParams = new Vector4(md.ShadeColor.X, md.ShadeColor.Y, md.ShadeColor.Z, md.ShadingShift),
+            ToonParams = new Vector4(md.ShadingToony, md.RimFresnelPower, md.RimLift, md.RimLightingMix),
+            ToonRimColor = new Vector4(md.RimColor.X, md.RimColor.Y, md.RimColor.Z, md.Toon ? 1 : 0),
+            ShadingOverride = new Vector4(overrideMode, overrideMode >= 0 ? 1 : 0, 0, 0),
+            MapParams = new Vector4(mapCfg?.AoScale ?? 1f, mapCfg?.MetallicScale ?? 1f, mapCfg?.RoughnessScale ?? 1f, mapFlags),
+            MapParams2 = new Vector4(mapCfg?.BaseColorScale ?? 1f, mapCfg?.NormalScale ?? 1f, normalYSign, 0f),
+            BaseColorTint = new Vector4(mapCfg != null && mapCfg.BaseColorTintEnabled ? mapCfg.BaseColorTint : Vector3.One, 1f),
+            ObjTweaks1 = new Vector4(sc?.ToonCutoff ?? 0f, sc?.ToonSoftness ?? 0.5f, sc?.ToonShadow ?? 1f, sc?.ToonRim ?? 0.2f),
+            ObjTweaks2 = new Vector4(sc?.ToonHighlight ?? 0f, sc?.ToonRimPower ?? 4f, sc?.ToonRimLightingMix ?? 1f, sc?.ToonLightMix ?? 1f),
+            ObjTweaks3 = new Vector4(sc?.OutlineWidth ?? 0.08f, sc?.EmissiveBoost ?? 1f, sc?.ShadowStrength ?? 0.86f, sc?.NormalStrength ?? 1f),
+            ObjTweaks4 = new Vector4(sc?.SpecularScale ?? 1f, sc?.ToonHighlightSize ?? 0.5f, sc?.ToonHighlightSharpness ?? 48f, sc != null ? 1f : 0f),
+            ObjRimColor = new Vector4(sc?.ToonRimColor ?? Vector3.One, 1f),
+            ObjShadeColor = new Vector4(sc?.ToonShadeColor ?? new Vector3(0.52f, 0.56f, 0.70f), 1f),
+            ObjHighlightColor = new Vector4(sc?.ToonHighlightColor ?? Vector3.One, 1f),
+            ObjOutlineColor = new Vector4(sc?.OutlineColor ?? new Vector3(0.025f, 0.025f, 0.035f), 1f)
+        };
+    }
+
+    // ------------------------------------------------------------------ Custom per-object maps
+
+    private MapOverrideConfig? MapConfigFor(MeshGpu item) => _scene?.ResolveMapOverride(item.MeshIndex, item.Mesh.NodeIndex);
+
+    private ObjectShaderOverride? ShaderConfigFor(MeshGpu item) => _scene?.ResolveObjectShaderOverride(item.MeshIndex, item.Mesh.NodeIndex);
+
+    /// <summary>Rebuilds the per-object custom AO / metallic / smoothness textures and refreshes every material.</summary>
+    public void RefreshCustomMaps()
+    {
+        if (_disposed) return;
+        DisposeMapOverrides();
+        if (_scene == null) { _dirty = true; return; }
+        PrepareMapOverrides(_scene);
+        RefreshMaterialBindings();
+    }
+
+    /// <summary>Updates only the map multipliers in the material uniforms (no texture rebuild).</summary>
+    public void RefreshMapScales()
+    {
+        if (_disposed || _scene == null) return;
+        foreach (var item in _meshes)
+        {
+            var cfg = MapConfigFor(item);
+            _device.UpdateBuffer(item.Material.Buffer, 0, BuildMaterialUniform(item.Material.Data, item.ShadingOverride, cfg, ShaderConfigFor(item)));
+        }
+        _dirty = true;
+    }
+
+    /// <summary>Refreshes every material after a per-object shader override changes.</summary>
+    public void RefreshObjectShaders()
+    {
+        if (_disposed || _scene == null) return;
+        foreach (var item in _meshes)
+        {
+            var cfg = MapConfigFor(item);
+            var shaderCfg = ShaderConfigFor(item);
+            item.ShadingOverride = EffectiveOverrideMode(item);
+            _device.UpdateBuffer(item.Material.Buffer, 0, BuildMaterialUniform(item.Material.Data, item.ShadingOverride, cfg, shaderCfg));
+        }
+        _dirty = true;
+    }
+
+    private void RefreshMaterialBindings()
+    {
+        if (_scene == null) return;
+        foreach (var item in _meshes)
+        {
+            var md = item.Material.Data;
+            var cfg = MapConfigFor(item);
+            item.Material.Set.Dispose();
+            item.Material.Set = CreateMaterialSet(md, cfg, item.Material.Buffer);
+            _device.UpdateBuffer(item.Material.Buffer, 0, BuildMaterialUniform(md, item.ShadingOverride, cfg, ShaderConfigFor(item)));
+        }
+        _dirty = true;
+    }
+
+    private void PrepareMapOverrides(ModelScene scene)
+    {
+        var seen = new HashSet<MapOverrideConfig>();
+        foreach (var cfg in scene.NodeMaps.Values) BuildMapOverride(cfg, seen);
+        foreach (var cfg in scene.MeshMaps.Values) BuildMapOverride(cfg, seen);
+    }
+
+    private void BuildMapOverride(MapOverrideConfig cfg, HashSet<MapOverrideConfig> seen)
+    {
+        if (cfg == null || !cfg.HasAnyMap || !seen.Add(cfg)) return;
+        var gpu = new MapOverrideGpu { Config = cfg };
+        UploadOverride(cfg.BaseColorMap, out gpu.BaseColorTexture, out gpu.BaseColorView);
+        UploadOverride(cfg.NormalMap, out gpu.NormalTexture, out gpu.NormalView);
+        UploadOverride(cfg.EmissiveMap, out gpu.EmissiveTexture, out gpu.EmissiveView);
+        var ao = MapTextureBuilder.PrepareAo(cfg.AoMap, cfg.AoInvert);
+        if (ao != null)
+        {
+            var (tex, view) = CreateTextureFromData(ao);
+            gpu.AoTexture = tex;
+            gpu.AoView = view;
+        }
+        var packed = MapTextureBuilder.PackMetalRough(cfg.MetallicMap, cfg.MetallicInvert,
+            cfg.RoughnessMap, cfg.RoughnessInvert);
+        if (packed != null)
+        {
+            var (tex, view) = CreateTextureFromData(packed);
+            gpu.MrTexture = tex;
+            gpu.MrView = view;
+        }
+        _mapOverrides[cfg] = gpu;
+    }
+
+    private void UploadOverride(TextureData? td, out Texture? texture, out TextureView? view)
+    {
+        texture = null;
+        view = null;
+        if (td == null || td.Width <= 0 || td.Height <= 0 || td.Rgba.Length < td.Width * td.Height * 4) return;
+        var (tex, texView) = CreateTextureFromData(td);
+        texture = tex;
+        view = texView;
+    }
+
+    private void DisposeMapOverrides()
+    {
+        foreach (var gpu in _mapOverrides.Values)
+        {
+            gpu.BaseColorView?.Dispose();
+            gpu.BaseColorTexture?.Dispose();
+            gpu.NormalView?.Dispose();
+            gpu.NormalTexture?.Dispose();
+            gpu.AoView?.Dispose();
+            gpu.AoTexture?.Dispose();
+            gpu.MrView?.Dispose();
+            gpu.MrTexture?.Dispose();
+            gpu.EmissiveView?.Dispose();
+            gpu.EmissiveTexture?.Dispose();
+        }
+        _mapOverrides.Clear();
+    }
+
+    private (Texture Texture, TextureView View) CreateTextureFromData(TextureData td)
+    {
+        var tex = _factory.CreateTexture(TextureDescription.Texture2D((uint)td.Width, (uint)td.Height, 1, 1,
+            PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
+        _device.UpdateTexture(tex, td.Rgba, 0, 0, 0, (uint)td.Width, (uint)td.Height, 1, 0, 0);
+        return (tex, _factory.CreateTextureView(tex));
+    }
+
+    private void DisposeSceneResources()
+    {
+        foreach (var m in _meshes)
+        {
+            m.VertexBuffer.Dispose();
+            m.IndexBuffer.Dispose();
+            m.Material.Set.Dispose();
+            m.Material.Buffer.Dispose();
+        }
+        _meshes.Clear();
+        _blendMeshes.Clear();
+
+        foreach (var m in _materials)
+        {
+            m.Set.Dispose();
+            m.Buffer.Dispose();
+        }
+        _materials.Clear();
+
+        foreach (var view in _textureViews.Values) view.Dispose();
+        _textureViews.Clear();
+        foreach (var tex in _textures.Values) tex.Dispose();
+        _textures.Clear();
+
+        _gridBuffer?.Dispose();
+        _gridBuffer = null;
+        _gridVertexCount = 0;
+    }
+
+    private static Vector3 ComputeCenter(VertexData[] verts)
+    {
+        if (verts.Length == 0) return Vector3.Zero;
+        var b = Bounds3.Empty;
+        foreach (var v in verts) b.Expand(v.Position);
+        return b.IsEmpty ? Vector3.Zero : b.Center;
+    }
+
+    private void BuildGrid(Bounds3 bounds)
+    {
+        _gridBuffer?.Dispose();
+        _gridBuffer = null;
+        _gridVertexCount = 0;
+        if (bounds.IsEmpty) return;
+
+        float radius = MathF.Max(bounds.Radius, 1e-4f);
+        float step = NiceStep(radius * 2.2f / 9f);
+        int half = Math.Clamp((int)MathF.Ceiling(radius * 1.35f / step), 4, 24);
+        float cx = MathF.Round(bounds.Center.X / step) * step;
+        float cz = MathF.Round(bounds.Center.Z / step) * step;
+        float y = bounds.Min.Y - MathF.Max(radius * 0.0025f, 1e-5f);
+        float extent = half * step;
+
+        var verts = new List<OverlayVertex>((half * 2 + 1) * 4);
+        for (int i = -half; i <= half; i++)
+        {
+            float t = MathF.Abs(i) / (float)half;
+            float fade = 1f - 0.72f * t;
+            bool axisX = i == 0;
+            var col = axisX ? new Vector4(0.95f, 0.36f, 0.42f, 0.55f) : new Vector4(0.58f, 0.67f, 0.84f, 0.27f * fade);
+            verts.Add(new OverlayVertex { Position = new Vector3(cx - extent, y, cz + i * step), Color = col });
+            verts.Add(new OverlayVertex { Position = new Vector3(cx + extent, y, cz + i * step), Color = col });
+
+            bool axisZ = i == 0;
+            var colZ = axisZ ? new Vector4(0.36f, 0.58f, 1.0f, 0.55f) : new Vector4(0.58f, 0.67f, 0.84f, 0.27f * fade);
+            verts.Add(new OverlayVertex { Position = new Vector3(cx + i * step, y, cz - extent), Color = colZ });
+            verts.Add(new OverlayVertex { Position = new Vector3(cx + i * step, y, cz + extent), Color = colZ });
+        }
+
+        var arr = verts.ToArray();
+        _gridBuffer = _factory.CreateBuffer(new BufferDescription((uint)(arr.Length * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer));
+        _device.UpdateBuffer(_gridBuffer, 0, arr);
+        _gridVertexCount = (uint)arr.Length;
+    }
+
+    private static float NiceStep(float rough)
+    {
+        if (rough <= 0 || !float.IsFinite(rough)) return 1f;
+        float exp = MathF.Pow(10f, MathF.Floor(MathF.Log10(rough)));
+        float f = rough / exp;
+        float nice = f <= 1f ? 1f : f <= 2f ? 2f : f <= 5f ? 5f : 10f;
+        return nice * exp;
+    }
+
+    // ------------------------------------------------------------------ Animation
+
+    public void SetMorphWeight(int meshIndex, int targetIndex, float weight)
+    {
+        if (_scene == null || _animator == null) return;
+        if (meshIndex < 0 || meshIndex >= _scene.Meshes.Count) return;
+        var mesh = _scene.Meshes[meshIndex];
+        if (targetIndex < 0 || targetIndex >= mesh.MorphTargets.Count) return;
+        if (mesh.MorphWeights.Length != mesh.MorphTargets.Count) mesh.MorphWeights = new float[mesh.MorphTargets.Count];
+        mesh.MorphWeights[targetIndex] = weight;
+        _animator.RefreshMorph(meshIndex);
+        _dirty = true;
+    }
+
+    /// <summary>Applies the global double-sided setting to every mesh material.</summary>
+    public void RefreshDoubleSided()
+    {
+        if (_disposed || _scene == null) return;
+        foreach (var item in _meshes)
+        {
+            item.DoubleSided = _settings.DoubleSided;
+            _device.UpdateBuffer(item.Material.Buffer, 0, BuildMaterialUniform(item.Material.Data, item.ShadingOverride, MapConfigFor(item), ShaderConfigFor(item)));
+        }
+        _dirty = true;
+    }
+
+    public void SelectAnimation(int index)
+    {
+        if (_scene == null || _animator == null) return;
+        _animFrameAccumulator = 0;
+        if (index < 0 || index >= _scene.Animations.Count || !_scene.Animations[index].Playable)
+        {
+            _animationIndex = -1;
+            _animationTime = 0;
+            _animationPlaying = false;
+            _animator.Apply(-1, 0);
+        }
+        else
+        {
+            _animationIndex = index;
+            _animationTime = 0;
+            _animationPlaying = false;
+            _animator.Apply(index, 0);
+        }
+        _dirty = true;
+    }
+
+    public void SetAnimationTime(double seconds)
+    {
+        if (_animator == null || _animationIndex < 0) return;
+        var anim = _scene!.Animations[_animationIndex];
+        _animFrameAccumulator = 0;
+        _animationTime = Math.Clamp(seconds, 0, anim.Duration);
+        _animator.Apply(_animationIndex, _animationTime);
+        _dirty = true;
+    }
+
+    public void PlayAnimation()
+    {
+        if (_scene == null || _animationIndex < 0 || _animationIndex >= _scene.Animations.Count) return;
+        var anim = _scene.Animations[_animationIndex];
+        if (!anim.Playable) return;
+        if (_animationTime >= anim.Duration - 0.0001) _animationTime = 0;
+        _animFrameAccumulator = 0;
+        _animationPlaying = true;
+        _dirty = true;
+    }
+
+    public void PauseAnimation()
+    {
+        _animationPlaying = false;
+    }
+
+    public int SelectedAnimationDurationMs => _scene != null && _animationIndex >= 0 && _animationIndex < _scene.Animations.Count
+        ? (int)Math.Round(_scene.Animations[_animationIndex].Duration * 1000)
+        : 0;
+
+    // ------------------------------------------------------------------ Measurement
+
+    public void ClearMeasurement()
+    {
+        MeasureStart = null;
+        MeasureEnd = null;
+        _dirty = true;
+        MeasurementChanged?.Invoke();
+    }
+
+    /// <summary>Adds a picked surface point to the active measurement.</summary>
+    public void AddMeasurePoint(Vector3 point)
+    {
+        if (!MeasureStart.HasValue || MeasureEnd.HasValue)
+        {
+            MeasureStart = point;
+            MeasureEnd = null;
+        }
+        else
+        {
+            MeasureEnd = point;
+        }
+        _dirty = true;
+        MeasurementChanged?.Invoke();
+    }
+
+    public float? MeasurementDistance => HasMeasurement ? Vector3.Distance(MeasureStart!.Value, MeasureEnd!.Value) : null;
+
+    // ------------------------------------------------------------------ Frame
+
+    public void RenderFrame(double dt)
+    {
+        if (_disposed || _scene == null) return;
+        if (!ReferenceEquals(_loadedEnvironment, _settings.Environment)) UpdateEnvironmentResources();
+
+        if (_animationPlaying && _animator != null && _animationIndex >= 0)
+        {
+            var anim = _scene.Animations[_animationIndex];
+            // Animation FPS cap: advance the pose only once per capped frame interval.
+            double capFps = Math.Clamp(_settings.AnimationFpsCap, 1, 240);
+            double frameInterval = 1.0 / capFps;
+            _animFrameAccumulator += dt;
+            if (_animFrameAccumulator >= frameInterval * 0.9)
+            {
+                double step = _animFrameAccumulator;
+                _animFrameAccumulator = 0;
+                _animationTime += step * Math.Clamp(PlaybackSpeed > 0 ? PlaybackSpeed : 1, 0.05, 4.0);
+                bool reachedEnd = _animationTime >= anim.Duration;
+                if (reachedEnd)
+                {
+                    if (Loop)
+                    {
+                        _animationTime %= anim.Duration;
+                    }
+                    else
+                    {
+                        _animationTime = anim.Duration;
+                        _animationPlaying = false;
+                    }
+                }
+                _animator.Apply(_animationIndex, _animationTime);
+                _dirty = true;
+                if (reachedEnd && !Loop) PlaybackStopped?.Invoke();
+            }
+        }
+
+        if (!_dirty) return;
+
+        _camera.Update(_width / (float)_height);
+        RenderScene(_device.MainSwapchain.Framebuffer, _width, _height);
+        _device.SwapBuffers();
+        _dirty = false;
+    }
+
+    private void RenderScene(Framebuffer framebuffer, uint width, uint height)
+    {
+        if (_visibilityDirty) UpdateVisibility();
+        UpdateShadingOverrides();
+        UpdateLightViewProjection();
+
+        // Upload dirty animated meshes and refresh their centers.
+        foreach (var item in _meshes)
+        {
+            if (!item.Mesh.Dirty) continue;
+            _device.UpdateBuffer(item.VertexBuffer, 0, item.Mesh.WorldVertices);
+            item.Center = ComputeCenter(item.Mesh.WorldVertices);
+            item.Mesh.Dirty = false;
+        }
+
+        bool shadowsEnabled = _settings.Shadows && _scene != null;
+
+        bool postActive = PostActive();
+        Framebuffer sceneTarget = framebuffer;
+        if (postActive)
+        {
+            EnsureSceneTarget(width, height);
+            sceneTarget = _sceneTargetFb!;
+        }
+
+        // Shadow pass
+        if (shadowsEnabled)
+        {
+            _device.UpdateBuffer(_sceneBuffer, 0, BuildSceneUniform(_camera.ViewProjection, _lightViewProj, shadowsEnabled, shadowViewProjIsCurrent: true));
+            _cl.Begin();
+            _cl.SetFramebuffer(_shadowFramebuffer);
+            _cl.SetViewport(0, new Viewport(0, 0, ShadowMapSize, ShadowMapSize, 0, 1));
+            _cl.SetScissorRect(0, 0, 0, ShadowMapSize, ShadowMapSize);
+            _cl.ClearColorTarget(0, new RgbaFloat(1, 0, 0, 1));
+            _cl.SetPipeline(_shadowPipeline);
+            _cl.SetGraphicsResourceSet(0, _sceneSet);
+            foreach (var item in _meshes)
+            {
+                if (item.IsBlend || !item.Visible) continue;
+                _cl.SetVertexBuffer(0, item.VertexBuffer);
+                _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+            }
+            _cl.End();
+            _device.SubmitCommands(_cl);
+        }
+
+        var sceneUniform = BuildSceneUniform(_camera.ViewProjection, _lightViewProj, shadowsEnabled, shadowViewProjIsCurrent: true);
+        _device.UpdateBuffer(_sceneBuffer, 0, sceneUniform);
+
+        _cl.Begin();
+        _cl.SetFramebuffer(sceneTarget);
+        _cl.SetViewport(0, new Viewport(0, 0, width, height, 0, 1));
+        _cl.SetScissorRect(0, 0, 0, width, height);
+        _cl.ClearColorTarget(0, new RgbaFloat(sceneUniform.BackgroundTop.X, sceneUniform.BackgroundTop.Y, sceneUniform.BackgroundTop.Z, 1));
+        _cl.ClearDepthStencil(1f);
+
+        // Background
+        _cl.SetPipeline(_backgroundPipeline);
+        _cl.SetGraphicsResourceSet(0, _sceneSet);
+        _cl.SetGraphicsResourceSet(1, _envSet);
+        if (_bgImageSet != null) _cl.SetGraphicsResourceSet(2, _bgImageSet);
+        _cl.Draw(3);
+
+        if (_scene != null && _meshes.Count > 0)
+        {
+            // Opaque + alpha-masked geometry
+            Pipeline? boundPipeline = null;
+            ResourceSet? boundMaterial = null;
+            foreach (var item in _meshes)
+            {
+                if (item.IsBlend || !item.Visible) continue;
+                var pipeline = item.DoubleSided ? _pbrOpaqueDouble : _pbrOpaqueSingle;
+                if (!ReferenceEquals(pipeline, boundPipeline))
+                {
+                    _cl.SetPipeline(pipeline);
+                    boundPipeline = pipeline;
+                    boundMaterial = null;
+                    _cl.SetGraphicsResourceSet(0, _sceneSet);
+                    _cl.SetGraphicsResourceSet(2, _envPbrSet);
+                }
+                if (!ReferenceEquals(item.Material.Set, boundMaterial))
+                {
+                    _cl.SetGraphicsResourceSet(1, item.Material.Set);
+                    boundMaterial = item.Material.Set;
+                }
+                _cl.SetVertexBuffer(0, item.VertexBuffer);
+                _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+            }
+
+            // Anime outlines: expanded back faces give a contour around Anime-shaded objects.
+            if (_meshes.Any(item => !item.IsBlend && item.Visible && EffectiveShadingMode(item) == 2 && EffectiveOutlineWidth(item) > 0.001f))
+            {
+                _cl.SetPipeline(_outlinePipeline);
+                _cl.SetGraphicsResourceSet(0, _sceneSet);
+                foreach (var item in _meshes)
+                {
+                    if (item.IsBlend || !item.Visible || EffectiveShadingMode(item) != 2 || EffectiveOutlineWidth(item) <= 0.001f) continue;
+                    _cl.SetGraphicsResourceSet(1, item.Material.Set);
+                    _cl.SetVertexBuffer(0, item.VertexBuffer);
+                    _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                    _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+                }
+                boundPipeline = null;
+                boundMaterial = null;
+            }
+
+            // Transparent geometry, back to front
+            if (_blendMeshes.Count > 0)
+            {
+                var camPos = _camera.Position;
+                _blendMeshes.Sort((a, b) =>
+                    Vector3.DistanceSquared(b.Center, camPos).CompareTo(Vector3.DistanceSquared(a.Center, camPos)));
+                boundPipeline = null;
+                boundMaterial = null;
+                foreach (var item in _blendMeshes)
+                {
+                    if (!item.Visible) continue;
+                    var pipeline = item.DoubleSided ? _pbrBlendDouble : _pbrBlendSingle;
+                    if (!ReferenceEquals(pipeline, boundPipeline))
+                    {
+                        _cl.SetPipeline(pipeline);
+                        boundPipeline = pipeline;
+                        boundMaterial = null;
+                        _cl.SetGraphicsResourceSet(0, _sceneSet);
+                        _cl.SetGraphicsResourceSet(2, _envPbrSet);
+                    }
+                    if (!ReferenceEquals(item.Material.Set, boundMaterial))
+                    {
+                        _cl.SetGraphicsResourceSet(1, item.Material.Set);
+                        boundMaterial = item.Material.Set;
+                    }
+                    _cl.SetVertexBuffer(0, item.VertexBuffer);
+                    _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                    _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+                }
+            }
+
+            // Face Orientation overlay (Blender style): front faces blue, back faces red.
+            if (_settings.FaceOrientation)
+            {
+                _cl.SetPipeline(_faceOrientationPipeline);
+                _cl.SetGraphicsResourceSet(0, _sceneSet);
+                foreach (var item in _meshes)
+                {
+                    if (!item.Visible) continue;
+                    _cl.SetVertexBuffer(0, item.VertexBuffer);
+                    _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                    _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+                }
+            }
+
+            // Wireframe overlay
+            if (_settings.Wireframe)
+            {
+                _cl.SetPipeline(_wirePipeline);
+                _cl.SetGraphicsResourceSet(0, _sceneSet);
+                foreach (var item in _meshes)
+                {
+                    if (item.IsBlend || !item.Visible) continue;
+                    _cl.SetVertexBuffer(0, item.VertexBuffer);
+                    _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                    _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+                }
+            }
+
+            // Ground grid
+            if (_settings.ShowGrid && _gridBuffer != null && _gridVertexCount > 0)
+            {
+                _cl.SetPipeline(_gridPipeline);
+                _cl.SetGraphicsResourceSet(0, _sceneSet);
+                _cl.SetVertexBuffer(0, _gridBuffer);
+                _cl.Draw(_gridVertexCount);
+            }
+        }
+
+        // Post-processing pass: read the off-screen scene and write it to the visible target.
+        if (postActive)
+        {
+            _cl.SetFramebuffer(framebuffer);
+            _cl.SetViewport(0, new Viewport(0, 0, width, height, 0, 1));
+            _cl.SetScissorRect(0, 0, 0, width, height);
+            _cl.SetPipeline(_postPipeline);
+            _cl.SetGraphicsResourceSet(0, _sceneSet);
+            _cl.SetGraphicsResourceSet(1, _postSet!);
+            _cl.Draw(3);
+        }
+
+        // Overlays (always on top): measurement ruler, then the viewing angle indicator.
+        // Each overlay uses its own vertex buffer so the second upload cannot overwrite the first.
+        if (BuildMeasurementOverlay())
+            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _overlayBuffer!);
+        if (_settings.ShowViewGizmo && BuildGizmoOverlay())
+            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!);
+
+        _cl.End();
+        _device.SubmitCommands(_cl);
+    }
+
+    private bool PostActive()
+    {
+        var s = _settings;
+        return s.BloomIntensity > 0.001f || s.Vignette > 0.001f || s.ChromaticAberration > 0.0001f
+            || s.Grain > 0.001f || s.Sharpen > 0.001f;
+    }
+
+    private void EnsureSceneTarget(uint width, uint height)
+    {
+        if (_sceneTargetFb != null && _sceneTargetW == width && _sceneTargetH == height) return;
+        _postSet?.Dispose();
+        _postSet = null;
+        _sceneTargetColorView?.Dispose();
+        _sceneTargetColor?.Dispose();
+        _sceneTargetDepth?.Dispose();
+        _sceneTargetFb?.Dispose();
+
+        _sceneTargetColor = _factory.CreateTexture(TextureDescription.Texture2D(width, height, 1, 1, _colorFormat,
+            TextureUsage.RenderTarget | TextureUsage.Sampled));
+        _sceneTargetColorView = _factory.CreateTextureView(_sceneTargetColor);
+        _sceneTargetDepth = _factory.CreateTexture(TextureDescription.Texture2D(width, height, 1, 1, _depthFormat,
+            TextureUsage.DepthStencil));
+        _sceneTargetFb = _factory.CreateFramebuffer(new FramebufferDescription(_sceneTargetDepth, _sceneTargetColor));
+        _postSet = _factory.CreateResourceSet(new ResourceSetDescription(_postLayout, _sceneTargetColorView, _postSampler));
+        _sceneTargetW = width;
+        _sceneTargetH = height;
+    }
+
+    private void DrawOverlayGeometry(uint lineCount, uint triCount, DeviceBuffer buffer)
+    {
+        if (lineCount > 0)
+        {
+            _cl.SetPipeline(_overlayLinePipeline);
+            _cl.SetGraphicsResourceSet(0, _sceneSet);
+            _cl.SetVertexBuffer(0, buffer);
+            _cl.Draw(lineCount);
+        }
+        if (triCount > 0)
+        {
+            _cl.SetPipeline(_overlayTriPipeline);
+            _cl.SetGraphicsResourceSet(0, _sceneSet);
+            _cl.SetVertexBuffer(0, buffer);
+            _cl.Draw(triCount, 1, lineCount, 0);
+        }
+    }
+
+    private void UpdateLightViewProjection()
+    {
+        if (_scene == null || _scene.Bounds.IsEmpty)
+        {
+            _lightViewProj = Matrix4x4.Identity;
+            return;
+        }
+        var b = _scene.Bounds;
+        float radius = MathF.Max(b.Radius, 1e-4f);
+        var lightDir = KeyLightDirection();
+        var target = b.Center;
+        var up = MathF.Abs(Vector3.Dot(lightDir, Vector3.UnitY)) > 0.95f ? Vector3.UnitZ : Vector3.UnitY;
+        var eye = target + lightDir * (radius * 2.4f);
+        var view = Matrix4x4.CreateLookAt(eye, target, up);
+        float size = radius * 1.16f;
+        float near = MathF.Max(radius * 0.05f, 0.0001f);
+        float far = radius * 5.6f + near;
+        var proj = Matrix4x4.CreateOrthographic(size * 2f, size * 2f, near, far);
+        _lightViewProj = view * proj;
+    }
+
+    public Vector3 KeyLightDirection()
+    {
+        float az = _settings.KeyAzimuthDeg * MathF.PI / 180f;
+        float el = _settings.KeyElevationDeg * MathF.PI / 180f;
+        return Vector3.Normalize(new Vector3(MathF.Cos(el) * MathF.Sin(az), MathF.Sin(el), MathF.Cos(el) * MathF.Cos(az)));
+    }
+
+    private SceneUniform BuildSceneUniform(Matrix4x4 viewProj, Matrix4x4 lightVP, bool shadowsEnabled, bool shadowViewProjIsCurrent)
+    {
+        var s = _settings;
+        var keyDir = KeyLightDirection();
+        var fillDir = Vector3.Normalize(new Vector3(-0.62f, 0.28f, 0.72f));
+        var rimDir = Vector3.Normalize(new Vector3(0.35f, 0.55f, -0.85f));
+        float tanHalfV = MathF.Tan(_camera.FieldOfViewDeg * MathF.PI / 360f);
+        float tanHalfH = tanHalfV * MathF.Max(_camera.Aspect, 0.001f);
+        return new SceneUniform
+        {
+            ViewProj = viewProj,
+            LightViewProj = lightVP,
+            CameraPos = new Vector4(_camera.Position, 1f),
+            KeyDirIntensity = new Vector4(keyDir, s.KeyIntensity),
+            KeyColor = new Vector4(s.KeyColor, 1f),
+            FillDirIntensity = new Vector4(fillDir, s.FillIntensity),
+            FillColor = new Vector4(s.FillColor, 1f),
+            RimDirIntensity = new Vector4(rimDir, s.RimIntensity),
+            RimColor = new Vector4(s.RimColor, 1f),
+            AmbientSky = new Vector4(s.AmbientSky, s.AmbientIntensity),
+            AmbientGround = new Vector4(s.AmbientGround, s.EnvironmentIntensity),
+            BackgroundTop = new Vector4(s.BackgroundTop, 1f),
+            BackgroundBottom = new Vector4(s.BackgroundBottom, 1f),
+            ShadowParams = new Vector4(shadowsEnabled ? 1f : 0f, 1f / ShadowMapSize, 0.0011f, Math.Clamp(s.ShadowStrength, 0f, 1f)),
+            Adjustments = new Vector4(s.Exposure, s.TonemapMode, s.Contrast, s.Saturation),
+            CameraRight = new Vector4(_camera.Right, tanHalfH),
+            CameraUp = new Vector4(_camera.Up, tanHalfV),
+            CameraForward = new Vector4(_camera.Forward, 0f),
+            EnvironmentParams = new Vector4(s.Environment != null ? 1f : 0f, s.EnvironmentRotationRad, s.EnvironmentIntensity, 0f),
+            ShadingParams = new Vector4(
+                s.ShadingMode,
+                MathF.Max(_scene?.Bounds.Radius ?? 0.1f, 1e-4f) * 0.175f,
+                MathF.Max(_envMipLevels - 1, 0),
+                MathF.Max(s.OutlineWidth, 0f)),
+            ToonTweaks = new Vector4(s.ToonCutoff, s.ToonSoftness, s.ToonShadow, s.ToonRim),
+            OutlineColor = new Vector4(s.OutlineColor, 1f),
+            ShaderTweaks2 = new Vector4(s.ToonHighlight, 0f, s.NormalStrength, s.SpecularScale),
+            ToonShadeColor = new Vector4(s.ToonShadeColor, 1f),
+            PostParams = new Vector4(s.BloomIntensity, s.BloomThreshold, s.Vignette, s.ChromaticAberration),
+            PostParams2 = new Vector4(s.Grain, s.Sharpen,
+                1f / MathF.Max(_width, 1), 1f / MathF.Max(_height, 1)),
+            ToonTweaks2 = new Vector4(s.ToonRimPower, s.ToonRimLightingMix, s.ToonHighlightSize, s.ToonHighlightSharpness),
+            ToonRimColor = new Vector4(s.ToonRimColor, 1f),
+            ToonHighlightColor = new Vector4(s.ToonHighlightColor, 1f),
+            ToonTweaks3 = new Vector4(s.ToonLightMix, s.EmissiveBoost, 0f, 0f),
+            WireColor = new Vector4(s.WireColor, Math.Clamp(s.WireOpacity, 0f, 1f)),
+            BackgroundImageParams = Vector4.Zero
+        };
+    }
+
+    /// <summary>Uploads the HDR environment as a half-float texture with a box-filtered mip chain for reflections.</summary>
+    private void UpdateEnvironmentResources()
+    {
+        var env = _settings.Environment;
+        _loadedEnvironment = env;
+        _envSet.Dispose();
+        _envPbrSet.Dispose();
+        _envMipLevels = 1;
+        if (_envTexture != null) { _envView?.Dispose(); _envTexture.Dispose(); _envTexture = null; _envView = null; }
+
+        if (env != null && env.Width > 0 && env.Height > 0 && env.Rgba.Length >= env.Width * env.Height * 4)
+        {
+            int w = env.Width, h = env.Height;
+            int levels = Math.Min(12, 1 + (int)MathF.Floor(MathF.Log2(Math.Max(w, h))));
+            var tex = _factory.CreateTexture(TextureDescription.Texture2D((uint)w, (uint)h, (uint)levels, 1, PixelFormat.R16_G16_B16_A16_Float, TextureUsage.Sampled));
+            var current = (float[])env.Rgba.Clone();
+            int cw = w, ch = h;
+            _device.UpdateTexture(tex, ToHalfBytes(current, cw * ch), 0, 0, 0, (uint)cw, (uint)ch, 1, 0, 0);
+            for (int level = 1; level < levels; level++)
+            {
+                int nw = Math.Max(1, cw / 2), nh = Math.Max(1, ch / 2);
+                var next = new float[nw * nh * 4];
+                for (int y = 0; y < nh; y++)
+                {
+                    int y0 = Math.Min(ch - 1, y * 2), y1 = Math.Min(ch - 1, y * 2 + 1);
+                    for (int x = 0; x < nw; x++)
+                    {
+                        int x0 = Math.Min(cw - 1, x * 2), x1 = Math.Min(cw - 1, x * 2 + 1);
+                        int a = (y0 * cw + x0) * 4, b = (y0 * cw + x1) * 4, c = (y1 * cw + x0) * 4, d = (y1 * cw + x1) * 4;
+                        int di = (y * nw + x) * 4;
+                        next[di] = (current[a] + current[b] + current[c] + current[d]) * 0.25f;
+                        next[di + 1] = (current[a + 1] + current[b + 1] + current[c + 1] + current[d + 1]) * 0.25f;
+                        next[di + 2] = (current[a + 2] + current[b + 2] + current[c + 2] + current[d + 2]) * 0.25f;
+                        next[di + 3] = (current[a + 3] + current[b + 3] + current[c + 3] + current[d + 3]) * 0.25f;
+                    }
+                }
+                current = next; cw = nw; ch = nh;
+                _device.UpdateTexture(tex, ToHalfBytes(current, cw * ch), 0, 0, 0, (uint)cw, (uint)ch, 1, (uint)level, 0);
+            }
+            _envTexture = tex;
+            _envView = _factory.CreateTextureView(tex);
+            _envMipLevels = levels;
+            _envSet = _factory.CreateResourceSet(new ResourceSetDescription(_envLayout, _envView, _envSampler));
+            _envPbrSet = _factory.CreateResourceSet(new ResourceSetDescription(_envLayout, _envView, _envMipSampler));
+        }
+        else
+        {
+            _envSet = _factory.CreateResourceSet(new ResourceSetDescription(_envLayout, _envDummyView, _envSampler));
+            _envPbrSet = _factory.CreateResourceSet(new ResourceSetDescription(_envLayout, _envDummyView, _envMipSampler));
+        }
+        _dirty = true;
+    }
+
+    /// <summary>Loads or clears the optional custom background image texture.</summary>
+    private void UpdateBackgroundImageResources(string path)
+    {
+        _loadedBackgroundImagePath = path;
+        _bgImageSet?.Dispose();
+        _bgImageSet = null;
+        _bgImageView?.Dispose();
+        _bgImageTexture?.Dispose();
+        _bgImageView = null;
+        _bgImageTexture = null;
+        _bgImageActive = false;
+        _bgImageAspect = 1f;
+
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        {
+            try
+            {
+                using var image = Image.Load<Rgba32>(path);
+                int w = image.Width, h = image.Height;
+                if (w > 0 && h > 0)
+                {
+                    var pixels = new byte[w * h * 4];
+                    image.CopyPixelDataTo(pixels);
+                    var tex = _factory.CreateTexture(TextureDescription.Texture2D((uint)w, (uint)h, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
+                    _device.UpdateTexture(tex, pixels, 0, 0, 0, (uint)w, (uint)h, 1, 0, 0);
+                    _bgImageTexture = tex;
+                    _bgImageView = _factory.CreateTextureView(tex);
+                    _bgImageAspect = w / (float)h;
+                    _bgImageActive = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Background image load failed: " + ex.Message);
+            }
+        }
+
+        _bgImageSet = _bgImageActive && _bgImageView != null
+            ? _factory.CreateResourceSet(new ResourceSetDescription(_bgImageLayout, _bgImageView, _bgImageSampler))
+            : _factory.CreateResourceSet(new ResourceSetDescription(_bgImageLayout, _whiteView, _bgImageSampler));
+        _dirty = true;
+    }
+
+    /// <summary>Advances the selected animation by whole frames (negative goes back) and stops playback.</summary>
+    public void StepAnimationFrame(int direction)
+    {
+        if (_scene == null || _animator == null || _animationIndex < 0 || _animationIndex >= _scene.Animations.Count) return;
+        var anim = _scene.Animations[_animationIndex];
+        if (!anim.Playable) return;
+        _animationPlaying = false;
+        _animFrameAccumulator = 0;
+        double frame = 1.0 / Math.Clamp(_settings.AnimationFpsCap, 1, 240);
+        double t = _animationTime + Math.Sign(direction) * frame;
+        if (anim.Duration > 0)
+        {
+            if (t > anim.Duration) t = Loop ? t % anim.Duration : anim.Duration;
+            else if (t < 0) t = Loop ? ((t % anim.Duration) + anim.Duration) % anim.Duration : 0;
+        }
+        else t = 0;
+        _animationTime = Math.Clamp(t, 0, anim.Duration);
+        _animator.Apply(_animationIndex, _animationTime);
+        _dirty = true;
+    }
+
+    private static byte[] ToHalfBytes(float[] rgba, int pixels)
+    {
+        var bytes = new byte[pixels * 8];
+        for (int i = 0; i < pixels; i++)
+        {
+            int si = i * 4, di = i * 8;
+            WriteHalf(bytes, di, rgba[si]);
+            WriteHalf(bytes, di + 2, rgba[si + 1]);
+            WriteHalf(bytes, di + 4, rgba[si + 2]);
+            bytes[di + 6] = 0x00; bytes[di + 7] = 0x3C; // alpha = 1.0 in half precision
+        }
+        return bytes;
+    }
+
+    private static void WriteHalf(byte[] dst, int offset, float value)
+    {
+        float v = float.IsFinite(value) ? Math.Clamp(value, 0f, 65000f) : 0f;
+        ushort bits = BitConverter.HalfToUInt16Bits((Half)v);
+        dst[offset] = (byte)(bits & 0xFF);
+        dst[offset + 1] = (byte)(bits >> 8);
+    }
+
+    // ------------------------------------------------------------------ Measurement overlay
+
+    private bool BuildMeasurementOverlay()
+    {
+        _overlayLineCount = 0;
+        _overlayTriCount = 0;
+        if (!MeasureStart.HasValue || _scene == null || _scene.Bounds.IsEmpty) return false;
+
+        float radius = MathF.Max(_scene.Bounds.Radius, 1e-4f);
+        var start = MeasureStart.Value;
+        var end = MeasureEnd;
+        var rc = _settings.RulerColor;
+        var lineColor = new Vector4(rc.X, rc.Y, rc.Z, 0.72f);
+        var strongColor = new Vector4(rc.X, rc.Y, rc.Z, 0.92f);
+        _overlayScratch.Clear();
+
+        if (end.HasValue)
+        {
+            var ab = end.Value - start;
+            float rulerLength = ab.Length();
+            if (rulerLength > 1e-8f)
+            {
+                Vector3 rulerDir = ab / rulerLength;
+                var perp = Vector3.Cross(rulerDir, _camera.Forward);
+                if (perp.LengthSquared() < 1e-8f) perp = Vector3.Cross(rulerDir, Vector3.UnitY);
+                if (perp.LengthSquared() < 1e-8f) perp = Vector3.UnitX;
+                Vector3 rulerPerp = Vector3.Normalize(perp);
+                AddRulerGeometry(start, end.Value, rulerDir, rulerPerp, rulerLength, radius,
+                    _settings.ShowRuler ? _settings.RulerStyle : "line", lineColor, strongColor);
+            }
+        }
+
+        _overlayLineCount = (uint)_overlayScratch.Count;
+
+        var pointColor = new Vector4(rc.X, rc.Y, rc.Z, 0.95f);
+        AddOverlaySphere(start, radius * 0.011f, pointColor);
+        if (end.HasValue) AddOverlaySphere(end.Value, radius * 0.011f, pointColor);
+        _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
+
+        int total = _overlayScratch.Count;
+        if (_overlayBuffer == null || _overlayCapacity < total)
+        {
+            _overlayBuffer?.Dispose();
+            _overlayCapacity = Math.Max(1024, total * 2);
+            _overlayBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_overlayCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+        }
+
+        var data = _overlayScratch.ToArray();
+        _device.UpdateBuffer(_overlayBuffer, 0, data);
+        return total > 0;
+    }
+
+    /// <summary>Thin, semi-transparent ruler: a plain line, a line with tick marks, or a dashed line.</summary>
+    private void AddRulerGeometry(Vector3 start, Vector3 end, Vector3 dir, Vector3 perp, float length, float radius,
+        string style, Vector4 lineColor, Vector4 strongColor)
+    {
+        if (style == "ticks")
+        {
+            AddOverlayLine(start, end, lineColor);
+            const int divisions = 10;
+            for (int i = 0; i <= divisions; i++)
+            {
+                float t = i / (float)divisions;
+                Vector3 c = start + (end - start) * t;
+                bool major = i == 0 || i == divisions || i == divisions / 2;
+                float halfLen = major ? radius * 0.026f : radius * 0.014f;
+                AddOverlayLine(c - perp * halfLen, c + perp * halfLen, major ? strongColor : lineColor);
+            }
+            return;
+        }
+
+        if (style == "dashed")
+        {
+            int dashes = Math.Clamp((int)MathF.Round(length / MathF.Max(radius * 0.035f, 1e-5f)), 5, 120);
+            for (int i = 0; i < dashes; i++)
+            {
+                float t0 = i / (float)dashes;
+                float t1 = MathF.Min(1f, (i + 0.55f) / dashes);
+                AddOverlayLine(start + dir * (length * t0), start + dir * (length * t1), lineColor);
+            }
+        }
+        else
+        {
+            AddOverlayLine(start, end, lineColor);
+        }
+
+        // Short end caps
+        float cap = radius * 0.020f;
+        AddOverlayLine(start - perp * cap, start + perp * cap, strongColor);
+        AddOverlayLine(end - perp * cap, end + perp * cap, strongColor);
+    }
+
+    private void AddOverlayLine(Vector3 a, Vector3 b, Vector4 color)
+    {
+        _overlayScratch.Add(new OverlayVertex { Position = a, Color = color });
+        _overlayScratch.Add(new OverlayVertex { Position = b, Color = color });
+    }
+
+    /// <summary>Adds a flat ribbon (two triangles) from a to b with the given half-width along a unit side vector.</summary>
+    private void AddOverlayRibbon(Vector3 a, Vector3 b, Vector3 side, float halfWidth, Vector4 color)
+    {
+        Vector3 o = side * halfWidth;
+        Vector3 a0 = a - o, a1 = a + o, b0 = b - o, b1 = b + o;
+        AddTri(a0, a1, b1, color);
+        AddTri(a0, b1, b0, color);
+    }
+
+    // ------------------------------------------------------------------ Viewing angle indicator (viewpoint gizmo)
+
+    private bool BuildGizmoOverlay()
+    {
+        _overlayLineCount = 0;
+        _overlayTriCount = 0;
+        if (_width < 4 || _height < 4) return false;
+
+        float aspect = _width / (float)_height;
+        float tanV = MathF.Tan(_camera.FieldOfViewDeg * MathF.PI / 360f);
+        float tanH = tanV * aspect;
+        // Keep the gizmo well in front of the near plane (near is at most ~2% of the camera distance).
+        float depth = MathF.Max(_camera.Distance * 0.05f, 0.001f);
+        Vector3 forward = _camera.Forward;
+        Vector3 right = _camera.Right;
+        Vector3 up = _camera.Up;
+
+        // Place the gizmo in the lower-left corner of the screen. In orthographic projection the
+        // screen extents are Distance-based, and placing it at the target depth guarantees clipping never hides it.
+        const float ndcX = -0.80f, ndcY = -0.80f;
+        float span = _camera.Orthographic ? _camera.Distance : depth;
+        float forwardDist = _camera.Orthographic ? _camera.Distance : depth;
+        Vector3 center = _camera.Position + forward * forwardDist + right * (ndcX * tanH * span) + up * (ndcY * tanV * span);
+        float len = 0.11f * tanV * span;
+
+        // Same world axis directions as Unity (left-handed): +X right, +Y up, +Z forward.
+        // The renderer is right-handed, so Unity's +Z corresponds to -Z in world space.
+        Vector3[] axes = { Vector3.UnitX, Vector3.UnitY, -Vector3.UnitZ };
+        Vector4[] colors =
+        {
+            new Vector4(0.96f, 0.33f, 0.38f, 1f), // X
+            new Vector4(0.52f, 0.90f, 0.42f, 1f), // Y
+            new Vector4(0.32f, 0.58f, 1.0f, 1f)   // Z
+        };
+        static Vector4 Brighten(Vector4 c)
+            => new(MathF.Min(1f, c.X * 1.20f + 0.22f), MathF.Min(1f, c.Y * 1.20f + 0.22f), MathF.Min(1f, c.Z * 1.20f + 0.22f), 1f);
+        bool Hovered(int axis, int sign) => _gizmoHoverAxis == axis && _gizmoHoverSign == sign;
+
+        _overlayScratch.Clear();
+        for (int i = 0; i < 3; i++)
+        {
+            bool hoverPos = Hovered(i, 1);
+            bool hoverNeg = Hovered(i, -1);
+            Vector4 posCol = hoverPos ? Brighten(colors[i]) : colors[i];
+            Vector4 negCol = colors[i];
+            negCol.W = hoverNeg ? 0.95f : 0.40f;
+            if (hoverNeg) negCol = new Vector4(Brighten(colors[i]).X, Brighten(colors[i]).Y, Brighten(colors[i]).Z, 0.95f);
+            AddOverlayLine(center, center + axes[i] * len, posCol);
+            AddOverlayLine(center, center - axes[i] * (len * 0.78f), hoverNeg ? negCol : new Vector4(colors[i].X, colors[i].Y, colors[i].Z, 0.40f));
+        }
+        _overlayLineCount = (uint)_overlayScratch.Count;
+        for (int i = 0; i < 3; i++)
+        {
+            // Positive axis ball (with a soft glow when hovered, like Blender).
+            bool hoverPos = Hovered(i, 1);
+            Vector3 posCenter = center + axes[i] * len;
+            if (hoverPos)
+                AddOverlaySphere(posCenter, len * 0.30f, new Vector4(colors[i].X, colors[i].Y, colors[i].Z, 0.28f));
+            AddOverlaySphere(posCenter, len * (hoverPos ? 0.215f : 0.17f), hoverPos ? Brighten(colors[i]) : colors[i]);
+
+            // Negative axis ball (dimmer, also lights up on hover).
+            bool hoverNeg = Hovered(i, -1);
+            Vector3 negCenter = center - axes[i] * (len * 0.78f);
+            float negRadius = len * (hoverNeg ? 0.165f : 0.125f);
+            if (hoverNeg)
+                AddOverlaySphere(negCenter, len * 0.26f, new Vector4(colors[i].X, colors[i].Y, colors[i].Z, 0.26f));
+            else
+                AddOverlaySphere(negCenter, negRadius, new Vector4(colors[i].X, colors[i].Y, colors[i].Z, 0.65f));
+            if (hoverNeg)
+                AddOverlaySphere(negCenter, negRadius, Brighten(colors[i]));
+        }
+        AddOverlaySphere(center, len * 0.07f, new Vector4(0.9f, 0.92f, 1f, 0.9f));
+        // Axis letters so each colour names the direction it represents.
+        string[] labels = { "X", "Y", "Z" };
+        for (int i = 0; i < 3; i++)
+        {
+            bool hoverPos = Hovered(i, 1);
+            AddGizmoLetter(labels[i], center + axes[i] * (len * 1.44f), right, up,
+                len * (hoverPos ? 0.265f : 0.24f), len * 0.062f, hoverPos ? Brighten(colors[i]) : colors[i]);
+        }
+        _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
+
+        int total = _overlayScratch.Count;
+        if (_gizmoBuffer == null || _gizmoCapacity < total)
+        {
+            _gizmoBuffer?.Dispose();
+            _gizmoCapacity = Math.Max(1024, total * 2);
+            _gizmoBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_gizmoCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+        }
+        var data = _overlayScratch.ToArray();
+        _device.UpdateBuffer(_gizmoBuffer, 0, data);
+        return total > 0;
+    }
+
+    /// <summary>Highlights the gizmo axis ball under the mouse pointer. Marks the view dirty only when it changes.</summary>
+    public void UpdateGizmoHover(float pixelX, float pixelY)
+    {
+        int axis = -1, sign = 0;
+        if (_settings.ShowViewGizmo) TryPickGizmoAxis(pixelX, pixelY, out axis, out sign);
+        if (axis == _gizmoHoverAxis && sign == _gizmoHoverSign) return;
+        _gizmoHoverAxis = axis;
+        _gizmoHoverSign = sign;
+        _dirty = true;
+    }
+
+    public void ClearGizmoHover()
+    {
+        if (_gizmoHoverAxis < 0 && _gizmoHoverSign == 0) return;
+        _gizmoHoverAxis = -1;
+        _gizmoHoverSign = 0;
+        _dirty = true;
+    }
+
+    /// <summary>Returns the gizmo axis under a viewport click (0=X, 1=Y, 2=Z) and its sign, or false when the click misses.</summary>
+    public bool TryPickGizmoAxis(float pixelX, float pixelY, out int axisIndex, out int sign)
+    {
+        axisIndex = -1;
+        sign = 0;
+        if (!_settings.ShowViewGizmo || _width < 4 || _height < 4) return false;
+        // The gizmo lives at NDC (-0.80, -0.80): 10% from the left edge and 10% from the bottom.
+        float cx = _width * 0.10f;
+        float cy = _height * 0.90f;
+        float lenPx = 0.11f * _height * 0.5f;
+        float hitRadius = MathF.Max(12f, lenPx * 0.62f);
+        Vector3[] axes = { Vector3.UnitX, Vector3.UnitY, -Vector3.UnitZ };
+        Vector3 right = _camera.Right;
+        Vector3 up = _camera.Up;
+        float best = hitRadius;
+        for (int i = 0; i < 3; i++)
+        {
+            float ox = lenPx * Vector3.Dot(axes[i], right);
+            float oy = -lenPx * Vector3.Dot(axes[i], up);
+            float dp = MathF.Sqrt((pixelX - (cx + ox)) * (pixelX - (cx + ox)) + (pixelY - (cy + oy)) * (pixelY - (cy + oy)));
+            if (dp < best) { best = dp; axisIndex = i; sign = 1; }
+            float nx = cx - ox * 0.78f, ny = cy - oy * 0.78f;
+            float dn = MathF.Sqrt((pixelX - nx) * (pixelX - nx) + (pixelY - ny) * (pixelY - ny));
+            if (dn < best) { best = dn; axisIndex = i; sign = -1; }
+        }
+        return axisIndex >= 0;
+    }
+
+    /// <summary>Draws a billboarded block letter (X, Y or Z) with thin ribbons next to a gizmo axis tip.</summary>
+    private void AddGizmoLetter(string letter, Vector3 anchor, Vector3 right, Vector3 up, float half, float thickness, Vector4 color)
+    {
+        (float X1, float Y1, float X2, float Y2)[] strokes = letter switch
+        {
+            "X" => new[] { (-1f, 1f, 1f, -1f), (-1f, -1f, 1f, 1f) },
+            "Y" => new[] { (-1f, 1f, 0f, 0f), (1f, 1f, 0f, 0f), (0f, 0f, 0f, -1f) },
+            _ => new[] { (-1f, 1f, 1f, 1f), (1f, 1f, -1f, -1f), (-1f, -1f, 1f, -1f) }
+        };
+        Vector3 fwd = _camera.Forward;
+        foreach (var s in strokes)
+        {
+            Vector3 a = anchor + right * (s.X1 * half) + up * (s.Y1 * half);
+            Vector3 b = anchor + right * (s.X2 * half) + up * (s.Y2 * half);
+            Vector3 d = b - a;
+            if (d.LengthSquared() < 1e-12f) continue;
+            Vector3 side = Vector3.Cross(Vector3.Normalize(d), fwd);
+            if (side.LengthSquared() < 1e-10f) side = right;
+            side = Vector3.Normalize(side);
+            AddOverlayRibbon(a, b, side, thickness, color);
+        }
+    }
+
+    private void AddOverlaySphere(Vector3 center, float radius, Vector4 color)
+    {
+        const int seg = 8, rings = 6;
+        for (int r = 0; r < rings; r++)
+        {
+            float phi0 = MathF.PI * r / rings;
+            float phi1 = MathF.PI * (r + 1) / rings;
+            for (int s = 0; s < seg; s++)
+            {
+                float th0 = MathF.PI * 2f * s / seg;
+                float th1 = MathF.PI * 2f * (s + 1) / seg;
+                Vector3 P(float phi, float th) => center + new Vector3(MathF.Sin(phi) * MathF.Cos(th), MathF.Cos(phi), MathF.Sin(phi) * MathF.Sin(th)) * radius;
+                var a = P(phi0, th0); var b = P(phi0, th1); var c = P(phi1, th0); var d = P(phi1, th1);
+                AddTri(a, b, c, color);
+                AddTri(b, d, c, color);
+            }
+        }
+    }
+
+    private void AddTri(Vector3 a, Vector3 b, Vector3 c, Vector4 color)
+    {
+        _overlayScratch.Add(new OverlayVertex { Position = a, Color = color });
+        _overlayScratch.Add(new OverlayVertex { Position = b, Color = color });
+        _overlayScratch.Add(new OverlayVertex { Position = c, Color = color });
+    }
+
+    // ------------------------------------------------------------------ Picking
+
+    public bool Pick(float pixelX, float pixelY, out Vector3 worldPoint)
+    {
+        worldPoint = default;
+        if (_scene == null) return false;
+        if (_visibilityDirty) UpdateVisibility();
+        if (!_camera.GetRay(pixelX, pixelY, _width, _height, out var origin, out var dir)) return false;
+
+        float bestT = float.PositiveInfinity;
+        foreach (var item in _meshes)
+        {
+            if (!item.Visible) continue;
+            var verts = item.Mesh.WorldVertices;
+            var idx = item.Mesh.Indices;
+            if (verts.Length == 0 || idx.Length < 3) continue;
+
+            var aabb = ComputeBounds(verts);
+            if (!RayIntersectsBox(origin, dir, aabb, out float tBox) || tBox > bestT) continue;
+
+            for (int i = 0; i + 2 < idx.Length; i += 3)
+            {
+                int ia = (int)idx[i], ib = (int)idx[i + 1], ic = (int)idx[i + 2];
+                if ((uint)ia >= (uint)verts.Length || (uint)ib >= (uint)verts.Length || (uint)ic >= (uint)verts.Length) continue;
+                if (RayTriangle(origin, dir, verts[ia].Position, verts[ib].Position, verts[ic].Position, out float t) && t > 1e-6f && t < bestT)
+                    bestT = t;
+            }
+        }
+
+        if (float.IsPositiveInfinity(bestT)) return false;
+        worldPoint = origin + dir * bestT;
+        return true;
+    }
+
+    private static Bounds3 ComputeBounds(VertexData[] verts)
+    {
+        var b = Bounds3.Empty;
+        foreach (var v in verts) b.Expand(v.Position);
+        return b;
+    }
+
+    private static bool RayIntersectsBox(Vector3 origin, Vector3 dir, Bounds3 b, out float tMin)
+    {
+        tMin = 0f;
+        if (b.IsEmpty) return false;
+        float tmin = 0f, tmax = float.PositiveInfinity;
+        var min = b.Min;
+        var max = b.Max;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float o = axis == 0 ? origin.X : axis == 1 ? origin.Y : origin.Z;
+            float d = axis == 0 ? dir.X : axis == 1 ? dir.Y : dir.Z;
+            float lo = axis == 0 ? min.X : axis == 1 ? min.Y : min.Z;
+            float hi = axis == 0 ? max.X : axis == 1 ? max.Y : max.Z;
+            if (MathF.Abs(d) < 1e-12f)
+            {
+                if (o < lo || o > hi) return false;
+            }
+            else
+            {
+                float inv = 1f / d;
+                float t1 = (lo - o) * inv;
+                float t2 = (hi - o) * inv;
+                if (t1 > t2) (t1, t2) = (t2, t1);
+                tmin = MathF.Max(tmin, t1);
+                tmax = MathF.Min(tmax, t2);
+                if (tmin > tmax) return false;
+            }
+        }
+        tMin = tmin;
+        return true;
+    }
+
+    private static bool RayTriangle(Vector3 origin, Vector3 dir, Vector3 a, Vector3 b, Vector3 c, out float t)
+    {
+        t = 0f;
+        var e1 = b - a;
+        var e2 = c - a;
+        var p = Vector3.Cross(dir, e2);
+        float det = Vector3.Dot(e1, p);
+        if (MathF.Abs(det) < 1e-10f) return false;
+        float invDet = 1f / det;
+        var tv = origin - a;
+        float u = Vector3.Dot(tv, p) * invDet;
+        if (u < -1e-6f || u > 1f + 1e-6f) return false;
+        var q = Vector3.Cross(tv, e1);
+        float v = Vector3.Dot(dir, q) * invDet;
+        if (v < -1e-6f || u + v > 1f + 1e-6f) return false;
+        t = Vector3.Dot(e2, q) * invDet;
+        return t > 0f;
+    }
+
+    // ------------------------------------------------------------------ Screenshot
+
+    /// <summary>Renders the current view off-screen and saves it as a PNG file.</summary>
+    public void SaveScreenshot(string filePath)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(Renderer));
+        uint w = Math.Max(1, _width), h = Math.Max(1, _height);
+        var color = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _colorFormat, TextureUsage.RenderTarget));
+        var depth = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _depthFormat, TextureUsage.DepthStencil));
+        var fb = _factory.CreateFramebuffer(new FramebufferDescription(depth, color));
+        var staging = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _colorFormat, TextureUsage.Staging));
+        try
+        {
+            _camera.Update(w / (float)h);
+            RenderScene(fb, w, h);
+
+            _cl.Begin();
+            _cl.CopyTexture(color, staging);
+            _cl.End();
+            _device.SubmitCommands(_cl);
+            _device.WaitForIdle();
+
+            var mapped = _device.Map(staging, MapMode.Read);
+            var pixels = new byte[w * h * 4];
+            bool bgra = _colorFormat == PixelFormat.B8_G8_R8_A8_UNorm;
+            unsafe
+            {
+                byte* srcBase = (byte*)mapped.Data;
+                for (uint y = 0; y < h; y++)
+                {
+                    byte* row = srcBase + y * mapped.RowPitch;
+                    int dst = (int)(y * w * 4);
+                    if (bgra)
+                    {
+                        for (uint x = 0; x < w; x++)
+                        {
+                            pixels[dst + x * 4 + 0] = row[x * 4 + 2];
+                            pixels[dst + x * 4 + 1] = row[x * 4 + 1];
+                            pixels[dst + x * 4 + 2] = row[x * 4 + 0];
+                            pixels[dst + x * 4 + 3] = row[x * 4 + 3];
+                        }
+                    }
+                    else
+                    {
+                        Marshal.Copy((IntPtr)row, pixels, dst, (int)(w * 4));
+                    }
+                }
+            }
+            _device.Unmap(staging);
+
+            using var image = Image.LoadPixelData<Rgba32>(pixels, (int)w, (int)h);
+            image.SaveAsPng(filePath);
+            _dirty = true;
+        }
+        finally
+        {
+            staging.Dispose();
+            fb.Dispose();
+            depth.Dispose();
+            color.Dispose();
+        }
+    }
+
+    // ------------------------------------------------------------------ Disposal
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try
+        {
+            _device.WaitForIdle();
+            DisposeSceneResources();
+            _overlayBuffer?.Dispose();
+            _gizmoBuffer?.Dispose();
+            _cl.Dispose();
+            _sceneSet.Dispose();
+            _sceneBuffer.Dispose();
+            _envSet.Dispose();
+            _envPbrSet.Dispose();
+            _envTexture?.Dispose();
+            _envView?.Dispose();
+            _bgImageSet?.Dispose();
+            _bgImageView?.Dispose();
+            _bgImageTexture?.Dispose();
+            _bgImageSampler.Dispose();
+            _bgImageLayout.Dispose();
+            _envDummyView.Dispose();
+            _envDummyTexture.Dispose();
+            _envSampler.Dispose();
+            _envMipSampler.Dispose();
+            _envLayout.Dispose();
+            _materialSampler.Dispose();
+            _shadowSampler.Dispose();
+            _whiteView.Dispose();
+            _flatNormalView.Dispose();
+            _whiteTexture.Dispose();
+            _flatNormalTexture.Dispose();
+            _shadowView.Dispose();
+            _shadowFramebuffer.Dispose();
+            _shadowTexture.Dispose();
+            _pbrOpaqueSingle.Dispose();
+            _pbrOpaqueDouble.Dispose();
+            _pbrBlendSingle.Dispose();
+            _pbrBlendDouble.Dispose();
+            _wirePipeline.Dispose();
+            _faceOrientationPipeline.Dispose();
+            _outlinePipeline.Dispose();
+            _shadowPipeline.Dispose();
+            _backgroundPipeline.Dispose();
+            _gridPipeline.Dispose();
+            _overlayLinePipeline.Dispose();
+            _overlayTriPipeline.Dispose();
+            _postPipeline.Dispose();
+            _postSet?.Dispose();
+            _postLayout.Dispose();
+            _postSampler.Dispose();
+            _sceneTargetColorView?.Dispose();
+            _sceneTargetColor?.Dispose();
+            _sceneTargetDepth?.Dispose();
+            _sceneTargetFb?.Dispose();
+            DisposeMapOverrides();
+            _sceneLayout.Dispose();
+            _materialLayout.Dispose();
+        }
+        catch { /* shutdown best effort */ }
+        _device.Dispose();
+    }
+}

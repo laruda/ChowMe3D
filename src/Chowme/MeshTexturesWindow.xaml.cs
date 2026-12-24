@@ -1,0 +1,1096 @@
+using System.IO;
+using System.Numerics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Chowme.Controls;
+using Chowme.Core;
+using Chowme.Rendering;
+using Chowme.Services;
+using Microsoft.Win32;
+
+namespace Chowme;
+
+/// <summary>Window opened by double-clicking a hierarchy object with a mesh: shows its loaded maps and lets the user assign custom maps.</summary>
+public partial class MeshTexturesWindow : Window
+{
+    private sealed record SlotDef(
+        string LabelKey, string LogName, bool CanInvert,
+        Func<MaterialData?, TextureData?> GetMaterialMap,
+        Func<MapOverrideConfig?, TextureData?> GetCustomMap,
+        Action<MapOverrideConfig, TextureData?> SetCustomMap,
+        Func<MapOverrideConfig, bool> GetInvert,
+        Action<MapOverrideConfig, bool> SetInvert,
+        string InvertTipKey,
+        double ScaleMax,
+        Func<MapOverrideConfig, float> GetScale,
+        Action<MapOverrideConfig, float> SetScale,
+        bool HasNormalConvention = false);
+
+    private static readonly SlotDef[] Slots =
+    {
+        new("meshTex.base", "base", false,
+            md => md?.BaseColorTexture, c => c?.BaseColorMap, (c, m) => c.BaseColorMap = m,
+            _ => false, (_, _) => { }, "", 2,
+            c => c.BaseColorScale, (c, v) => c.BaseColorScale = v),
+        new("meshTex.normal", "normal", false,
+            md => md?.NormalTexture, c => c?.NormalMap, (c, m) => c.NormalMap = m,
+            _ => false, (_, _) => { }, "", 2,
+            c => c.NormalScale, (c, v) => c.NormalScale = v, true),
+        new("fx.shaders.maps.ao", "ao", true,
+            md => md?.OcclusionTexture, c => c?.AoMap, (c, m) => c.AoMap = m,
+            c => c.AoInvert, (c, v) => c.AoInvert = v, "fx.shaders.maps.ao.invert.tip", 3,
+            c => c.AoScale, (c, v) => c.AoScale = v),
+        new("fx.shaders.maps.metallic", "metallic", true,
+            md => md?.MetalRoughTexture, c => c?.MetallicMap, (c, m) => c.MetallicMap = m,
+            c => c.MetallicInvert, (c, v) => c.MetallicInvert = v, "fx.shaders.maps.metallic.invert.tip", 3,
+            c => c.MetallicScale, (c, v) => c.MetallicScale = v),
+        new("meshTex.roughness", "roughness", true,
+            md => md?.MetalRoughTexture, c => c?.RoughnessMap, (c, m) => c.RoughnessMap = m,
+            c => c.RoughnessInvert, (c, v) => c.RoughnessInvert = v, "meshTex.roughness.invert.tip", 3,
+            c => c.RoughnessScale, (c, v) => c.RoughnessScale = v),
+        new("meshTex.emissive", "emissive", false,
+            md => md?.EmissiveTexture, c => c?.EmissiveMap, (c, m) => c.EmissiveMap = m,
+            _ => false, (_, _) => { }, "", 4,
+            c => c.EmissiveScale, (c, v) => c.EmissiveScale = v),
+    };
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".webp", ".exr"
+    };
+
+    private static readonly string[] RimPalette =
+    {
+        "#FFFFFF", "#FFF1D6", "#FFD3A8", "#FFB3C7", "#C9D4FF", "#B8F1FF", "#FFE066"
+    };
+
+    private static readonly string[] HighlightPalette =
+    {
+        "#FFFFFF", "#FFF4DE", "#FFE2B8", "#FFD1DC", "#D9E2FF", "#C8FFF4", "#FFE066"
+    };
+
+    private static readonly string[] ShadePalette =
+    {
+        "#858FAD", "#6E7BA6", "#9C8FBF", "#C98A8A", "#7FA9C9", "#8FC9A0", "#D9C97A"
+    };
+
+    private static readonly string[] OutlinePalette =
+    {
+        "#060609", "#2A2A33", "#4A3226", "#1B2A52", "#3B1F4F", "#5B5B66", "#F2F2F2"
+    };
+
+    private static readonly string[] TintPalette =
+    {
+        "#FFFFFF", "#FF6B6B", "#FFB45C", "#FFE066", "#7CE38B", "#6EC6FF", "#9B85FF", "#FF7AC8"
+    };
+
+    private readonly AppSettings _appSettings;
+    private readonly SceneSettings _sceneSettings;
+    private readonly Func<SceneTreeNode, bool, MapOverrideConfig?> _getConfig;
+    private readonly Action _onMapsChanged;
+    private readonly Action _onMapScalesChanged;
+    private readonly Action _onObjectShaderChanged;
+    private SceneTreeNode _node = null!;
+    private List<int> _meshIndices = new();
+    private int _selectedMesh;
+    private bool _ready;
+    private string _activeTab = "maps";
+    private string? _autoFindMessage;
+    private bool _autoFindError;
+    private TextBlock? _autoFindText;
+
+    public ModelScene? Scene { get; private set; }
+
+    public MeshTexturesWindow(AppSettings appSettings, SceneSettings sceneSettings, ModelScene scene, SceneTreeNode node, List<int> meshIndices,
+        Func<SceneTreeNode, bool, MapOverrideConfig?> getConfig, Action onMapsChanged, Action onMapScalesChanged, Action onObjectShaderChanged)
+    {
+        _appSettings = appSettings;
+        _sceneSettings = sceneSettings;
+        _getConfig = getConfig;
+        _onMapsChanged = onMapsChanged;
+        _onMapScalesChanged = onMapScalesChanged;
+        _onObjectShaderChanged = onObjectShaderChanged;
+        Scene = scene;
+        _node = node;
+        _meshIndices = meshIndices.ToList();
+        InitializeComponent();
+        RefreshLanguage();
+        ShowFor(scene, node, meshIndices);
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        Loaded += (_, _) => Activate();
+    }
+
+    /// <summary>Switches the window to another object of the same scene (or reopens it).</summary>
+    public void ShowFor(ModelScene scene, SceneTreeNode node, List<int> meshIndices)
+    {
+        Scene = scene;
+        _node = node;
+        _meshIndices = meshIndices.ToList();
+        _selectedMesh = 0;
+        _activeTab = "maps";
+        _autoFindMessage = null;
+        _autoFindError = false;
+        _ready = true;
+        BuildAll();
+        ContentScroll.ScrollToTop();
+    }
+
+    public void RefreshLanguage()
+    {
+        Title = Loc.T("meshTex.title") + " — Chowme 3D";
+        TitleText.Text = Loc.T("meshTex.title");
+        ToolTipService.SetToolTip(CloseBtn, Loc.T("meshTex.close"));
+        if (_ready) BuildAll();
+    }
+
+    private void OnHeaderDrag(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    private string DisplayName() => string.IsNullOrWhiteSpace(_node.Name) ? "—" : _node.Name;
+
+    private void BuildAll()
+    {
+        HeaderPanel.Children.Clear();
+        RowsPanel.Children.Clear();
+        var scene = Scene;
+        if (scene == null) return;
+        _meshIndices.RemoveAll(mi => mi < 0 || mi >= scene.Meshes.Count);
+
+        var headGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headGrid.Children.Add(new TextBlock
+        {
+            Text = Loc.F("meshTex.object", DisplayName()),
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+        if (_activeTab == "maps")
+        {
+            var autoFind = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.auto"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = Loc.T("meshTex.auto.tip")
+            };
+            AutomationProperties.SetAutomationId(autoFind, "MeshTexAutoFindButton");
+            autoFind.Click += OnAutoFindClick;
+            Grid.SetColumn(autoFind, 1);
+            headGrid.Children.Add(autoFind);
+        }
+        HeaderPanel.Children.Add(headGrid);
+
+        var tabBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        var mapsTab = new ToggleButton
+        {
+            Content = new TextBlock { Text = Loc.T("meshTex.tab.maps"), FontSize = 11.5 },
+            Style = (Style)FindResource("SegmentToggle"),
+            IsChecked = _activeTab == "maps",
+            Padding = new Thickness(12, 6, 12, 6)
+        };
+        AutomationProperties.SetAutomationId(mapsTab, "MeshTexTab_maps");
+        mapsTab.Click += (_, _) =>
+        {
+            if (_activeTab == "maps") { mapsTab.IsChecked = true; return; }
+            _activeTab = "maps";
+            BuildAll();
+            ContentScroll.ScrollToTop();
+        };
+        var shaderTab = new ToggleButton
+        {
+            Content = new TextBlock { Text = Loc.T("meshTex.tab.shader"), FontSize = 11.5 },
+            Style = (Style)FindResource("SegmentToggle"),
+            IsChecked = _activeTab == "shader",
+            Padding = new Thickness(12, 6, 12, 6),
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        AutomationProperties.SetAutomationId(shaderTab, "MeshTexTab_shader");
+        shaderTab.Click += (_, _) =>
+        {
+            if (_activeTab == "shader") { shaderTab.IsChecked = true; return; }
+            _activeTab = "shader";
+            BuildAll();
+            ContentScroll.ScrollToTop();
+        };
+        tabBar.Children.Add(mapsTab);
+        tabBar.Children.Add(shaderTab);
+        HeaderPanel.Children.Add(tabBar);
+
+        _autoFindText = new TextBlock
+        {
+            Text = _autoFindMessage ?? "",
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource(_autoFindError ? "DangerBrush" : "AccentBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+            Visibility = _activeTab == "maps" && !string.IsNullOrEmpty(_autoFindMessage) ? Visibility.Visible : Visibility.Collapsed
+        };
+        HeaderPanel.Children.Add(_autoFindText);
+
+        if (_meshIndices.Count == 0)
+        {
+            RowsPanel.Children.Add(new TextBlock
+            {
+                Text = Loc.T("meshTex.noMesh"),
+                FontSize = 12,
+                Foreground = (Brush)FindResource("TextFaintBrush")
+            });
+            return;
+        }
+
+        if (_selectedMesh < 0 || _selectedMesh >= _meshIndices.Count) _selectedMesh = 0;
+
+        if (_meshIndices.Count > 1)
+        {
+            HeaderPanel.Children.Add(new TextBlock
+            {
+                Text = Loc.T("meshTex.mesh"),
+                Style = (Style)FindResource("SliderLabel"),
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+            var wrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            for (int i = 0; i < _meshIndices.Count; i++)
+            {
+                int pos = i;
+                var mesh = scene.Meshes[_meshIndices[i]];
+                var md = scene.Materials.Count > 0 ? scene.GetMaterial(mesh.MaterialIndex) : null;
+                string label = md != null ? $"{mesh.Name} · {md.Name}" : mesh.Name;
+                bool active = i == _selectedMesh;
+                var btn = new Button
+                {
+                    Content = new TextBlock { Text = label, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 240 },
+                    Style = (Style)FindResource("ActionButton"),
+                    Padding = new Thickness(10, 5, 10, 5),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Background = active ? (Brush)FindResource("AccentSoftBrush") : Brushes.Transparent,
+                    Foreground = active ? Brushes.White : (Brush)FindResource("TextDimBrush"),
+                    ToolTip = label
+                };
+                AutomationProperties.SetAutomationId(btn, "MeshChoice_" + pos);
+                btn.Click += (_, _) =>
+                {
+                    if (_selectedMesh == pos) return;
+                    _selectedMesh = pos;
+                    BuildAll();
+                };
+                wrap.Children.Add(btn);
+            }
+            HeaderPanel.Children.Add(wrap);
+        }
+
+        BuildRows();
+    }
+
+    private void BuildRows()
+    {
+        RowsPanel.Children.Clear();
+        var scene = Scene;
+        if (scene == null || _meshIndices.Count == 0) return;
+        int meshIndex = _meshIndices[_selectedMesh];
+        var mesh = scene.Meshes[meshIndex];
+        var md = scene.Materials.Count > 0 ? scene.GetMaterial(mesh.MaterialIndex) : null;
+        var cfg = _getConfig(_node, false);
+
+        RowsPanel.Children.Add(new TextBlock
+        {
+            Text = md != null ? Loc.F("meshTex.material", md.Name) : Loc.T("meshTex.noMesh"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        if (_activeTab == "shader")
+        {
+            BuildShaderRows(scene, meshIndex);
+            return;
+        }
+        RowsPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T("meshTex.section").ToUpper(Loc.Culture),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextFaintBrush"),
+            Margin = new Thickness(0, 2, 0, 8)
+        });
+        foreach (var slot in Slots) AddSlotCard(slot, md, cfg);
+        RowsPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T("meshTex.hint"),
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource("TextFaintBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,
+            Margin = new Thickness(0, 4, 0, 2)
+        });
+    }
+
+    private void AddSlotCard(SlotDef slot, MaterialData? md, MapOverrideConfig? cfg)
+    {
+        var custom = slot.GetCustomMap(cfg);
+        var effective = custom ?? slot.GetMaterialMap(md);
+
+        var card = new Border
+        {
+            Background = (Brush)FindResource("PanelAltBrush"),
+            BorderBrush = (Brush)FindResource("BorderSoftBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            AllowDrop = true
+        };
+        var stack = new StackPanel();
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var thumbBorder = new Border
+        {
+            Width = 72,
+            Height = 72,
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("TitleBarBrush"),
+            BorderBrush = (Brush)FindResource("BorderSoftBrush"),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top,
+            ClipToBounds = true
+        };
+        var thumb = BuildThumbnail(effective);
+        if (thumb != null)
+        {
+            var image = new Image { Source = thumb, Stretch = Stretch.UniformToFill, Width = 70, Height = 70 };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            thumbBorder.Child = image;
+        }
+        else
+        {
+            thumbBorder.Child = new TextBlock
+            {
+                Text = "—",
+                FontSize = 16,
+                Foreground = (Brush)FindResource("TextFaintBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+        grid.Children.Add(thumbBorder);
+
+        var info = new StackPanel { Margin = new Thickness(12, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock
+        {
+            Text = Loc.T(slot.LabelKey),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextBrush")
+        });
+        var nameText = new TextBlock
+        {
+            Text = effective?.Name ?? Loc.T("meshTex.noMap"),
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource("TextDimBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 3, 0, 0)
+        };
+        ToolTipService.SetToolTip(nameText, effective?.SourcePath);
+        info.Children.Add(nameText);
+        if (effective != null)
+        {
+            string origin = custom != null ? Loc.T("meshTex.custom") : Loc.T("meshTex.fromMaterial");
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{origin} · {effective.Width}×{effective.Height}",
+                FontSize = 10.5,
+                Foreground = custom != null ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("TextFaintBrush"),
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+        }
+        Grid.SetColumn(info, 1);
+        grid.Children.Add(info);
+
+        var choose = new Button
+        {
+            Content = new TextBlock { Text = Loc.T("fx.shaders.maps.choose"), FontSize = 11 },
+            Style = (Style)FindResource("ActionButton"),
+            Padding = new Thickness(8, 4, 8, 4),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetAutomationId(choose, "MeshTexChoose_" + slot.LogName);
+        Grid.SetColumn(choose, 2);
+        grid.Children.Add(choose);
+
+        var remove = new Button
+        {
+            Content = new TextBlock { Text = "✕", FontSize = 11 },
+            Style = (Style)FindResource("GhostButton"),
+            Padding = new Thickness(7, 4, 7, 4),
+            Margin = new Thickness(2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = custom != null ? Visibility.Visible : Visibility.Collapsed
+        };
+        ToolTipService.SetToolTip(remove, Loc.T("meshTex.remove.tip"));
+        AutomationProperties.SetAutomationId(remove, "MeshTexRemove_" + slot.LogName);
+        Grid.SetColumn(remove, 3);
+        grid.Children.Add(remove);
+        stack.Children.Add(grid);
+
+        if (slot.CanInvert)
+        {
+            var invert = new CheckBox
+            {
+                Content = new TextBlock { Text = Loc.T("fx.shaders.maps.invert"), FontSize = 11.5, Foreground = (Brush)FindResource("TextDimBrush") },
+                Style = (Style)FindResource("DarkCheckBox"),
+                IsChecked = cfg != null && slot.GetInvert(cfg),
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            ToolTipService.SetToolTip(invert, Loc.T(slot.InvertTipKey));
+            AutomationProperties.SetAutomationId(invert, "MeshTexInvert_" + slot.LogName);
+            invert.Click += (_, _) =>
+            {
+                var c = _getConfig(_node, true);
+                if (c == null) return;
+                bool v = invert.IsChecked == true;
+                slot.SetInvert(c, v);
+                _onMapsChanged();
+                ViewportHost.LogDiag($"mesh-tex-invert slot={slot.LogName} invert={v} node={_node.Name}");
+            };
+            stack.Children.Add(invert);
+        }
+
+        if (slot.HasNormalConvention)
+        {
+            var openGl = new CheckBox
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.normal.opengl"), FontSize = 11.5, Foreground = (Brush)FindResource("TextDimBrush") },
+                Style = (Style)FindResource("DarkCheckBox"),
+                IsChecked = cfg?.NormalOpenGL ?? true,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            ToolTipService.SetToolTip(openGl, Loc.T("meshTex.normal.tip"));
+            AutomationProperties.SetAutomationId(openGl, "MeshTexNormalOpenGL");
+            openGl.Click += (_, _) =>
+            {
+                var c = _getConfig(_node, true);
+                if (c == null) return;
+                c.NormalOpenGL = openGl.IsChecked == true;
+                _onMapsChanged();
+                ViewportHost.LogDiag($"mesh-tex-normal-opengl node={_node.Name} opengl={c.NormalOpenGL}");
+            };
+            stack.Children.Add(openGl);
+        }
+
+        if (slot.LogName == "base")
+        {
+            var tintToggle = new CheckBox
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.base.tint.enable"), FontSize = 11.5, Foreground = (Brush)FindResource("TextDimBrush") },
+                Style = (Style)FindResource("DarkCheckBox"),
+                IsChecked = cfg?.BaseColorTintEnabled ?? true,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            ToolTipService.SetToolTip(tintToggle, Loc.T("meshTex.base.tint.enable.tip"));
+            AutomationProperties.SetAutomationId(tintToggle, "MeshTexTintEnabled");
+            tintToggle.Click += (_, _) =>
+            {
+                var c = _getConfig(_node, true);
+                if (c == null) return;
+                c.BaseColorTintEnabled = tintToggle.IsChecked == true;
+                _onMapScalesChanged();
+                ViewportHost.LogDiag($"mesh-tex-tint-enabled enabled={c.BaseColorTintEnabled} node={_node.Name}");
+            };
+            stack.Children.Add(tintToggle);
+
+            var tintRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+            tintRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+            tintRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tintRow.Children.Add(new TextBlock
+            {
+                Text = Loc.T("meshTex.base.tint"),
+                Style = (Style)FindResource("SliderLabel"),
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            var tintPanel = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Vector3 currentTint = cfg?.BaseColorTint ?? Vector3.One;
+            foreach (string hex in TintPalette)
+            {
+                var color = (Color)ColorConverter.ConvertFromString(hex);
+                var swatch = new Button
+                {
+                    Style = (Style)FindResource("SwatchButton"),
+                    Background = new SolidColorBrush(color),
+                    ToolTip = hex,
+                    Tag = hex
+                };
+                Vector3 vec = ColorUi.ToVector3(color);
+                AutomationProperties.SetAutomationId(swatch, "MeshTexTint_" + hex.TrimStart('#'));
+                swatch.Click += (_, _) =>
+                {
+                    var c = _getConfig(_node, true);
+                    if (c == null) return;
+                    c.BaseColorTint = vec;
+                    c.BaseColorTintEnabled = true;
+                    tintToggle.IsChecked = true;
+                    _onMapScalesChanged();
+                    ViewportHost.LogDiag($"mesh-tex-tint color={hex} node={_node.Name}");
+                };
+                tintPanel.Children.Add(swatch);
+            }
+            tintPanel.Children.Add(ColorUi.CreateCustomSwatch(this, () => ColorUi.FromVector3(_getConfig(_node, false)?.BaseColorTint ?? Vector3.One), c =>
+            {
+                var mapCfg = _getConfig(_node, true);
+                if (mapCfg == null) return;
+                mapCfg.BaseColorTint = ColorUi.ToVector3(c);
+                mapCfg.BaseColorTintEnabled = true;
+                tintToggle.IsChecked = true;
+                _onMapScalesChanged();
+                ViewportHost.LogDiag($"mesh-tex-tint color={ColorUi.ToHex(c)} node={_node.Name}");
+            }));
+            Grid.SetColumn(tintPanel, 1);
+            tintRow.Children.Add(tintPanel);
+            stack.Children.Add(tintRow);
+        }
+
+        var scaleGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+        scaleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        scaleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        scaleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        scaleGrid.Children.Add(new TextBlock
+        {
+            Text = Loc.T("fx.shaders.maps.scale"),
+            Style = (Style)FindResource("SliderLabel"),
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 6, 0)
+        });
+        float initialScale = cfg != null ? slot.GetScale(cfg) : 1f;
+        var scaleSlider = new Slider
+        {
+            Style = (Style)FindResource("SliderStyle"),
+            Minimum = 0,
+            Maximum = slot.ScaleMax,
+            Value = Math.Clamp(initialScale, 0, slot.ScaleMax)
+        };
+        AutomationProperties.SetAutomationId(scaleSlider, "MeshTexScale_" + slot.LogName);
+        Grid.SetColumn(scaleSlider, 1);
+        scaleGrid.Children.Add(scaleSlider);
+        var scaleText = new TextBlock
+        {
+            Text = scaleSlider.Value.ToString("0.00", Loc.Culture),
+            Style = (Style)FindResource("SliderValue")
+        };
+        Grid.SetColumn(scaleText, 2);
+        scaleGrid.Children.Add(scaleText);
+        scaleSlider.ValueChanged += (_, e) =>
+        {
+            scaleText.Text = e.NewValue.ToString("0.00", Loc.Culture);
+            var c = _getConfig(_node, true);
+            if (c == null) return;
+            slot.SetScale(c, (float)e.NewValue);
+            _onMapScalesChanged();
+            ViewportHost.LogDiag($"mesh-tex-scale slot={slot.LogName} value={e.NewValue:0.####}");
+        };
+        stack.Children.Add(scaleGrid);
+
+        card.DragOver += (_, e) =>
+        {
+            bool ok = FirstDroppedImage(e) != null;
+            e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+            SetCardDropHighlight(card, ok);
+        };
+        card.DragLeave += (_, _) => SetCardDropHighlight(card, false);
+        card.Drop += async (_, e) =>
+        {
+            SetCardDropHighlight(card, false);
+            string? path = FirstDroppedImage(e);
+            if (path == null) return;
+            e.Handled = true;
+            await AssignMapFromPath(slot, path, nameText, "drop");
+        };
+
+        choose.Click += async (_, _) =>
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = Loc.T("dlg.tex.title"),
+                Filter = Loc.T("dlg.texFilter"),
+                CheckFileExists = true
+            };
+            if (!string.IsNullOrEmpty(_appSettings.LastDirectory) && Directory.Exists(_appSettings.LastDirectory))
+                dlg.InitialDirectory = _appSettings.LastDirectory;
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) _appSettings.LastDirectory = dir;
+            await AssignMapFromPath(slot, path, nameText, "dialog");
+        };
+        remove.Click += (_, _) =>
+        {
+            var c = _getConfig(_node, true);
+            if (c == null) return;
+            slot.SetCustomMap(c, null);
+            _onMapsChanged();
+            ViewportHost.LogDiag($"mesh-tex-map-cleared slot={slot.LogName} node={_node.Name}");
+            BuildRows();
+        };
+
+        card.Child = stack;
+        RowsPanel.Children.Add(card);
+    }
+
+    private async void OnAutoFindClick(object sender, RoutedEventArgs e)
+    {
+        var scene = Scene;
+        if (scene == null || _meshIndices.Count == 0) return;
+        var mesh = scene.Meshes[_meshIndices[_selectedMesh]];
+        var md = scene.Materials.Count > 0 ? scene.GetMaterial(mesh.MaterialIndex) : null;
+        string? directory = string.IsNullOrWhiteSpace(scene.FilePath) ? null : Path.GetDirectoryName(scene.FilePath);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+        {
+            ShowAutoFindStatus(Loc.T("meshTex.auto.nofolder"), true);
+            return;
+        }
+        var names = new List<string>();
+        if (!string.IsNullOrWhiteSpace(mesh.Name)) names.Add(mesh.Name);
+        if (!string.IsNullOrWhiteSpace(_node.Name)) names.Add(_node.Name);
+        if (md != null && !string.IsNullOrWhiteSpace(md.Name)) names.Add(md.Name);
+        if (!string.IsNullOrWhiteSpace(scene.FileName)) names.Add(Path.GetFileNameWithoutExtension(scene.FileName));
+        ShowAutoFindStatus(Loc.T("meshTex.auto.searching"), false);
+        var assignments = await Task.Run(() => TextureAutoMatcher.Find(directory, names));
+        if (assignments.Count == 0)
+        {
+            ShowAutoFindStatus(Loc.T("meshTex.auto.none"), true);
+            ViewportHost.LogDiag($"mesh-tex-autofind node={_node.Name} found=0");
+            return;
+        }
+        var cfg = _getConfig(_node, true);
+        if (cfg == null) return;
+        int applied = 0;
+        foreach (var assignment in assignments)
+        {
+            bool srgb = assignment.Slot == "base";
+            var decoded = await Task.Run(() => TextureDecoder.TryDecodeFile(assignment.Path, new List<string>(), srgb));
+            if (decoded == null)
+            {
+                ViewportHost.LogDiag($"mesh-tex-autofind-failed slot={assignment.Slot} file={Path.GetFileName(assignment.Path)}");
+                continue;
+            }
+            switch (assignment.Slot)
+            {
+                case "base": cfg.BaseColorMap = decoded; break;
+                case "normal": cfg.NormalMap = decoded; cfg.NormalOpenGL = assignment.OpenGL; break;
+                case "roughness": cfg.RoughnessMap = decoded; cfg.RoughnessInvert = assignment.Invert; break;
+                case "metallic": cfg.MetallicMap = decoded; break;
+                case "ao": cfg.AoMap = decoded; break;
+                case "emissive": cfg.EmissiveMap = decoded; break;
+                default: continue;
+            }
+            applied++;
+            ViewportHost.LogDiag($"mesh-tex-autofind slot={assignment.Slot} file={Path.GetFileName(assignment.Path)} invert={assignment.Invert} opengl={assignment.OpenGL} node={_node.Name}");
+        }
+        if (applied > 0)
+        {
+            _onMapsChanged();
+            ShowAutoFindStatus(Loc.F("meshTex.auto.found", applied), false);
+        }
+        else
+        {
+            ShowAutoFindStatus(Loc.T("meshTex.auto.none"), true);
+        }
+        ViewportHost.LogDiag($"mesh-tex-autofind-done node={_node.Name} found={applied} candidates={assignments.Count}");
+        BuildAll();
+    }
+
+    private void ShowAutoFindStatus(string text, bool error)
+    {
+        _autoFindMessage = text;
+        _autoFindError = error;
+        if (_autoFindText == null) return;
+        _autoFindText.Text = text;
+        _autoFindText.Foreground = (Brush)FindResource(error ? "DangerBrush" : "AccentBrush");
+        _autoFindText.Visibility = Visibility.Visible;
+    }
+
+    private ObjectShaderOverride? GetObjectShader(ModelScene scene, int meshIndex, bool create)
+    {
+        if (scene.MeshShaderOverrides.TryGetValue(meshIndex, out var cfg)) return cfg;
+        if (!create) return null;
+        cfg = new ObjectShaderOverride();
+        CopyGlobalShaderTo(cfg);
+        scene.MeshShaderOverrides[meshIndex] = cfg;
+        return cfg;
+    }
+
+    private void CopyGlobalShaderTo(ObjectShaderOverride o)
+    {
+        var s = _sceneSettings;
+        o.ShadingMode = s.ShadingMode;
+        o.ShadowStrength = s.ShadowStrength;
+        o.NormalStrength = s.NormalStrength;
+        o.SpecularScale = s.SpecularScale;
+        o.ToonCutoff = s.ToonCutoff;
+        o.ToonSoftness = s.ToonSoftness;
+        o.ToonShadow = s.ToonShadow;
+        o.ToonRim = s.ToonRim;
+        o.ToonRimPower = s.ToonRimPower;
+        o.ToonRimLightingMix = s.ToonRimLightingMix;
+        o.ToonRimColor = s.ToonRimColor;
+        o.ToonLightMix = s.ToonLightMix;
+        o.EmissiveBoost = s.EmissiveBoost;
+        o.ToonShadeColor = s.ToonShadeColor;
+        o.ToonHighlight = s.ToonHighlight;
+        o.ToonHighlightSize = s.ToonHighlightSize;
+        o.ToonHighlightSharpness = s.ToonHighlightSharpness;
+        o.ToonHighlightColor = s.ToonHighlightColor;
+        o.OutlineWidth = s.OutlineWidth;
+        o.OutlineColor = s.OutlineColor;
+    }
+
+    private void NotifyObjectShader(string log)
+    {
+        _onObjectShaderChanged();
+        ViewportHost.LogDiag(log);
+    }
+
+    private void BuildShaderRows(ModelScene scene, int meshIndex)
+    {
+        var cfg = GetObjectShader(scene, meshIndex, false);
+        bool enabled = cfg != null && cfg.Enabled;
+        var global = _sceneSettings;
+        int mode = enabled && cfg != null ? cfg.ShadingMode : global.ShadingMode;
+
+        RowsPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T("meshTex.shader.header").ToUpper(Loc.Culture),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextFaintBrush"),
+            Margin = new Thickness(0, 2, 0, 8)
+        });
+
+        var overrideCheck = new CheckBox
+        {
+            Content = new TextBlock { Text = Loc.T("meshTex.shader.override"), FontSize = 12, Foreground = (Brush)FindResource("TextBrush") },
+            Style = (Style)FindResource("DarkCheckBox"),
+            IsChecked = enabled,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        AutomationProperties.SetAutomationId(overrideCheck, "MeshTexShaderOverride");
+        overrideCheck.Click += (_, _) =>
+        {
+            var c = GetObjectShader(scene, meshIndex, true);
+            if (c == null) return;
+            c.Enabled = overrideCheck.IsChecked == true;
+            NotifyObjectShader($"mesh-tex-shader-override mesh={meshIndex} enabled={c.Enabled}");
+            BuildAll();
+        };
+        RowsPanel.Children.Add(overrideCheck);
+        RowsPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T("meshTex.shader.hint"),
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource("TextFaintBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,
+            Margin = new Thickness(0, 0, 0, 10)
+        });
+
+        RowsPanel.Children.Add(new TextBlock
+        {
+            Text = Loc.T("meshTex.shader.mode").ToUpper(Loc.Culture),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextFaintBrush"),
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+        var modePanel = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 10) };
+        string[] modeIds = { "pbr", "toon", "anime" };
+        string[] modeLabels = { "fx.shaders.pbr", "fx.shaders.toon", "fx.shaders.anime" };
+        for (int i = 0; i < modeIds.Length; i++)
+        {
+            int mi = i;
+            var toggle = new ToggleButton
+            {
+                Content = new TextBlock { Text = Loc.T(modeLabels[i]), FontSize = 11.5 },
+                Style = (Style)FindResource("SegmentToggle"),
+                Padding = new Thickness(4, 6, 4, 6),
+                IsChecked = mode == mi,
+                IsEnabled = enabled,
+                Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0)
+            };
+            AutomationProperties.SetAutomationId(toggle, "MeshTexShaderMode_" + modeIds[i]);
+            toggle.Click += (_, _) =>
+            {
+                var c = GetObjectShader(scene, meshIndex, true);
+                if (c == null) return;
+                c.Enabled = true;
+                c.ShadingMode = mi;
+                NotifyObjectShader($"mesh-tex-shader mode={modeIds[mi]} mesh={meshIndex}");
+                BuildAll();
+            };
+            modePanel.Children.Add(toggle);
+        }
+        RowsPanel.Children.Add(modePanel);
+
+        AddObjectShaderSlider(meshIndex, "fx.shaders.shadowstrength", "shadowstrength", 0, 1,
+            enabled && cfg != null ? cfg.ShadowStrength : global.ShadowStrength, "0.00", enabled,
+            (c, v) => c.ShadowStrength = (float)v);
+        AddObjectShaderSlider(meshIndex, "fx.shaders.normalstrength", "normalstrength", 0, 2,
+            enabled && cfg != null ? cfg.NormalStrength : global.NormalStrength, "0.00", enabled,
+            (c, v) => c.NormalStrength = (float)v);
+
+        if (mode == 0)
+        {
+            AddObjectShaderSlider(meshIndex, "fx.shaders.specular", "specular", 0, 2,
+                enabled && cfg != null ? cfg.SpecularScale : global.SpecularScale, "0.00", enabled,
+                (c, v) => c.SpecularScale = (float)v);
+        }
+        else
+        {
+            AddObjectShaderSlider(meshIndex, "insp.model.tweaks.cutoff", "cutoff", -0.5, 0.5,
+                enabled && cfg != null ? cfg.ToonCutoff : global.ToonCutoff, "+0.00;-0.00;0.00", enabled,
+                (c, v) => c.ToonCutoff = (float)v);
+            AddObjectShaderSlider(meshIndex, "insp.model.tweaks.softness", "softness", 0, 1,
+                enabled && cfg != null ? cfg.ToonSoftness : global.ToonSoftness, "0.00", enabled,
+                (c, v) => c.ToonSoftness = (float)v);
+            AddObjectShaderSlider(meshIndex, "insp.model.tweaks.shadow", "shadow", 0, 1.5,
+                enabled && cfg != null ? cfg.ToonShadow : global.ToonShadow, "0.00", enabled,
+                (c, v) => c.ToonShadow = (float)v);
+            AddObjectShaderSlider(meshIndex, "insp.model.tweaks.rim", "rim", 0, 2,
+                enabled && cfg != null ? cfg.ToonRim : global.ToonRim, "0.00", enabled,
+                (c, v) => c.ToonRim = (float)v);
+            AddObjectShaderSlider(meshIndex, "fx.shaders.rimpower", "rimpower", 1, 12,
+                enabled && cfg != null ? cfg.ToonRimPower : global.ToonRimPower, "0.0", enabled,
+                (c, v) => c.ToonRimPower = (float)v);
+            AddObjectShaderSlider(meshIndex, "fx.shaders.rimmix", "rimmix", 0, 1,
+                enabled && cfg != null ? cfg.ToonRimLightingMix : global.ToonRimLightingMix, "0.00", enabled,
+                (c, v) => c.ToonRimLightingMix = (float)v);
+            if (mode == 2)
+                AddObjectShaderColor(meshIndex, "fx.shaders.rimcolor", "rimcolor", RimPalette,
+                    enabled && cfg != null ? cfg.ToonRimColor : global.ToonRimColor, enabled,
+                    (c, v) => c.ToonRimColor = v);
+            AddObjectShaderSlider(meshIndex, "fx.shaders.lightmix", "lightmix", 0, 1,
+                enabled && cfg != null ? cfg.ToonLightMix : global.ToonLightMix, "0.00", enabled,
+                (c, v) => c.ToonLightMix = (float)v);
+            if (mode == 2)
+            {
+                AddObjectShaderSlider(meshIndex, "fx.shaders.highlight", "highlight", 0, 2,
+                    enabled && cfg != null ? cfg.ToonHighlight : global.ToonHighlight, "0.00", enabled,
+                    (c, v) => c.ToonHighlight = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.highlightsize", "highlightsize", 0, 1,
+                    enabled && cfg != null ? cfg.ToonHighlightSize : global.ToonHighlightSize, "0.00", enabled,
+                    (c, v) => c.ToonHighlightSize = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.highlightsharp", "highlightsharp", 2, 128,
+                    enabled && cfg != null ? cfg.ToonHighlightSharpness : global.ToonHighlightSharpness, "0", enabled,
+                    (c, v) => c.ToonHighlightSharpness = (float)v);
+                AddObjectShaderColor(meshIndex, "fx.shaders.highlightcolor", "highlightcolor", HighlightPalette,
+                    enabled && cfg != null ? cfg.ToonHighlightColor : global.ToonHighlightColor, enabled,
+                    (c, v) => c.ToonHighlightColor = v);
+            }
+            AddObjectShaderSlider(meshIndex, "fx.shaders.emissive", "emissive", 0, 4,
+                enabled && cfg != null ? cfg.EmissiveBoost : global.EmissiveBoost, "0.00", enabled,
+                (c, v) => c.EmissiveBoost = (float)v);
+            AddObjectShaderColor(meshIndex, "fx.shaders.shadecolor", "shadecolor", ShadePalette,
+                enabled && cfg != null ? cfg.ToonShadeColor : global.ToonShadeColor, enabled,
+                (c, v) => c.ToonShadeColor = v);
+            if (mode == 2)
+            {
+                AddObjectShaderSlider(meshIndex, "insp.model.tweaks.outline.width", "outlinewidth", 0, 0.5,
+                    enabled && cfg != null ? cfg.OutlineWidth : global.OutlineWidth, "0.00", enabled,
+                    (c, v) => c.OutlineWidth = (float)v);
+                AddObjectShaderColor(meshIndex, "insp.model.tweaks.outline.color", "outlinecolor", OutlinePalette,
+                    enabled && cfg != null ? cfg.OutlineColor : global.OutlineColor, enabled,
+                    (c, v) => c.OutlineColor = v);
+            }
+        }
+
+        var reset = new Button
+        {
+            Content = new TextBlock { Text = Loc.T("meshTex.shader.reset"), FontSize = 12 },
+            Style = (Style)FindResource("SecondaryButton"),
+            Margin = new Thickness(0, 8, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(12, 7, 12, 7),
+            IsEnabled = enabled
+        };
+        AutomationProperties.SetAutomationId(reset, "MeshTexShaderReset");
+        reset.Click += (_, _) =>
+        {
+            scene.MeshShaderOverrides.Remove(meshIndex);
+            NotifyObjectShader($"mesh-tex-shader reset mesh={meshIndex}");
+            BuildAll();
+        };
+        RowsPanel.Children.Add(reset);
+    }
+
+    private void AddObjectShaderSlider(int meshIndex, string labelKey, string logName, double min, double max,
+        double value, string format, bool enabled, Action<ObjectShaderOverride, double> set)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        grid.Children.Add(new TextBlock
+        {
+            Text = Loc.T(labelKey),
+            Style = (Style)FindResource("SliderLabel"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 6, 0)
+        });
+        var slider = new Slider
+        {
+            Style = (Style)FindResource("SliderStyle"),
+            Minimum = min,
+            Maximum = max,
+            Value = Math.Clamp(value, min, max),
+            IsEnabled = enabled
+        };
+        AutomationProperties.SetAutomationId(slider, "MeshTexShader_" + logName);
+        Grid.SetColumn(slider, 1);
+        grid.Children.Add(slider);
+        var valueText = new TextBlock
+        {
+            Text = slider.Value.ToString(format, Loc.Culture),
+            Style = (Style)FindResource("SliderValue")
+        };
+        Grid.SetColumn(valueText, 2);
+        grid.Children.Add(valueText);
+        slider.ValueChanged += (_, e) =>
+        {
+            valueText.Text = e.NewValue.ToString(format, Loc.Culture);
+            if (!enabled) return;
+            var scene = Scene;
+            if (scene == null) return;
+            var c = GetObjectShader(scene, meshIndex, true);
+            if (c == null) return;
+            set(c, e.NewValue);
+            _onObjectShaderChanged();
+            ViewportHost.LogDiag($"mesh-tex-shader {logName}={e.NewValue:0.####} mesh={meshIndex}");
+        };
+        RowsPanel.Children.Add(grid);
+    }
+
+    private void AddObjectShaderColor(int meshIndex, string labelKey, string logName, string[] palette,
+        Vector3 current, bool enabled, Action<ObjectShaderOverride, Vector3> set)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Children.Add(new TextBlock
+        {
+            Text = Loc.T(labelKey),
+            Style = (Style)FindResource("SliderLabel"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 6, 0)
+        });
+        var panel = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Vector3 latest = current;
+        void Apply(Vector3 vec, string hex)
+        {
+            var scene = Scene;
+            if (scene == null) return;
+            var c = GetObjectShader(scene, meshIndex, true);
+            if (c == null) return;
+            set(c, vec);
+            latest = vec;
+            _onObjectShaderChanged();
+            ViewportHost.LogDiag($"mesh-tex-shader-color {logName}={hex} mesh={meshIndex}");
+        }
+        foreach (string hex in palette)
+        {
+            var color = (Color)ColorConverter.ConvertFromString(hex);
+            var button = new Button
+            {
+                Style = (Style)FindResource("SwatchButton"),
+                Background = new SolidColorBrush(color),
+                ToolTip = hex,
+                Tag = hex,
+                IsEnabled = enabled
+            };
+            Vector3 vec = ColorUi.ToVector3(color);
+            button.Click += (_, _) => Apply(vec, hex);
+            panel.Children.Add(button);
+        }
+        var custom = ColorUi.CreateCustomSwatch(this, () => ColorUi.FromVector3(latest), c => Apply(ColorUi.ToVector3(c), ColorUi.ToHex(c)));
+        custom.IsEnabled = enabled;
+        panel.Children.Add(custom);
+        Grid.SetColumn(panel, 1);
+        grid.Children.Add(panel);
+        RowsPanel.Children.Add(grid);
+    }
+
+    private async Task AssignMapFromPath(SlotDef slot, string path, TextBlock nameText, string source)
+    {
+        var warnings = new List<string>();
+        var decoded = await Task.Run(() => TextureDecoder.TryDecodeFile(path, warnings, slot.LogName == "base"));
+        if (decoded == null)
+        {
+            nameText.Text = Loc.F("toast.map.failed", Path.GetFileName(path));
+            nameText.Foreground = (Brush)FindResource("DangerBrush");
+            ViewportHost.LogDiag($"mesh-tex-map-failed slot={slot.LogName} file={Path.GetFileName(path)}");
+            return;
+        }
+        var c = _getConfig(_node, true);
+        if (c == null) return;
+        slot.SetCustomMap(c, decoded);
+        _onMapsChanged();
+        ViewportHost.LogDiag($"mesh-tex-map slot={slot.LogName} file={Path.GetFileName(path)} size={decoded.Width}x{decoded.Height} node={_node.Name} nodeIndex={_node.NodeIndex} meshIndex={_node.MeshIndex} via={source}");
+        BuildRows();
+    }
+
+    private static string? FirstDroppedImage(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return null;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return null;
+        return files.FirstOrDefault(f => File.Exists(f) && ImageExtensions.Contains(Path.GetExtension(f)));
+    }
+
+    private void SetCardDropHighlight(Border card, bool active)
+    {
+        card.BorderBrush = (Brush)FindResource(active ? "AccentBrush" : "BorderSoftBrush");
+        card.BorderThickness = new Thickness(active ? 1.5 : 1);
+        card.Background = (Brush)FindResource(active ? "PanelHoverBrush" : "PanelAltBrush");
+    }
+
+    /// <summary>Small preview of a texture, sampled to 72x72 pixels in BGRA order.</summary>
+    private static ImageSource? BuildThumbnail(TextureData? td, int size = 72)
+    {
+        if (td == null || td.Width <= 0 || td.Height <= 0 || td.Rgba.Length < td.Width * td.Height * 4) return null;
+        var pixels = new byte[size * size * 4];
+        for (int y = 0; y < size; y++)
+        {
+            int sy = Math.Min(td.Height - 1, (int)((long)y * td.Height / size));
+            for (int x = 0; x < size; x++)
+            {
+                int sx = Math.Min(td.Width - 1, (int)((long)x * td.Width / size));
+                int si = (sy * td.Width + sx) * 4;
+                int di = (y * size + x) * 4;
+                pixels[di + 0] = td.Rgba[si + 2];
+                pixels[di + 1] = td.Rgba[si + 1];
+                pixels[di + 2] = td.Rgba[si + 0];
+                pixels[di + 3] = 255;
+            }
+        }
+        var bmp = BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4);
+        bmp.Freeze();
+        return bmp;
+    }
+}
