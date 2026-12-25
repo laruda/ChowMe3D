@@ -13,6 +13,27 @@
         <shell:WindowChrome x:Name="Chrome" CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
 
+    <Window.Resources>
+        <Style x:Key="PanelSplitter" TargetType="GridSplitter">
+            <Setter Property="Width" Value="5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="ResizeDirection" Value="Columns"/>
+            <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+            <Setter Property="Cursor" Value="SizeWE"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Grid Background="Transparent">
+                            <Border Width="1" HorizontalAlignment="Center" Background="{DynamicResource BorderSoftBrush}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TitleRow" Height="44"/>
@@ -53,9 +74,11 @@
         <!-- ============================== Main content ============================== -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarCol" Width="264"/>
+                <ColumnDefinition x:Name="SidebarCol" Width="264" MinWidth="190"/>
+                <ColumnDefinition Width="5"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition x:Name="InspectorCol" Width="324"/>
+                <ColumnDefinition Width="5"/>
+                <ColumnDefinition x:Name="InspectorCol" Width="324" MinWidth="260"/>
             </Grid.ColumnDefinitions>
 
             <!-- Sidebar -->
@@ -136,13 +159,20 @@
                         </Grid>
                         <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4,6">
                             <Grid>
-                                <TreeView x:Name="SceneTree" Style="{StaticResource DarkTreeView}" SelectedItemChanged="OnHierarchySelectionChanged"
-                                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBox x:Name="HierarchySearchBox" Grid.Row="0" Margin="2,0,2,5" Padding="6,3" FontSize="11.5"
+                                         Background="Transparent" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderSoftBrush}"
+                                         Foreground="{DynamicResource TextBrush}" CaretBrush="{DynamicResource TextBrush}" TextChanged="OnHierarchySearchChanged"/>
+                                <TreeView x:Name="SceneTree" Grid.Row="1" Style="{StaticResource DarkTreeView}" SelectedItemChanged="OnHierarchySelectionChanged"
+                                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto">
                                     <TreeView.Resources>
                                         <Style TargetType="TreeViewItem" BasedOn="{StaticResource DarkTreeItem}"/>
                                     </TreeView.Resources>
                                 </TreeView>
-                                <TextBlock x:Name="NoHierarchyText" FontSize="12" Foreground="{DynamicResource TextDimBrush}" Margin="6,4" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                <TextBlock x:Name="NoHierarchyText" Grid.Row="1" FontSize="12" Foreground="{DynamicResource TextDimBrush}" Margin="6,4" TextWrapping="Wrap" Visibility="Collapsed"/>
                             </Grid>
                         </Border>
                     </Grid>
@@ -155,15 +185,20 @@
                         <Button x:Name="SettingsButton" Style="{StaticResource SidebarButton}" HorizontalAlignment="Stretch" Click="OnSettingsClick" Margin="0,0,0,5">
                             <TextBlock x:Name="SettingsButtonText" FontSize="12.5"/>
                         </Button>
-                        <Button x:Name="AboutButton" Style="{StaticResource SidebarButton}" HorizontalAlignment="Stretch" Click="OnAboutClick">
+                        <Button x:Name="ErrorLogButton" Style="{StaticResource SidebarButton}" HorizontalAlignment="Stretch" Click="OnErrorLogClick" Margin="0,5,0,0">
+                            <TextBlock x:Name="ErrorLogButtonText" FontSize="12.5"/>
+                        </Button>
+                        <Button x:Name="AboutButton" Style="{StaticResource SidebarButton}" HorizontalAlignment="Stretch" Click="OnAboutClick" Margin="0,5,0,0">
                             <TextBlock x:Name="AboutButtonText" FontSize="12.5"/>
                         </Button>
                     </StackPanel>
                 </Grid>
             </Border>
 
+            <GridSplitter Grid.Column="1" Style="{StaticResource PanelSplitter}" Panel.ZIndex="10"/>
+
             <!-- Center: toolbar + viewports + status -->
-            <Grid x:Name="CenterGrid" Grid.Column="1" Background="{DynamicResource BgBrush}">
+            <Grid x:Name="CenterGrid" Grid.Column="2" Background="{DynamicResource BgBrush}">
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="ToolbarRow" Height="46"/>
                     <RowDefinition Height="*"/>
@@ -196,6 +231,9 @@
                             <ToggleButton x:Name="OrthoToggle" Style="{StaticResource ToolToggle}" Click="OnOrthoToggleClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="OrthoText" FontSize="12"/>
                             </ToggleButton>
+                            <ToggleButton x:Name="FlyToggle" Style="{StaticResource ToolToggle}" Click="OnFlyToggleClick" Margin="0,0,4,0">
+                                <TextBlock x:Name="FlyText" FontSize="12"/>
+                            </ToggleButton>
                             <ToggleButton x:Name="MeasureToggle" Style="{StaticResource ToolToggle}" Click="OnMeasureToggleClick">
                                 <TextBlock x:Name="MeasureText" FontSize="12"/>
                             </ToggleButton>
@@ -207,11 +245,17 @@
                             <ToggleButton x:Name="SyncCameraToggle" Style="{StaticResource ToolToggle}" Click="OnSyncCameraToggleClick" Visibility="Collapsed" Margin="0,0,4,0">
                                 <TextBlock x:Name="SyncCameraText" FontSize="12"/>
                             </ToggleButton>
+                            <ToggleButton x:Name="SyncAnimToggle" Style="{StaticResource ToolToggle}" Click="OnSyncAnimToggleClick" Visibility="Collapsed" Margin="0,0,4,0">
+                                <TextBlock x:Name="SyncAnimText" FontSize="12"/>
+                            </ToggleButton>
                             <Button x:Name="EffectsButton" Style="{StaticResource ActionButton}" Click="OnEffectsClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="EffectsButtonText" FontSize="12"/>
                             </Button>
                             <Button x:Name="StatsButton" Style="{StaticResource ActionButton}" Click="OnStatsClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="StatsButtonText" FontSize="12"/>
+                            </Button>
+                            <Button x:Name="ExportCompareButton" Style="{StaticResource ActionButton}" Click="OnExportCompareClick" Margin="0,0,4,0" Visibility="Collapsed">
+                                <TextBlock x:Name="ExportCompareText" FontSize="12"/>
                             </Button>
                             <Button x:Name="ScreenshotButton" Style="{StaticResource ActionButton}" Click="OnScreenshotClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="ScreenshotText" FontSize="12"/>
@@ -259,7 +303,12 @@
                             </Grid>
                         </Border>
                         <Border x:Name="HostBorderA" Grid.Row="1" Background="{DynamicResource BgBrush}">
-                            <Grid x:Name="HostA"/>
+                            <Grid>
+                                <Grid x:Name="HostA"/>
+                                <Border x:Name="PerfOverlayA" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="8,5" CornerRadius="8" Background="#99000000" Visibility="Collapsed" IsHitTestVisible="False">
+                                    <TextBlock x:Name="PerfTextA" FontSize="11" Foreground="White"/>
+                                </Border>
+                            </Grid>
                         </Border>
 
                         <!-- Overlay A: welcome / slot messages -->
@@ -371,8 +420,10 @@
                 </Border>
             </Grid>
 
+            <GridSplitter Grid.Column="3" Style="{StaticResource PanelSplitter}" Panel.ZIndex="10"/>
+
             <!-- Inspector -->
-            <Border x:Name="Inspector" Grid.Column="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1,0,0,0">
+            <Border x:Name="Inspector" Grid.Column="4" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1,0,0,0">
                 <Grid>
                     <StackPanel x:Name="InspectorEmpty" VerticalAlignment="Center" Margin="28,0">
                         <Image Source="pack://application:,,,/Assets/logo.png" Width="52" Height="52" HorizontalAlignment="Left" Opacity="0.95" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -646,8 +697,11 @@
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock x:Name="EnvBackgroundLabel" Style="{StaticResource SliderLabel}"/>
                                                 <Slider x:Name="EnvBackgroundSlider" Grid.Column="1" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="1" Value="0" ValueChanged="OnSceneSliderChanged"/>
-                                                <TextBox x:Name="EnvBackgroundValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
+                                                                                                <TextBox x:Name="EnvBackgroundValue" Grid.Column="2" Style="{StaticResource SliderValueBox}"/>
                                             </Grid>
+                                            <CheckBox x:Name="UseEnvCheck" Style="{StaticResource DarkCheckBox}" Click="OnUseEnvClick" Margin="0,0,0,8">
+                                                <TextBlock x:Name="UseEnvText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}"/>
+                                            </CheckBox>
                                             <Grid Margin="0,0,0,7">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="96"/>
@@ -737,10 +791,47 @@
                                                     </CheckBox>
                                                 </Grid>
                                                 <Grid Margin="0,9,0,0">
-                                                    <TextBlock x:Name="TimeText" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox x:Name="OnionSkinCheck" Grid.Column="0" Style="{StaticResource DarkCheckBox}" Click="OnOnionSkinClick" VerticalAlignment="Center"
+                                                            AutomationProperties.AutomationId="OnionSkinCheck" ToolTipService.ShowOnDisabled="True">
+                                                        <TextBlock x:Name="OnionSkinText" FontSize="12"/>
+                                                    </CheckBox>
+                                                    <TextBlock x:Name="TimeText" Grid.Column="1" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
                                                 </Grid>
                                                 <Slider x:Name="TimelineSlider" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="1" Value="0"
                                                         IsMoveToPointEnabled="True" ValueChanged="OnTimelineValueChanged" Margin="0,2,0,0"/>
+                                                <Canvas x:Name="OnionTimelineMarks" Height="5" Margin="0,1,0,0" ClipToBounds="True"/>
+                                                <StackPanel x:Name="OnionSkinOptions" Visibility="Collapsed" Margin="0,7,0,0">
+                                                    <Grid>
+                                                        <TextBlock x:Name="OnionFramesLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                                                        <TextBlock x:Name="OnionFramesValue" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
+                                                    </Grid>
+                                                    <Slider x:Name="OnionFramesSlider" Style="{StaticResource SliderStyle}" Minimum="1" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True" Value="1" ValueChanged="OnOnionInspectorSliderChanged" Margin="0,2,0,2" AutomationProperties.AutomationId="InspectorOnionFramesSlider"/>
+                                                    <Grid Margin="0,3,0,0">
+                                                        <TextBlock x:Name="OnionUnitLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                                                    </Grid>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                                        <ToggleButton x:Name="OnionUnitFramesButton" Style="{StaticResource SegmentToggle}" Click="OnOnionUnitClick" Padding="8,4" AutomationProperties.AutomationId="InspectorOnionUnitFramesButton">
+                                                            <TextBlock x:Name="OnionUnitFramesText" FontSize="11.5"/>
+                                                        </ToggleButton>
+                                                        <ToggleButton x:Name="OnionUnitSecondsButton" Style="{StaticResource SegmentToggle}" Click="OnOnionUnitClick" Padding="8,4" Margin="4,0,0,0" AutomationProperties.AutomationId="InspectorOnionUnitSecondsButton">
+                                                            <TextBlock x:Name="OnionUnitSecondsText" FontSize="11.5"/>
+                                                        </ToggleButton>
+                                                    </StackPanel>
+                                                    <Grid Margin="0,5,0,0">
+                                                        <TextBlock x:Name="OnionSpacingFramesLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                                                        <TextBlock x:Name="OnionSpacingFramesValue" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
+                                                    </Grid>
+                                                    <Slider x:Name="OnionSpacingFramesSlider" Style="{StaticResource SliderStyle}" Minimum="1" Maximum="20" TickFrequency="1" IsSnapToTickEnabled="True" Value="2" ValueChanged="OnOnionInspectorSliderChanged" Margin="0,2,0,2" AutomationProperties.AutomationId="InspectorOnionSpacingFramesSlider"/>
+                                                    <Grid Margin="0,3,0,0">
+                                                        <TextBlock x:Name="OnionSpacingSecondsLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                                                        <TextBlock x:Name="OnionSpacingSecondsValue" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
+                                                    </Grid>
+                                                    <Slider x:Name="OnionSpacingSecondsSlider" Style="{StaticResource SliderStyle}" Minimum="0.01" Maximum="5" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.1" ValueChanged="OnOnionInspectorSliderChanged" Margin="0,2,0,0" AutomationProperties.AutomationId="InspectorOnionSpacingSecondsSlider"/>
+                                                </StackPanel>
                                                 <TextBlock x:Name="AnimationKeyHintText" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" LineHeight="16" Margin="0,7,0,0"/>
                                             </StackPanel>
                                         </StackPanel>

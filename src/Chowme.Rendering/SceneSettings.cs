@@ -32,6 +32,8 @@ public sealed class SceneSettings
 
     // HDR environment and tone mapping
     public EnvironmentMap? Environment { get; set; }
+    /// <summary>When false the HDRI neither lights nor reflects, even if one is loaded (useful for MatCap).</summary>
+    public bool UseEnvironment { get; set; } = true;
     public float EnvironmentRotationDeg { get; set; }
     public float EnvironmentBackground { get; set; } // 0 hides the HDR sky, 1 shows it as the viewport background
     public string Tonemap { get; set; } = "aces"; // "aces", "reinhard", "neutral", "agx"
@@ -80,14 +82,14 @@ public sealed class SceneSettings
     public Vector3 AnimeEmissiveColor { get; set; } = Vector3.One;
     public float AnimeEmissiveIntensity { get; set; }
     public float MetalIntensity { get; set; } = 1.0f;
-    public bool UseMetalRamp { get; set; } = true;
     public bool SoftLight { get; set; } = true;
     public float SoftLightHighlight { get; set; } = 0.5f;
     public bool AnimeRimUseLightColor { get; set; }
     public float AnimeAlphaValue { get; set; } = 1.0f;
-    public bool MatCapEnabled { get; set; } = true;
+    public bool MatCapEnabled { get; set; }
     public float MatCapIntensity { get; set; } = 1.0f;
     public float MatCapHue { get; set; }
+    public float MatCapRotationDeg { get; set; }
     public bool MatCapMultiply { get; set; }
     public float MatCapShadowFade { get; set; }
     public Vector3 MatCapColor { get; set; } = Vector3.One;
@@ -135,6 +137,13 @@ public sealed class SceneSettings
     public float ShadowStrength { get; set; } = 0.86f; // cast shadow strength (0..1)
     public float NormalStrength { get; set; } = 1.0f;  // normal map strength multiplier
     public float SpecularScale { get; set; } = 1.0f;   // PBR specular multiplier
+    public bool ParallaxEnabled { get; set; }
+    public float ParallaxDepth { get; set; } = 0.05f;
+    public float ParallaxMinLayers { get; set; } = 8f;
+    public float ParallaxMaxLayers { get; set; } = 64f;
+    public bool TessellationEnabled { get; set; }
+    public int TessellationLevel { get; set; } = 2;
+    public float TessellationHeight { get; set; } = 0.03f;
 
     // Post-processing
     public float BloomIntensity { get; set; }
@@ -143,6 +152,9 @@ public sealed class SceneSettings
     public float ChromaticAberration { get; set; }
     public float Grain { get; set; }
     public float Sharpen { get; set; }
+    public float LensFlareIntensity { get; set; } = 0.5f;
+    public float LensFlareThreshold { get; set; } = 0.55f;
+    public float LensFlareSize { get; set; } = 1.0f;
 
     public void ResetShaderTweaks()
     {
@@ -165,6 +177,13 @@ public sealed class SceneSettings
         ShadowStrength = 0.86f;
         NormalStrength = 1.0f;
         SpecularScale = 1.0f;
+        ParallaxEnabled = false;
+        ParallaxDepth = 0.05f;
+        ParallaxMinLayers = 8f;
+        ParallaxMaxLayers = 64f;
+        TessellationEnabled = false;
+        TessellationLevel = 2;
+        TessellationHeight = 0.03f;
         AnimeTextureBrightness = 1.2f;
         AnimeShadowSoftness = 0.5f;
         AnimeReceiveShadow = true;
@@ -185,14 +204,14 @@ public sealed class SceneSettings
         AnimeEmissiveColor = Vector3.One;
         AnimeEmissiveIntensity = 0f;
         MetalIntensity = 1.0f;
-        UseMetalRamp = true;
         SoftLight = true;
         SoftLightHighlight = 0.5f;
         AnimeRimUseLightColor = false;
         AnimeAlphaValue = 1.0f;
-        MatCapEnabled = true;
+        MatCapEnabled = false;
         MatCapIntensity = 1.0f;
         MatCapHue = 0f;
+        MatCapRotationDeg = 0f;
         MatCapMultiply = false;
         MatCapShadowFade = 0f;
         MatCapColor = Vector3.One;
@@ -256,6 +275,7 @@ public sealed class SceneSettings
     public void ResetEnvironment()
     {
         Environment = null;
+        UseEnvironment = true;
         EnvironmentIntensity = 0.90f;
         EnvironmentRotationDeg = 0f;
         EnvironmentBackground = 0f;
@@ -266,18 +286,26 @@ public sealed class SceneSettings
         BackgroundBottom = new Vector3(0.022f, 0.030f, 0.058f);
     }
 
-    public void ResetPostProcessing()
+    public void ResetGrading()
     {
         Tonemap = "aces";
         Exposure = 1.05f;
         Contrast = 1.0f;
         Saturation = 1.0f;
+    }
+
+    public void ResetPostProcessing()
+    {
+        ResetGrading();
         BloomIntensity = 0f;
         BloomThreshold = 0.75f;
         Vignette = 0f;
         ChromaticAberration = 0f;
         Grain = 0f;
         Sharpen = 0f;
+        LensFlareIntensity = 0.5f;
+        LensFlareThreshold = 0.55f;
+        LensFlareSize = 1.0f;
     }
 
     // Measurement ruler style
@@ -301,6 +329,40 @@ public sealed class SceneSettings
     public bool DoubleSided { get; set; } = true;
     /// <summary>Maximum animation update rate in frames per second.</summary>
     public int AnimationFpsCap { get; set; } = 60;
+    /// <summary>Draws the previous and next animation frame as coloured ghost silhouettes.</summary>
+    public bool OnionSkinEnabled { get; set; }
+    /// <summary>Colour of the previous-frame ghost.</summary>
+    public Vector3 OnionSkinPastColor { get; set; } = new(1.00f, 0.32f, 0.36f);
+    /// <summary>Colour of the next-frame ghost.</summary>
+    public Vector3 OnionSkinFutureColor { get; set; } = new(0.32f, 0.65f, 1.00f);
+    /// <summary>Ghost opacity (0..1) for the nearest ghost; farther ghosts fade out.</summary>
+    public float OnionSkinOpacity { get; set; } = 0.45f;
+    /// <summary>Number of ghost frames drawn on each side of the current frame.</summary>
+    public int OnionSkinFrames { get; set; } = 1;
+    /// <summary>Frame offset between consecutive ghosts (larger values spread ghosts farther from the current pose).</summary>
+    public int OnionSkinOffsetFrames { get; set; } = 2;
+    /// <summary>Ghost spacing unit: "frames" or "seconds".</summary>
+    public string OnionSkinOffsetUnit { get; set; } = "frames";
+    /// <summary>Ghost spacing in seconds when OnionSkinOffsetUnit is "seconds".</summary>
+    public float OnionSkinOffsetSeconds { get; set; } = 0.1f;
+    /// <summary>Hides the ghosts while the animation plays in a loop.</summary>
+    public bool OnionSkinHideWhenLooping { get; set; }
+    /// <summary>Hides the ghosts while the animation plays; they show only when paused or stepping.</summary>
+    public bool OnionSkinOnlyWhenPaused { get; set; }
+    /// <summary>Fly camera speed multiplier.</summary>
+    public float FlySpeed { get; set; } = 1.0f;
+    /// <summary>Extra speed multiplier while Shift is held in fly mode.</summary>
+    public float FlyFastMultiplier { get; set; } = 3.0f;
+    /// <summary>Mouse look sensitivity multiplier in fly mode (1 = same as orbit).</summary>
+    public float FlyLookSensitivity { get; set; } = 0.5f;
+    /// <summary>Inverts the vertical mouse look axis in fly mode.</summary>
+    public bool FlyInvertY { get; set; }
+    /// <summary>Smooths fly camera movement and mouse look over a few frames.</summary>
+    public bool FlySmoothing { get; set; } = true;
+    /// <summary>Compress uploaded textures with BC7 to reduce video memory usage.</summary>
+    public bool CompressTexturesBc7 { get; set; }
+    /// <summary>Texture compression mode: "rgba" (none), "bc7" (mode 6) or "bc7hq" (mode 6 with endpoint refinement).</summary>
+    public string TextureCompression { get; set; } = "rgba";
     public bool Shadows { get; set; } = true;
     public bool InvertCamera { get; set; } = false;
     public bool ShowViewGizmo { get; set; } = true;

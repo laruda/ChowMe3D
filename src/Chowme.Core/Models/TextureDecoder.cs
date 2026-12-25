@@ -23,6 +23,21 @@ public static class TextureDecoder
             return null;
         }
 
+        bool isExr = data.Length >= 4 && data[0] == 0x76 && data[1] == 0x2F && data[2] == 0x31 && data[3] == 0x01;
+        if (isExr)
+        {
+            try
+            {
+                var (width, height, rgba) = ExrDecoder.Decode(data);
+                return DecodeExrToTexture(rgba, width, height, name, sourcePath, linearToSrgb: false);
+            }
+            catch (Exception ex)
+            {
+                warnings?.Add($"Could not decode EXR texture '{name}': {ex.Message}");
+                return null;
+            }
+        }
+
         try
         {
             using var image = Image.Load<Rgba32>(data);
@@ -84,7 +99,7 @@ public static class TextureDecoder
     }
 
     /// <summary>Converts linear float EXR pixels to 8-bit RGBA, optionally encoding base color as sRGB.</summary>
-    private static TextureData? DecodeExrToTexture(float[] rgba, int width, int height, string name, string sourcePath, bool linearToSrgb)
+    private static TextureData? DecodeExrToTexture(float[] rgba, int width, int height, string name, string? sourcePath, bool linearToSrgb)
     {
         if (width <= 0 || height <= 0 || rgba.Length < width * height * 4) return null;
         int targetW = width, targetH = height;

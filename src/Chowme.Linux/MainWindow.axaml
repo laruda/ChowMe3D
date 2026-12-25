@@ -1,0 +1,310 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Chowme.Linux"
+        x:Class="Chowme.Linux.MainWindow"
+        Title="Chowme 3D" Width="1380" Height="860" MinWidth="980" MinHeight="620"
+        Background="#0C0E18" Foreground="#E8EAF6" FontFamily="Inter, Segoe UI, sans-serif"
+        DragDrop.AllowDrop="True">
+    <Window.Styles>
+        <Style Selector="Button">
+            <Setter Property="Background" Value="#1A1E30"/>
+            <Setter Property="Foreground" Value="#E8EAF6"/>
+            <Setter Property="BorderBrush" Value="#2B3352"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.accent">
+            <Setter Property="Background" Value="#6C55FF"/>
+            <Setter Property="BorderBrush" Value="#9385FF"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="ToggleButton">
+            <Setter Property="Background" Value="#1A1E30"/>
+            <Setter Property="Foreground" Value="#C9CEE8"/>
+            <Setter Property="BorderBrush" Value="#2B3352"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="ToggleButton:checked">
+            <Setter Property="Background" Value="#6C55FF"/>
+            <Setter Property="BorderBrush" Value="#9385FF"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+        </Style>
+        <Style Selector="TextBlock.h">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#8E96B8"/>
+            <Setter Property="Margin" Value="0,14,0,6"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#C9CEE8"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.val">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#9EA7CC"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="#121523"/>
+            <Setter Property="BorderBrush" Value="#232A44"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="12"/>
+        </Style>
+    </Window.Styles>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="#101321" BorderBrush="#232A44" BorderThickness="0,0,0,1" Padding="12,8">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Image Source="avares://Chowme/Assets/logo.png" Width="26" Height="26"/>
+                    <TextBlock Text="Chowme 3D" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TitleText" Text="Vulkan · Linux" FontSize="12" Foreground="#7E87AB" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button Classes="accent" Content="Open model" Click="OnOpenClick"/>
+                    <Button Content="Frame" Click="OnFrameClick"/>
+                    <Button Content="Reset" Click="OnResetClick"/>
+                    <Button Content="Capture" Click="OnCaptureClick"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Background="#101321" BorderBrush="#232A44" BorderThickness="0,1,0,0" Padding="12,5">
+            <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="#8E96B8" Text="Open a 3D model or drop a file here."/>
+        </Border>
+
+        <Grid ColumnDefinitions="244,*,330">
+            <!-- Sidebar -->
+            <Border Grid.Column="0" Background="#0E111D" BorderBrush="#232A44" BorderThickness="0,0,1,0" Padding="12">
+                <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+                    <Button Grid.Row="0" Classes="accent" Content="Open model…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,10" Click="OnOpenClick"/>
+                    <Border Grid.Row="1" Classes="card" Margin="0,10,0,0">
+                        <StackPanel>
+                            <TextBlock Text="MODEL" FontSize="10.5" FontWeight="SemiBold" Foreground="#8E96B8"/>
+                            <TextBlock x:Name="ModelInfoText" Text="No model loaded." FontSize="12" Foreground="#C9CEE8" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Row="2" Classes="card" Margin="0,10,0,0">
+                        <Grid RowDefinitions="Auto,*,Auto">
+                            <TextBlock Grid.Row="0" Text="HIERARCHY" FontSize="10.5" FontWeight="SemiBold" Foreground="#8E96B8"/>
+                            <Border Grid.Row="1" Margin="0,6,0,0" Background="#0E111D" BorderBrush="#232A44" BorderThickness="1" CornerRadius="7" MinHeight="120">
+                                <ListBox x:Name="HierarchyList" Background="Transparent" BorderThickness="0" Padding="2" SelectionChanged="OnHierarchySelectionChanged">
+                                    <ListBox.Styles>
+                                        <Style Selector="ListBoxItem">
+                                            <Setter Property="Padding" Value="4,3"/>
+                                            <Setter Property="MinHeight" Value="0"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                        </Style>
+                                    </ListBox.Styles>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="local:HierarchyRow">
+                                            <Grid ColumnDefinitions="16,Auto,Auto" Margin="{Binding Indent}">
+                                                <Button Grid.Column="0" Content="{Binding Glyph}" Click="OnHierarchyToggleClick" IsVisible="{Binding HasChildren}"
+                                                        Width="16" Height="18" Padding="0" CornerRadius="3" FontSize="10" Background="Transparent"
+                                                        BorderThickness="0" Foreground="#8E96B8" VerticalAlignment="Center" HorizontalContentAlignment="Center"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="12" Foreground="#D7DBF2" TextTrimming="CharacterEllipsis" MaxWidth="136" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="10.5" Foreground="#697294" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Border>
+                            <TextBlock Grid.Row="2" x:Name="SelectionText" Text="No mesh selected." FontSize="11" Foreground="#8E96B8" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Grid.Row="3" Text="RECENT FILES" FontSize="10.5" FontWeight="SemiBold" Foreground="#8E96B8" Margin="2,10,0,5"/>
+                    <ListBox Grid.Row="4" x:Name="RecentList" Height="84" Background="#121523" BorderBrush="#232A44" BorderThickness="1" CornerRadius="8" FontSize="12" DoubleTapped="OnRecentDoubleTapped"/>
+                    <Border Grid.Row="5" Classes="card" Margin="0,10,0,0">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="ANIMATION" FontSize="10.5" FontWeight="SemiBold" Foreground="#8E96B8"/>
+                            <ComboBox x:Name="AnimationCombo" HorizontalAlignment="Stretch" SelectionChanged="OnAnimationSelected" FontSize="12"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <Slider Grid.Column="0" x:Name="AnimationSlider" Minimum="0" Maximum="1" Value="0" IsEnabled="False" ValueChanged="OnAnimationSliderChanged"/>
+                                <Button Grid.Column="1" x:Name="PlayButton" Content="Play" IsEnabled="False" Click="OnPlayClick" Padding="10,4"/>
+                            </Grid>
+                            <TextBlock x:Name="AnimationTimeText" Text="No animation" FontSize="11" Foreground="#7E87AB"/>
+                            <ToggleButton x:Name="OnionToggle" Content="Onion skin" Click="OnOnionClick" HorizontalAlignment="Left"/>
+                            <CheckBox x:Name="OnionPausedCheck" Content="Only when paused" IsChecked="False" Click="OnOnionClick"/>
+                            <StackPanel Spacing="4" Margin="0,2,0,0">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="label" Text="Previous color"/>
+                                    <TextBlock Grid.Column="1" x:Name="OnionPastValue" Classes="val" Text="#FF525C"/>
+                                </Grid>
+                                <TextBox x:Name="OnionPastBox" Text="#FF525C" LostFocus="OnOnionColorLostFocus"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="label" Text="Next color"/>
+                                    <TextBlock Grid.Column="1" x:Name="OnionFutureValue" Classes="val" Text="#52A6FF"/>
+                                </Grid>
+                                <TextBox x:Name="OnionFutureBox" Text="#52A6FF" LostFocus="OnOnionColorLostFocus"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="label" Text="Ghosts per side"/>
+                                    <TextBlock Grid.Column="1" x:Name="OnionLayersValue" Classes="val" Text="1"/>
+                                </Grid>
+                                <Slider x:Name="OnionLayersSlider" Minimum="1" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True" Value="1" ValueChanged="OnOnionSliderChanged"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="label" Text="Ghost spacing"/>
+                                    <TextBlock Grid.Column="1" x:Name="OnionOffsetValue" Classes="val" Text="2"/>
+                                </Grid>
+                                <Slider x:Name="OnionOffsetSlider" Minimum="1" Maximum="8" TickFrequency="1" IsSnapToTickEnabled="True" Value="2" ValueChanged="OnOnionSliderChanged"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="label" Text="Ghost opacity"/>
+                                    <TextBlock Grid.Column="1" x:Name="OnionOpacityValue" Classes="val" Text="0.45"/>
+                                </Grid>
+                                <Slider x:Name="OnionOpacitySlider" Minimum="0.05" Maximum="1" Value="0.45" ValueChanged="OnOnionSliderChanged"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Viewport -->
+            <Border Grid.Column="1" Background="#0A0C15" ClipToBounds="True">
+                <Border x:Name="ViewportSurface" Background="#0A0C15" ClipToBounds="True" Focusable="True">
+                    <Image x:Name="ViewportImage" Stretch="Fill"/>
+                </Border>
+            </Border>
+
+            <!-- Inspector -->
+            <Border Grid.Column="2" Background="#0E111D" BorderBrush="#232A44" BorderThickness="1,0,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="12">
+                        <TextBlock Text="INSPECTOR" FontSize="11" FontWeight="SemiBold" Foreground="#8E96B8"/>
+                        <TextBlock Text="Graphics API: Vulkan" FontSize="12" Foreground="#C9CEE8" Margin="0,4,0,0"/>
+
+                        <TextBlock Classes="h" Text="SHADING"/>
+                        <ComboBox x:Name="ShadingCombo" HorizontalAlignment="Stretch" SelectionChanged="OnShadingChanged">
+                            <ComboBox.Items>
+                                <x:String>PBR</x:String>
+                                <x:String>Toon</x:String>
+                                <x:String>Anime</x:String>
+                            </ComboBox.Items>
+                        </ComboBox>
+                        <WrapPanel Margin="0,8,0,0">
+                            <ToggleButton x:Name="GridToggle" Content="Grid" IsChecked="True" Margin="0,0,5,5" Click="OnGridClick"/>
+                            <ToggleButton x:Name="WireToggle" Content="Wireframe" Margin="0,0,5,5" Click="OnWireClick"/>
+                            <ToggleButton x:Name="ShadowToggle" Content="Shadows" IsChecked="True" Margin="0,0,5,5" Click="OnShadowClick"/>
+                            <ToggleButton x:Name="FaceToggle" Content="Faces" Margin="0,0,5,5" Click="OnFaceClick"/>
+                            <ToggleButton x:Name="OrthoToggle" Content="Ortho" Margin="0,0,5,5" Click="OnOrthoClick"/>
+                            <ToggleButton x:Name="FlyToggle" Content="Fly" Margin="0,0,5,5" Click="OnFlyClick"/>
+                            <ToggleButton x:Name="DoubleSidedToggle" Content="Double-sided" IsChecked="True" Margin="0,0,5,5" Click="OnDoubleSidedClick"/>
+                        </WrapPanel>
+
+                        <TextBlock Classes="h" Text="SHADER FX"/>
+                        <WrapPanel Margin="0,0,0,0">
+                            <ToggleButton x:Name="MatCapToggle" Content="MatCap" Margin="0,0,5,5" Click="OnMatCapClick"/>
+                            <ToggleButton x:Name="ParallaxToggle" Content="Parallax" Margin="0,0,5,5" Click="OnParallaxClick"/>
+                            <ToggleButton x:Name="TessellationToggle" Content="Tessellation" Margin="0,0,5,5" Click="OnTessellationClick"/>
+                        </WrapPanel>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+                            <TextBlock Classes="label" Text="MatCap intensity"/>
+                            <TextBlock Grid.Column="1" x:Name="MatCapIntensityValue" Classes="val" Text="1.00"/>
+                        </Grid>
+                        <Slider x:Name="MatCapIntensitySlider" Minimum="0" Maximum="3" Value="1" ValueChanged="OnMatCapChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="MatCap rotation"/>
+                            <TextBlock Grid.Column="1" x:Name="MatCapRotationValue" Classes="val" Text="0°"/>
+                        </Grid>
+                        <Slider x:Name="MatCapRotationSlider" Minimum="0" Maximum="360" Value="0" ValueChanged="OnMatCapChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Parallax depth"/>
+                            <TextBlock Grid.Column="1" x:Name="ParallaxDepthValue" Classes="val" Text="0.05"/>
+                        </Grid>
+                        <Slider x:Name="ParallaxDepthSlider" Minimum="0" Maximum="0.25" Value="0.05" ValueChanged="OnParallaxChanged"/>
+
+                        <TextBlock Classes="h" Text="ENVIRONMENT"/>
+                        <ComboBox x:Name="PresetCombo" HorizontalAlignment="Stretch" SelectionChanged="OnPresetChanged">
+                            <ComboBox.Items>
+                                <x:String>Studio</x:String>
+                                <x:String>Sunset</x:String>
+                                <x:String>Ocean</x:String>
+                                <x:String>Night</x:String>
+                            </ComboBox.Items>
+                        </ComboBox>
+
+                        <TextBlock Classes="h" Text="LIGHTS"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+                            <TextBlock Classes="label" Text="Key intensity"/>
+                            <TextBlock Grid.Column="1" x:Name="KeyValue" Classes="val" Text="3.10"/>
+                        </Grid>
+                        <Slider x:Name="KeySlider" Minimum="0" Maximum="6" Value="3.1" ValueChanged="OnKeyChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Ambient"/>
+                            <TextBlock Grid.Column="1" x:Name="AmbientValue" Classes="val" Text="0.85"/>
+                        </Grid>
+                        <Slider x:Name="AmbientSlider" Minimum="0" Maximum="2" Value="0.85" ValueChanged="OnAmbientChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Environment"/>
+                            <TextBlock Grid.Column="1" x:Name="EnvValue" Classes="val" Text="0.90"/>
+                        </Grid>
+                        <Slider x:Name="EnvSlider" Minimum="0" Maximum="2" Value="0.9" ValueChanged="OnEnvChanged"/>
+
+                        <TextBlock Classes="h" Text="CAMERA &amp; COLOR"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+                            <TextBlock Classes="label" Text="Exposure"/>
+                            <TextBlock Grid.Column="1" x:Name="ExposureValue" Classes="val" Text="1.05"/>
+                        </Grid>
+                        <Slider x:Name="ExposureSlider" Minimum="0.2" Maximum="2.5" Value="1.05" ValueChanged="OnExposureChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Field of view"/>
+                            <TextBlock Grid.Column="1" x:Name="FovValue" Classes="val" Text="36°"/>
+                        </Grid>
+                        <Slider x:Name="FovSlider" Minimum="14" Maximum="80" Value="36" ValueChanged="OnFovChanged"/>
+
+                        <TextBlock Classes="h" Text="POST-PROCESSING"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+                            <TextBlock Classes="label" Text="Bloom"/>
+                            <TextBlock Grid.Column="1" x:Name="BloomValue" Classes="val" Text="0.00"/>
+                        </Grid>
+                        <Slider x:Name="BloomSlider" Minimum="0" Maximum="2" Value="0" ValueChanged="OnPostChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Bloom threshold"/>
+                            <TextBlock Grid.Column="1" x:Name="BloomThresholdValue" Classes="val" Text="0.75"/>
+                        </Grid>
+                        <Slider x:Name="BloomThresholdSlider" Minimum="0.2" Maximum="1.5" Value="0.75" ValueChanged="OnPostChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Vignette"/>
+                            <TextBlock Grid.Column="1" x:Name="VignetteValue" Classes="val" Text="0.00"/>
+                        </Grid>
+                        <Slider x:Name="VignetteSlider" Minimum="0" Maximum="1" Value="0" ValueChanged="OnPostChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Chromatic aberration"/>
+                            <TextBlock Grid.Column="1" x:Name="ChromaticValue" Classes="val" Text="0.000"/>
+                        </Grid>
+                        <Slider x:Name="ChromaticSlider" Minimum="0" Maximum="0.03" Value="0" ValueChanged="OnPostChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Film grain"/>
+                            <TextBlock Grid.Column="1" x:Name="GrainValue" Classes="val" Text="0.00"/>
+                        </Grid>
+                        <Slider x:Name="GrainSlider" Minimum="0" Maximum="0.5" Value="0" ValueChanged="OnPostChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Sharpen"/>
+                            <TextBlock Grid.Column="1" x:Name="SharpenValue" Classes="val" Text="0.00"/>
+                        </Grid>
+                        <Slider x:Name="SharpenSlider" Minimum="0" Maximum="1.5" Value="0" ValueChanged="OnPostChanged"/>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                            <TextBlock Classes="label" Text="Lens flare"/>
+                            <TextBlock Grid.Column="1" x:Name="LensFlareValue" Classes="val" Text="0.00"/>
+                        </Grid>
+                        <Slider x:Name="LensFlareSlider" Minimum="0" Maximum="1" Value="0" ValueChanged="OnPostChanged"/>
+                        <Button Content="Reset post-processing" Click="OnResetPostClick" HorizontalAlignment="Left" Padding="10,4" FontSize="11.5" Margin="0,8,0,0"/>
+
+                        <TextBlock Classes="h" Text="CONTROLS"/>
+                        <TextBlock Text="Click: select mesh · Left-drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: frame · F/R/G/W/O shortcuts"
+                                   FontSize="11.5" Foreground="#7E87AB" TextWrapping="Wrap" LineHeight="18"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

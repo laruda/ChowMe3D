@@ -12,6 +12,17 @@ public sealed class OrbitCamera
     public float Pitch { get; set; } = 0.42f;
     public float FieldOfViewDeg { get; set; } = 36f;
     public bool Orthographic { get; set; }
+    /// <summary>Free-fly camera: position moves in space instead of orbiting a target.</summary>
+    public bool FlyMode { get; private set; }
+    private Vector3 _flyPosition;
+    private Vector3 _flyCenter;
+    public Vector3 FlyPosition => _flyPosition;
+
+    public void CopyFlyState(Vector3 position, Vector3 center)
+    {
+        _flyPosition = position;
+        _flyCenter = center;
+    }
 
     public float SceneRadius { get; private set; } = 1f;
     public float Aspect { get; private set; } = 1f;
@@ -23,7 +34,14 @@ public sealed class OrbitCamera
     public const float MinPitch = -1.5608f;
     public const float MaxPitch = 1.5608f;
 
-    public Vector3 Forward => Vector3.Normalize(Target - Position);
+    public Vector3 Forward
+    {
+        get
+        {
+            float cp = MathF.Cos(Pitch);
+            return Vector3.Normalize(new Vector3(-cp * MathF.Sin(Yaw), -MathF.Sin(Pitch), -cp * MathF.Cos(Yaw)));
+        }
+    }
     public Vector3 Right => Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitY));
     public Vector3 Up => Vector3.Normalize(Vector3.Cross(Right, Forward));
 
@@ -32,6 +50,7 @@ public sealed class OrbitCamera
 
     public void Fit(Bounds3 bounds, bool resetAngles)
     {
+        FlyMode = false;
         if (bounds.IsEmpty)
         {
             Target = Vector3.Zero;
@@ -58,10 +77,42 @@ public sealed class OrbitCamera
         Pitch = Math.Clamp(pitch, MinPitch, MaxPitch);
     }
 
-    public void Orbit(float dx, float dy)
+    /// <summary>Switches between orbit and free-fly modes, keeping the current view direction and position.</summary>
+    public void SetFlyMode(bool enabled)
     {
-        Yaw -= dx * 0.0065f;
-        Pitch = Math.Clamp(Pitch - dy * 0.0065f, MinPitch, MaxPitch);
+        if (enabled == FlyMode) return;
+        Update(Aspect <= 0.001f ? 1f : Aspect);
+        if (enabled)
+        {
+            _flyPosition = Position;
+            _flyCenter = Target;
+            FlyMode = true;
+        }
+        else
+        {
+            Target = _flyPosition + Forward * Distance;
+            FlyMode = false;
+        }
+        Update(Aspect <= 0.001f ? 1f : Aspect);
+    }
+
+    /// <summary>Moves the fly camera. forward/right/up are in -1..1; up uses world Y (Q up, E down).</summary>
+    public bool MoveFly(float forward, float right, float up, float dt, bool fast = false, float speedScale = 1f, float fastMultiplier = 3f)
+    {
+        if (!FlyMode || dt <= 0f) return false;
+        Vector3 move = Forward * forward + Right * right + Vector3.UnitY * up;
+        if (move.LengthSquared() < 1e-8f) return false;
+        if (move.LengthSquared() > 1f) move = Vector3.Normalize(move);
+        float speed = MathF.Max(SceneRadius, 0.25f) * MathF.Max(speedScale, 0.01f) * (fast ? MathF.Max(fastMultiplier, 1f) : 1f);
+        _flyPosition += move * speed * dt;
+        return true;
+    }
+
+    public void Orbit(float dx, float dy, float sensitivity = 1f)
+    {
+        float k = 0.0065f * Math.Clamp(sensitivity, 0.05f, 4f);
+        Yaw -= dx * k;
+        Pitch = Math.Clamp(Pitch - dy * k, MinPitch, MaxPitch);
     }
 
     public void Pan(float dx, float dy, float viewportHeight)
@@ -73,7 +124,9 @@ public sealed class OrbitCamera
         else
             height = 2f * Distance * MathF.Tan(FieldOfViewDeg * MathF.PI / 360f);
         float worldPerPixel = height / viewportHeight;
-        Target += -Right * (dx * worldPerPixel) + Up * (dy * worldPerPixel);
+        Vector3 delta = -Right * (dx * worldPerPixel) + Up * (dy * worldPerPixel);
+        if (FlyMode) _flyPosition += delta;
+        else Target += delta;
     }
 
     public void Zoom(float wheelDelta)
@@ -89,6 +142,29 @@ public sealed class OrbitCamera
         Aspect = MathF.Max(aspect, 0.001f);
         float radius = MathF.Max(SceneRadius, 1e-4f);
         Distance = Math.Clamp(Distance, MathF.Max(radius * 0.01f, 1e-5f), radius * 300f + 2f);
+
+        if (FlyMode)
+        {
+            Position = _flyPosition;
+            float refDist = MathF.Max(Distance, Vector3.Distance(Position, _flyCenter));
+            refDist = MathF.Max(refDist, radius * 0.05f);
+            float nearFly = MathF.Max(0.0001f, MathF.Min(refDist * 0.02f, refDist - radius * 3f));
+            if (nearFly <= 0.0001f) nearFly = MathF.Max(0.0001f, radius * 0.005f);
+            float farFly = refDist + radius * 30f + nearFly * 2000f + 10f;
+            if (farFly <= nearFly * 2f) farFly = nearFly * 2f + radius * 10f + 10f;
+            View = Matrix4x4.CreateLookAt(Position, Position + Forward, Vector3.UnitY);
+            if (Orthographic)
+            {
+                float h = 2f * Distance * MathF.Tan(FieldOfViewDeg * MathF.PI / 360f);
+                Projection = Matrix4x4.CreateOrthographic(h * Aspect, h, nearFly, farFly);
+            }
+            else
+            {
+                Projection = Matrix4x4.CreatePerspectiveFieldOfView(FieldOfViewDeg * MathF.PI / 180f, Aspect, nearFly, farFly);
+            }
+            ViewProjection = View * Projection;
+            return;
+        }
 
         // In narrow viewports (for example compare mode), pull the camera back so the model
         // still fits horizontally. This keeps the whole bounding sphere inside both extents.

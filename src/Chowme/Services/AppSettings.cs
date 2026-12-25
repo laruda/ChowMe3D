@@ -20,13 +20,39 @@ public sealed class AppSettings
     public bool InvertCamera { get; set; } = false;
     public bool ShowViewGizmo { get; set; } = true;
     public bool ShowRuler { get; set; } = true;
+    public bool ShowPerformance { get; set; }
+    public double FlySpeed { get; set; } = 1.0;
+    public double FlyFastMultiplier { get; set; } = 3.0;
+    public double FlyLookSensitivity { get; set; } = 0.5;
+    public bool FlyInvertY { get; set; }
+    public bool FlySmoothing { get; set; } = true;
+    public string QualityProfile { get; set; } = "high";
+    public bool CustomShadows { get; set; } = true;
+    public int CustomTessellation { get; set; } = 4;
+    public string CustomTextureCompression { get; set; } = "rgba";
+    public bool CompressTexturesBc7 { get; set; }
+    public string TextureCompression { get; set; } = "rgba";
+    public bool SyncAnim { get; set; }
+    public bool SyncAnimMesh { get; set; }
+    public bool SyncAnimCamera { get; set; }
     public string RulerColor { get; set; } = "#FFFFFF";
     public string RulerStyle { get; set; } = "ticks";
     public string WireColor { get; set; } = "#FFFFFF";
     public double WireOpacity { get; set; } = 0.9;
     public bool DoubleSided { get; set; } = true;
     public int AnimationFpsCap { get; set; } = 60;
+    public bool OnionSkinEnabled { get; set; }
+    public string OnionSkinPastColor { get; set; } = "#FF525C";
+    public string OnionSkinFutureColor { get; set; } = "#52A6FF";
+    public double OnionSkinOpacity { get; set; } = 0.45;
+    public int OnionSkinFrames { get; set; } = 1;
+    public int OnionSkinOffsetFrames { get; set; } = 2;
+    public string OnionSkinOffsetUnit { get; set; } = "frames";
+    public double OnionSkinOffsetSeconds { get; set; } = 0.1;
+    public bool OnionSkinHideWhenLooping { get; set; }
+    public bool OnionSkinOnlyWhenPaused { get; set; }
     public string Shading { get; set; } = "pbr";
+    public string RenderBackend { get; set; } = "d3d11";
     public bool RecentExpanded { get; set; } = true;
     public string MeasureUnit { get; set; } = "cm";
     public string Theme { get; set; } = "default";
@@ -67,6 +93,8 @@ public sealed class AppSettings
                     loaded.EnvironmentPath ??= "";
                     loaded.Shading ??= "pbr";
                     if (loaded.Shading != "toon" && loaded.Shading != "anime") loaded.Shading = "pbr";
+                    loaded.RenderBackend ??= "d3d11";
+                    if (loaded.RenderBackend != "vulkan" && loaded.RenderBackend != "d3d11") loaded.RenderBackend = "d3d11";
                     loaded.RulerStyle ??= "ticks";
                     if (loaded.RulerStyle != "line" && loaded.RulerStyle != "dashed") loaded.RulerStyle = "ticks";
                     loaded.RulerColor ??= "#FFFFFF";
@@ -79,6 +107,28 @@ public sealed class AppSettings
                         loaded.WireColor = "#FFFFFF";
                     loaded.WireOpacity = double.IsFinite(loaded.WireOpacity) ? Math.Clamp(loaded.WireOpacity, 0.0, 1.0) : 0.9;
                     loaded.AnimationFpsCap = Math.Clamp(loaded.AnimationFpsCap <= 0 ? 60 : loaded.AnimationFpsCap, 1, 240);
+                    loaded.OnionSkinPastColor ??= "#FF525C";
+                    if (loaded.OnionSkinPastColor.Length != 7 || loaded.OnionSkinPastColor[0] != '#' ||
+                        !int.TryParse(loaded.OnionSkinPastColor.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out _))
+                        loaded.OnionSkinPastColor = "#FF525C";
+                    loaded.OnionSkinFutureColor ??= "#52A6FF";
+                    if (loaded.OnionSkinFutureColor.Length != 7 || loaded.OnionSkinFutureColor[0] != '#' ||
+                        !int.TryParse(loaded.OnionSkinFutureColor.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out _))
+                        loaded.OnionSkinFutureColor = "#52A6FF";
+                    loaded.OnionSkinOpacity = double.IsFinite(loaded.OnionSkinOpacity) ? Math.Clamp(loaded.OnionSkinOpacity, 0.05, 1.0) : 0.45;
+                    loaded.OnionSkinFrames = Math.Clamp(loaded.OnionSkinFrames <= 0 ? 1 : loaded.OnionSkinFrames, 1, 5);
+                    loaded.OnionSkinOffsetFrames = Math.Clamp(loaded.OnionSkinOffsetFrames <= 0 ? 2 : loaded.OnionSkinOffsetFrames, 1, 20);
+                    if (loaded.OnionSkinOffsetUnit != "frames" && loaded.OnionSkinOffsetUnit != "seconds") loaded.OnionSkinOffsetUnit = "frames";
+                    loaded.OnionSkinOffsetSeconds = double.IsFinite(loaded.OnionSkinOffsetSeconds) && loaded.OnionSkinOffsetSeconds > 0 ? Math.Clamp(loaded.OnionSkinOffsetSeconds, 0.01, 5.0) : 0.1;
+                    loaded.FlySpeed = double.IsFinite(loaded.FlySpeed) && loaded.FlySpeed > 0 ? Math.Clamp(loaded.FlySpeed, 0.1, 5.0) : 1.0;
+                    loaded.FlyFastMultiplier = double.IsFinite(loaded.FlyFastMultiplier) && loaded.FlyFastMultiplier >= 1 ? Math.Clamp(loaded.FlyFastMultiplier, 1.0, 10.0) : 3.0;
+                    loaded.FlyLookSensitivity = double.IsFinite(loaded.FlyLookSensitivity) && loaded.FlyLookSensitivity > 0 ? Math.Clamp(loaded.FlyLookSensitivity, 0.1, 2.0) : 0.5;
+                    loaded.QualityProfile ??= "high";
+                    if (loaded.QualityProfile != "fast" && loaded.QualityProfile != "balanced" && loaded.QualityProfile != "high" && loaded.QualityProfile != "custom") loaded.QualityProfile = "high";
+                    loaded.CustomTessellation = Math.Clamp(loaded.CustomTessellation <= 0 ? 4 : loaded.CustomTessellation, 1, 6);
+                    if (loaded.CustomTextureCompression != "rgba" && loaded.CustomTextureCompression != "bc7" && loaded.CustomTextureCompression != "bc7hq") loaded.CustomTextureCompression = "rgba";
+                    if (loaded.TextureCompression != "rgba" && loaded.TextureCompression != "bc7" && loaded.TextureCompression != "bc7hq") loaded.TextureCompression = loaded.CompressTexturesBc7 ? "bc7" : "rgba";
+                    loaded.CompressTexturesBc7 = loaded.TextureCompression != "rgba";
                     loaded.Theme = ThemeManager.Normalize(loaded.Theme);
                     loaded.BackgroundImagePath ??= "";
                     loaded.Shortcuts ??= new();

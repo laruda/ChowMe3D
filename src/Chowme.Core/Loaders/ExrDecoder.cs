@@ -1,14 +1,18 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
+using Prowl.Aperture;
+using TinyEXR;
+using ProwlImage = Prowl.Aperture.Image;
 
 namespace Chowme.Core;
 
 /// <summary>
-/// Basic OpenEXR scanline reader. Supports single-part scanline images with no compression,
-/// ZIPS (1 scanline per block) and ZIP (16 scanlines per block) compression, with HALF/FLOAT/UINT
-/// channels. Tiled, deep, multi-part and PIZ/PXR24/B44/DWA compressed files are rejected with a
-/// clear message. Output is linear RGBA floats, row 0 = top of the data window.
+/// OpenEXR reader. TinyEXR.NET decodes standard scanline, tiled, mipmapped and multipart files with
+/// NONE, RLE, ZIPS, ZIP, PIZ, PXR24, B44/B44A and HTJ2K compression. Prowl.Aperture is the fallback
+/// for files TinyEXR cannot decode, including DWAA and DWAB compression. A built-in scanline reader
+/// is kept as a last fallback. Output is linear RGBA floats, row 0 = top of the data window.
 /// </summary>
 public static class ExrDecoder
 {
@@ -24,6 +28,99 @@ public static class ExrDecoder
     }
 
     public static (int Width, int Height, float[] Rgba) Decode(byte[] data)
+    {
+        if (data.Length < 16) throw new ModelLoadException("The EXR file is too small.");
+        ExrResult result = ExrResult.InvalidFile;
+        try
+        {
+            result = Exr.LoadEXRFromMemory(data, out var quickRgba, out int quickWidth, out int quickHeight);
+            if (result == ExrResult.Success && quickRgba != null && quickWidth > 0 && quickHeight > 0 && quickRgba.Length >= quickWidth * quickHeight * 4)
+                return (quickWidth, quickHeight, quickRgba);
+        }
+        catch
+        {
+            // Other decoders below are tried before reporting an error.
+        }
+        string prowlError;
+        try
+        {
+            return DecodeProwl(data);
+        }
+        catch (ModelLoadException ex)
+        {
+            prowlError = ex.Message;
+        }
+        try
+        {
+            return DecodeLegacy(data);
+        }
+        catch (ModelLoadException ex)
+        {
+            string? dwa = ReadDwaCompression(data);
+            if (dwa != null)
+                throw new ModelLoadException($"Could not decode the {dwa}-compressed OpenEXR file: {prowlError}", ex);
+            throw new ModelLoadException(result == ExrResult.Success
+                ? ex.Message
+                : $"Could not decode the OpenEXR file ({result}): {prowlError}", ex);
+        }
+    }
+
+    /// <summary>Decodes through Prowl.Aperture (supports DWAA/DWAB and all standard OpenEXR compressions).</summary>
+    private static (int Width, int Height, float[] Rgba) DecodeProwl(byte[] data)
+    {
+        var options = new DecodeOptions { TargetPixelFormat = PixelFormat.RgbaF32, RowAlignment = 4 };
+        if (!ProwlImage.TryLoad(data, options, out ProwlImage? image, out ApertureError error) || image == null)
+            throw new ModelLoadException($"Prowl.Aperture rejected the OpenEXR data ({error}).");
+        using (image)
+        {
+            int width = checked((int)image.Width);
+            int height = checked((int)image.Height);
+            if (width <= 0 || height <= 0)
+                throw new ModelLoadException($"OpenEXR image has an invalid size ({width}x{height}).");
+            if ((long)width * height > 160_000_000L)
+                throw new ModelLoadException($"OpenEXR image is too large ({width}x{height}).");
+            var frame = image.RootFrame;
+            if (frame.PixelFormat != PixelFormat.RgbaF32)
+                throw new ModelLoadException($"Unexpected OpenEXR pixel format ({frame.PixelFormat}).");
+            var rgba = new float[width * height * 4];
+            for (int y = 0; y < height; y++)
+            {
+                var row = frame.GetRow(y);
+                var floats = MemoryMarshal.Cast<byte, float>(row);
+                if (floats.Length < width * 4)
+                    throw new ModelLoadException("OpenEXR row data is truncated.");
+                floats.Slice(0, width * 4).CopyTo(rgba.AsSpan(y * width * 4));
+            }
+            return (width, height, rgba);
+        }
+    }
+
+    /// <summary>Returns "DWAA" or "DWAB" when the header declares that compression, otherwise null.</summary>
+    private static string? ReadDwaCompression(byte[] data)
+    {
+        try
+        {
+            int pos = 8;
+            while (pos < data.Length)
+            {
+                string name = ReadCString(data, ref pos);
+                if (name.Length == 0) break;
+                ReadCString(data, ref pos); // attribute type
+                int size = ReadI32(data, ref pos);
+                if (size < 0 || pos + size > data.Length) break;
+                if (name == "compression" && size >= 1)
+                    return data[pos] switch { 8 => "DWAA", 9 => "DWAB", _ => null };
+                pos += size;
+            }
+        }
+        catch
+        {
+            // Header parsing is best effort; the caller still reports the decode error.
+        }
+        return null;
+    }
+
+    private static (int Width, int Height, float[] Rgba) DecodeLegacy(byte[] data)
     {
         if (data.Length < 16) throw new ModelLoadException("The EXR file is too small.");
         int pos = 0;
@@ -118,11 +215,11 @@ public static class ExrDecoder
         for (int c = 0; c < channels.Count; c++)
         {
             string cn = channels[c].Name;
-            if (cn == "R" && rIdx < 0) rIdx = c;
-            else if (cn == "G" && gIdx < 0) gIdx = c;
-            else if (cn == "B" && bIdx < 0) bIdx = c;
-            else if (cn == "A" && aIdx < 0) aIdx = c;
-            else if (cn == "Y" && yIdx < 0) yIdx = c;
+            if (cn.Equals("R", StringComparison.OrdinalIgnoreCase) && rIdx < 0) rIdx = c;
+            else if (cn.Equals("G", StringComparison.OrdinalIgnoreCase) && gIdx < 0) gIdx = c;
+            else if (cn.Equals("B", StringComparison.OrdinalIgnoreCase) && bIdx < 0) bIdx = c;
+            else if (cn.Equals("A", StringComparison.OrdinalIgnoreCase) && aIdx < 0) aIdx = c;
+            else if (cn.Equals("Y", StringComparison.OrdinalIgnoreCase) && yIdx < 0) yIdx = c;
         }
         if (rIdx < 0 && yIdx < 0)
             throw new ModelLoadException("OpenEXR file has no R/G/B or Y channels.");
@@ -141,7 +238,8 @@ public static class ExrDecoder
             int packedSize = ReadI32(data, ref bp);
             if (packedSize < 0 || bp + packedSize > data.Length) throw new ModelLoadException("Corrupt OpenEXR scanline block.");
 
-            int linesInBlock = Math.Min(linesPerBlock, height - linesDone);
+            int linesInBlock = Math.Min(linesPerBlock, height - block * linesPerBlock);
+            if (linesInBlock <= 0) linesInBlock = Math.Min(linesPerBlock, height - linesDone);
             // Uncompressed size for the lines actually present in this block.
             int rawSize = 0;
             for (int l = 0; l < linesInBlock; l++)

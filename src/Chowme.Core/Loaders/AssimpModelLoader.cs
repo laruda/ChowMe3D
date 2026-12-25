@@ -21,6 +21,8 @@ public static class AssimpModelLoader
         public int MaterialIndex;
         public VertexData[] Vertices = Array.Empty<VertexData>();
         public uint[] Indices = Array.Empty<uint>();
+        public uint[] FaceIndices = Array.Empty<uint>();
+        public int[] FaceSizes = Array.Empty<int>();
         public List<MorphTargetData> MorphTargets = new();
         public int SourceMeshIndex = -1;
     }
@@ -40,8 +42,9 @@ public static class AssimpModelLoader
             using var ctx = new AssimpContext();
             ctx.SetConfig(new NormalSmoothingAngleConfig(80f));
 
+            // No Triangulate step: polygons keep their original shape (quads stay quads) and are
+            // fan-triangulated only for drawing, so wireframes, stats and edits see the real mesh.
             const PostProcessSteps steps =
-                PostProcessSteps.Triangulate |
                 PostProcessSteps.SortByPrimitiveType |
                 PostProcessSteps.GenerateSmoothNormals |
                 PostProcessSteps.JoinIdenticalVertices |
@@ -251,7 +254,7 @@ public static class AssimpModelLoader
 
         string? TryPbrTexture(Material mat, int kind)
         {
-            if (!mat.IsPBRMaterial) return null;
+            // Some importers (glTF/GLB) fill the PBR block without reporting Material.IsPBRMaterial.
             try
             {
                 var pbr = mat.PBR;
@@ -285,6 +288,12 @@ public static class AssimpModelLoader
             {
                 return fallback;
             }
+        }
+
+        bool HasProperty(Material mat, string baseName)
+        {
+            try { return mat.GetNonTextureProperty(baseName) != null; }
+            catch { return false; }
         }
 
         string? GetString(Material mat, string baseName)
@@ -321,7 +330,10 @@ public static class AssimpModelLoader
             md.Emissive = new Vector4(MathF.Max(0, emissive.X), MathF.Max(0, emissive.Y), MathF.Max(0, emissive.Z), 1f);
             md.AlphaCutoff = Math.Clamp(GetFloat(mat, "$mat.gltf.alphaCutoff", 0.5f), 0.001f, 1f);
 
-            if (mat.IsPBRMaterial)
+            // glTF/GLB materials store metallicFactor / roughnessFactor even when Assimp does
+            // not report IsPBRMaterial, so check the PBR properties directly too.
+            bool pbrMaterial = mat.IsPBRMaterial || HasProperty(mat, "$mat.metallicFactor") || HasProperty(mat, "$mat.roughnessFactor");
+            if (pbrMaterial)
             {
                 md.Metallic = Math.Clamp(GetFloat(mat, "$mat.metallicFactor", 1f), 0f, 1f);
                 md.Roughness = Math.Clamp(GetFloat(mat, "$mat.roughnessFactor", 1f), 0.03f, 1f);
@@ -348,7 +360,7 @@ public static class AssimpModelLoader
 
             // Metallic-roughness texture (packed: G = roughness, B = metallic)
             string? mrPath = TryPbrTexture(mat, 2);
-            if (string.IsNullOrWhiteSpace(mrPath) && mat.IsPBRMaterial) mrPath = TryPbrTexture(mat, 3);
+            if (string.IsNullOrWhiteSpace(mrPath)) mrPath = TryPbrTexture(mat, 3);
             if (string.IsNullOrWhiteSpace(mrPath) && !mat.IsPBRMaterial && mat.HasTextureSpecular) mrPath = null;
             md.MetalRoughTexture = ResolveTexture(mrPath, name);
 
@@ -432,14 +444,23 @@ public static class AssimpModelLoader
             }
 
             var idx = new List<uint>(am.FaceCount * 3);
+            var faceIndices = new List<uint>(am.FaceCount * 4);
+            var faceSizes = new List<int>(am.FaceCount);
             foreach (var face in am.Faces)
             {
                 var fi = face.Indices;
                 if (fi.Count < 3) continue;
+                bool valid = true;
+                for (int k = 0; k < fi.Count; k++)
+                {
+                    if ((uint)fi[k] >= (uint)am.VertexCount) { valid = false; break; }
+                }
+                if (!valid) continue;
+                faceSizes.Add(fi.Count);
+                for (int k = 0; k < fi.Count; k++) faceIndices.Add((uint)fi[k]);
                 for (int k = 1; k + 1 < fi.Count; k++)
                 {
                     int a = fi[0], b = fi[k], c = fi[k + 1];
-                    if ((uint)a >= (uint)am.VertexCount || (uint)b >= (uint)am.VertexCount || (uint)c >= (uint)am.VertexCount) continue;
                     idx.Add((uint)a); idx.Add((uint)b); idx.Add((uint)c);
                 }
             }
@@ -478,6 +499,8 @@ public static class AssimpModelLoader
                 MaterialIndex = Math.Clamp(am.MaterialIndex, 0, scene.Materials.Count - 1),
                 Vertices = verts,
                 Indices = idx.ToArray(),
+                FaceIndices = faceIndices.ToArray(),
+                FaceSizes = faceSizes.ToArray(),
                 MorphTargets = morphTargets,
                 SourceMeshIndex = mi
             };
@@ -500,6 +523,8 @@ public static class AssimpModelLoader
                     NodeIndex = nodeIdx,
                     Vertices = raw.Vertices,
                     Indices = raw.Indices,
+                    FaceIndices = raw.FaceIndices,
+                    FaceSizes = raw.FaceSizes,
                     WorldVertices = new VertexData[raw.Vertices.Length]
                 };
                 meshData.MorphTargets.AddRange(raw.MorphTargets);
@@ -518,6 +543,8 @@ public static class AssimpModelLoader
                 NodeIndex = 0,
                 Vertices = raw.Vertices,
                 Indices = raw.Indices,
+                FaceIndices = raw.FaceIndices,
+                FaceSizes = raw.FaceSizes,
                 WorldVertices = new VertexData[raw.Vertices.Length]
             };
             meshData.MorphTargets.AddRange(raw.MorphTargets);

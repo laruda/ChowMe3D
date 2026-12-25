@@ -60,10 +60,29 @@ public partial class StatsWindow : Window
         AddRow(Loc.T("stats.meshes"), _scene.MeshCount.ToString("N0", culture));
         AddRow(Loc.T("stats.vertices"), ((long)_scene.TotalVertices).ToString("N0", culture));
         _edgesValue = AddRow(Loc.T("stats.edges"), Loc.T("stats.calculating"));
-        AddRow(Loc.T("stats.faces"), ((long)_scene.TotalTriangles).ToString("N0", culture));
+        AddRow(Loc.T("stats.faces"), _scene.TotalFaces.ToString("N0", culture));
         AddRow(Loc.T("stats.triangles"), ((long)_scene.TotalTriangles).ToString("N0", culture));
         AddRow(Loc.T("stats.materials"), _scene.MaterialCount.ToString("N0", culture));
         AddRow(Loc.T("stats.textures"), _scene.TextureCount.ToString("N0", culture));
+        long rawTextureBytes = 0, bc7TextureBytes = 0;
+        foreach (var tex in _scene.Textures.Distinct())
+        {
+            if (tex.Width <= 0 || tex.Height <= 0) continue;
+            rawTextureBytes += (long)tex.Width * tex.Height * 4;
+            bc7TextureBytes += EstimateBc7Bytes(tex.Width, tex.Height);
+        }
+        AddRow(Loc.T("stats.texMemory"), FormatBytes(rawTextureBytes));
+        string bc7Text = FormatBytes(bc7TextureBytes);
+        if (rawTextureBytes > 0) bc7Text += string.Format(culture, " (−{0:0}%)", (1.0 - (double)bc7TextureBytes / rawTextureBytes) * 100.0);
+        AddRow(Loc.T("stats.texMemoryBc7"), bc7Text);
+        int totalBones = 0, totalMorphs = 0;
+        foreach (var mesh in _scene.Meshes)
+        {
+            totalBones += mesh.Skin?.BoneNodes.Length ?? 0;
+            totalMorphs += mesh.MorphTargets.Count;
+        }
+        AddRow(Loc.T("stats.bones"), totalBones.ToString("N0", culture));
+        AddRow(Loc.T("stats.morphs"), totalMorphs.ToString("N0", culture));
         int playable = _scene.Animations.Count(a => a.Playable);
         AddRow(Loc.T("stats.animations"), _scene.Animations.Count.ToString("N0", culture),
             Loc.T("stats.playable") + ": " + playable.ToString("N0", culture));
@@ -83,6 +102,40 @@ public partial class StatsWindow : Window
         AddRow(Loc.T("stats.import"), _scene.ImportSeconds.ToString("0.00", culture) + " s");
         if (_scene.Warnings.Count > 0)
             AddRow(Loc.T("stats.warnings"), _scene.Warnings.Count.ToString("N0", culture), string.Join("\n", _scene.Warnings));
+
+        // Per-mesh breakdown
+        AddRow(Loc.T("stats.meshesList"), "");
+        int shown = 0;
+        for (int i = 0; i < _scene.Meshes.Count && shown < 80; i++)
+        {
+            var mesh = _scene.Meshes[i];
+            int verts = mesh.WorldVertices.Length > 0 ? mesh.WorldVertices.Length : mesh.Vertices.Length;
+            int tris = mesh.Indices.Length / 3;
+            string? matName = _scene.Materials.Count > 0 ? _scene.GetMaterial(mesh.MaterialIndex)?.Name : null;
+            string label = $"#{i + 1} {(string.IsNullOrWhiteSpace(mesh.Name) ? Loc.T("meshTex.noMesh") : mesh.Name)}";
+            string value = string.Format(culture, "{0:N0} v · {1:N0} t", verts, tris);
+            if (mesh.IsSkinned) value += " · skin";
+            if (mesh.MorphTargets.Count > 0) value += $" · {mesh.MorphTargets.Count} morph";
+            AddRow(label, value, matName);
+            shown++;
+        }
+        if (_scene.Meshes.Count > shown)
+            AddRow("…", $"+{_scene.Meshes.Count - shown}");
+    }
+
+    private static long EstimateBc7Bytes(int width, int height)
+    {
+        long total = 0;
+        int w = Math.Max(1, width), h = Math.Max(1, height);
+        int levels = 1 + (int)MathF.Floor(MathF.Log2(Math.Max(w, h)));
+        levels = Math.Clamp(levels, 1, 13);
+        for (int level = 0; level < levels; level++)
+        {
+            total += (long)((w + 3) / 4) * ((h + 3) / 4) * 16;
+            w = Math.Max(1, w / 2);
+            h = Math.Max(1, h / 2);
+        }
+        return total;
     }
 
     private TextBlock AddRow(string label, string value, string? tooltip = null)

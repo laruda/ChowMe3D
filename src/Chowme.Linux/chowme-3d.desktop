@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Chowme 3D
+Name[es]=Chowme 3D
+GenericName=3D Model Viewer
+GenericName[es]=Visor de modelos 3D
+Comment=View and inspect 3D models with Vulkan
+Comment[es]=Visualiza e inspecciona modelos 3D con Vulkan
+Exec=sh -c "p=\\"\\${0#file://}\\"; exec \\"\\$(dirname \\"\\$p\\")/Chowme\\" \\"\\$@\\"" sh %k %f
+Icon=chowme
+Terminal=false
+Categories=Graphics;3DGraphics;Viewer;
+StartupWMClass=Chowme
+MimeType=model/gltf-binary;model/gltf+json;model/vnd.collada+xml;model/stl;model/obj;application/x-blender;

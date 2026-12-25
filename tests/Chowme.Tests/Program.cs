@@ -2,6 +2,73 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using Chowme.Core;
+using Chowme.Rendering;
+
+// Golden render tests (offscreen Vulkan). Usage: --golden [--update]
+if (args.Length >= 1 && args[0] == "--golden")
+{
+    bool update = args.Contains("--update");
+    string root = Environment.CurrentDirectory;
+    string assets = Path.Combine(root, "tests", "assets");
+    string goldenDir = Path.Combine(root, "tests", "golden");
+    if (!Directory.Exists(assets))
+    {
+        assets = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "assets"));
+        goldenDir = Path.GetFullPath(Path.Combine(assets, "..", "golden"));
+    }
+    Directory.CreateDirectory(goldenDir);
+    int fail = 0;
+    const int w = 160, h = 120;
+
+    byte[] Render(string file, Action<SceneSettings, Renderer> setup)
+    {
+        var settings = new SceneSettings();
+        using var renderer = new Renderer((uint)w, (uint)h, settings);
+        var scene = ModelLoader.Load(Path.Combine(assets, file));
+        renderer.SetScene(scene);
+        setup(settings, renderer);
+        renderer.MarkDirty();
+        var frame = new byte[w * h * 4];
+        renderer.RenderOffscreenFrame(0.016, frame, w * 4);
+        return frame;
+    }
+
+    void Check(string name, byte[] frame)
+    {
+        string path = Path.Combine(goldenDir, name + ".rgba");
+        if (update || !File.Exists(path))
+        {
+            File.WriteAllBytes(path, frame);
+            Console.WriteLine($"[GOLDEN-WRITE] {name} {w}x{h}");
+            return;
+        }
+        byte[] expected = File.ReadAllBytes(path);
+        if (expected.Length != frame.Length) { Console.WriteLine($"[FAIL] {name} size {frame.Length} != {expected.Length}"); fail++; return; }
+        double sum = 0;
+        for (int i = 0; i < frame.Length; i += 4)
+        {
+            sum += Math.Abs(frame[i] - expected[i]) + Math.Abs(frame[i + 1] - expected[i + 1]) + Math.Abs(frame[i + 2] - expected[i + 2]) + Math.Abs(frame[i + 3] - expected[i + 3]);
+        }
+        double mean = sum / (frame.Length / 4 * 4.0);
+        bool ok = mean <= 2.0;
+        if (!ok) fail++;
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}] {name} meanDiff={mean:0.###}");
+    }
+
+    Check("helmet_pbr", Render("DamagedHelmet.glb", (_, r) => { r.SelectAnimation(-1); }));
+    Check("fox_onion", Render("Fox.glb", (s, r) =>
+    {
+        r.SelectAnimation(0);
+        r.SetAnimationTime(0.5);
+        s.OnionSkinEnabled = true;
+        s.OnionSkinFrames = 2;
+        s.OnionSkinPastColor = new Vector3(1f, 0.32f, 0.36f);
+        s.OnionSkinFutureColor = new Vector3(0.32f, 0.65f, 1f);
+        s.OnionSkinOpacity = 0.45f;
+    }));
+    Console.WriteLine(fail == 0 ? "golden: all passed" : $"golden: {fail} failed");
+    return fail == 0 ? 0 : 1;
+}
 
 // Headless loader smoke test. Usage: Chowme.Tests <file> [file...]
 // With no arguments, every supported file under tests/assets is loaded.

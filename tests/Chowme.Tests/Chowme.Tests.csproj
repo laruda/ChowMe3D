@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Chowme.Core\Chowme.Core.csproj" />
+    <ProjectReference Include="..\..\src\Chowme.Rendering\Chowme.Rendering.csproj" />
   </ItemGroup>
 </Project>

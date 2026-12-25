@@ -18,6 +18,8 @@ namespace Chowme;
 /// <summary>Window opened by double-clicking a hierarchy object with a mesh: shows its loaded maps and lets the user assign custom maps.</summary>
 public partial class MeshTexturesWindow : Window
 {
+    private string _searchText = "";
+
     private sealed record SlotDef(
         string LabelKey, string LogName, bool CanInvert,
         Func<MaterialData?, TextureData?> GetMaterialMap,
@@ -57,16 +59,16 @@ public partial class MeshTexturesWindow : Window
             md => md?.EmissiveTexture, c => c?.EmissiveMap, (c, m) => c.EmissiveMap = m,
             _ => false, (_, _) => { }, "", 4,
             c => c.EmissiveScale, (c, v) => c.EmissiveScale = v),
+        new("meshTex.height", "height", false,
+            _ => null, c => c?.HeightMap, (c, m) => c.HeightMap = m,
+            _ => false, (_, _) => { }, "", 3,
+            c => c.HeightScale, (c, v) => c.HeightScale = v),
         new("meshTex.matcap", "matcap", false,
             _ => null, c => c?.MatCapMap, (c, m) => c.MatCapMap = m,
             _ => false, (_, _) => { }, "", 5,
             c => c.MatCapScale, (c, v) => c.MatCapScale = v),
         new("meshTex.face", "face", false,
             _ => null, c => c?.FaceMap, (c, m) => c.FaceMap = m,
-            _ => false, (_, _) => { }, "", 1,
-            c => 1f, (_, _) => { }, false, false),
-        new("meshTex.pattern", "pattern", false,
-            _ => null, c => c?.PatternMap, (c, m) => c.PatternMap = m,
             _ => false, (_, _) => { }, "", 1,
             c => 1f, (_, _) => { }, false, false),
     };
@@ -229,8 +231,22 @@ public partial class MeshTexturesWindow : Window
             };
             AutomationProperties.SetAutomationId(autoFind, "MeshTexAutoFindButton");
             autoFind.Click += OnAutoFindClick;
-            Grid.SetColumn(autoFind, 1);
-            headGrid.Children.Add(autoFind);
+            var applyAll = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.applyAll"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = Loc.T("meshTex.applyAll.tip")
+            };
+            AutomationProperties.SetAutomationId(applyAll, "MeshTexApplyAllButton");
+            applyAll.Click += OnApplyAllClick;
+            var headButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            headButtons.Children.Add(autoFind);
+            headButtons.Children.Add(applyAll);
+            Grid.SetColumn(headButtons, 1);
+            headGrid.Children.Add(headButtons);
         }
         HeaderPanel.Children.Add(headGrid);
 
@@ -269,6 +285,37 @@ public partial class MeshTexturesWindow : Window
         tabBar.Children.Add(mapsTab);
         tabBar.Children.Add(shaderTab);
         HeaderPanel.Children.Add(tabBar);
+
+        if (_activeTab == "maps")
+        {
+            var searchRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            searchRow.Children.Add(new TextBlock
+            {
+                Text = Loc.T("meshTex.search"),
+                FontSize = 11.5,
+                Foreground = (Brush)FindResource("TextDimBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+            var searchBox = new TextBox
+            {
+                Text = _searchText,
+                Style = (Style)FindResource("DarkTextBox"),
+                MinHeight = 28,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetAutomationId(searchBox, "MeshTexSearchBox");
+            Grid.SetColumn(searchBox, 1);
+            searchBox.TextChanged += (_, _) =>
+            {
+                _searchText = searchBox.Text ?? "";
+                if (_activeTab == "maps") BuildRows();
+            };
+            searchRow.Children.Add(searchBox);
+            HeaderPanel.Children.Add(searchRow);
+        }
 
         _autoFindText = new TextBlock
         {
@@ -372,6 +419,11 @@ public partial class MeshTexturesWindow : Window
             var mesh = scene.Meshes[meshIndex];
             var md = scene.Materials.Count > 0 ? scene.GetMaterial(mesh.MaterialIndex) : null;
             var cfg = GetConfig(meshIndex, false);
+            string searchTerm = _searchText.Trim();
+            if (searchTerm.Length > 0
+                && !(mesh.Name?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false)
+                && !(md?.Name?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false))
+                continue;
 
             if (multi)
             {
@@ -416,10 +468,27 @@ public partial class MeshTexturesWindow : Window
                 Foreground = (Brush)FindResource("TextFaintBrush"),
                 Margin = new Thickness(0, 2, 0, 8)
             });
-            foreach (var slot in Slots) AddSlotCard(slot, md, cfg, meshIndex);
+            // Face-shadow maps only make sense with the Anime shader; hide them otherwise.
+            bool animeMode = EffectiveShadingMode(scene, meshIndex) == 2;
+            foreach (var slot in Slots)
+            {
+                if (!animeMode && slot.LogName == "face") continue;
+                AddSlotCard(slot, md, cfg, meshIndex);
+            }
         }
         if (_activeTab == "maps")
         {
+            if (_searchText.Trim().Length > 0 && RowsPanel.Children.Count == 0)
+            {
+                RowsPanel.Children.Add(new TextBlock
+                {
+                    Text = Loc.T("meshTex.noResults"),
+                    FontSize = 12,
+                    Foreground = (Brush)FindResource("TextDimBrush"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 4, 0, 8)
+                });
+            }
             RowsPanel.Children.Add(new TextBlock
             {
                 Text = Loc.T("meshTex.hint"),
@@ -472,6 +541,15 @@ public partial class MeshTexturesWindow : Window
             var image = new Image { Source = thumb, Stretch = Stretch.UniformToFill, Width = 70, Height = 70 };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             thumbBorder.Child = image;
+            // Hover preview: shows the map enlarged so small details can be checked at a glance.
+            var big = BuildThumbnail(effective, 240);
+            if (big != null)
+            {
+                var preview = new Image { Source = big, Width = 240, Height = 240, Stretch = Stretch.Uniform };
+                RenderOptions.SetBitmapScalingMode(preview, BitmapScalingMode.HighQuality);
+                thumbBorder.ToolTip = preview;
+                ToolTipService.SetInitialShowDelay(thumbBorder, 150);
+            }
         }
         else
         {
@@ -544,6 +622,18 @@ public partial class MeshTexturesWindow : Window
         Grid.SetColumn(remove, 3);
         grid.Children.Add(remove);
         stack.Children.Add(grid);
+        if (slot.LogName == "matcap" && effective != null)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = Loc.T("meshTex.matcap.hdriWarning"),
+                FontSize = 11,
+                Foreground = (Brush)FindResource("AccentBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16,
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+        }
 
         if (slot.CanInvert)
         {
@@ -751,6 +841,41 @@ public partial class MeshTexturesWindow : Window
         RowsPanel.Children.Add(card);
     }
 
+    private void OnApplyAllClick(object sender, RoutedEventArgs e)
+    {
+        var scene = Scene;
+        if (scene == null || _meshIndices.Count == 0) return;
+        int srcMesh = _meshIndices.FirstOrDefault(mi => mi >= 0 && mi < scene.Meshes.Count);
+        var src = GetConfig(srcMesh, false);
+        if (src == null)
+        {
+            ShowAutoFindStatus(Loc.T("meshTex.applyAll.none"), true);
+            return;
+        }
+        int count = 0;
+        for (int mi = 0; mi < scene.Meshes.Count; mi++)
+        {
+            scene.MeshMaps[mi] = new MapOverrideConfig
+            {
+                BaseColorMap = src.BaseColorMap, BaseColorCleared = src.BaseColorCleared, BaseColorScale = src.BaseColorScale,
+                BaseColorTint = src.BaseColorTint, BaseColorTintEnabled = src.BaseColorTintEnabled,
+                NormalMap = src.NormalMap, NormalCleared = src.NormalCleared, NormalScale = src.NormalScale, NormalOpenGL = src.NormalOpenGL,
+                AoMap = src.AoMap, AoCleared = src.AoCleared, AoInvert = src.AoInvert, AoScale = src.AoScale,
+                MetallicMap = src.MetallicMap, MetallicCleared = src.MetallicCleared, MetallicInvert = src.MetallicInvert, MetallicScale = src.MetallicScale,
+                RoughnessMap = src.RoughnessMap, RoughnessCleared = src.RoughnessCleared, RoughnessInvert = src.RoughnessInvert, RoughnessScale = src.RoughnessScale,
+                EmissiveMap = src.EmissiveMap, EmissiveCleared = src.EmissiveCleared, EmissiveScale = src.EmissiveScale,
+                HeightMap = src.HeightMap, HeightScale = src.HeightScale,
+                MatCapMap = src.MatCapMap, MatCapScale = src.MatCapScale, OutlineScale = src.OutlineScale,
+                FaceMap = src.FaceMap, PatternMap = src.PatternMap
+            };
+            count++;
+        }
+        _onMapsChanged();
+        ShowAutoFindStatus(Loc.F("meshTex.applyAll.done", count), false);
+        ViewportHost.LogDiag($"mesh-tex-apply-all from={srcMesh} meshes={count}");
+        BuildRows();
+    }
+
     private async void OnAutoFindClick(object sender, RoutedEventArgs e)
     {
         var scene = Scene;
@@ -784,9 +909,12 @@ public partial class MeshTexturesWindow : Window
         foreach (var assignment in assignments)
         {
             bool srgb = assignment.Slot == "base";
-            var decoded = await Task.Run(() => TextureDecoder.TryDecodeFile(assignment.Path, new List<string>(), srgb));
+            var autoWarnings = new List<string>();
+            var decoded = await Task.Run(() => TextureDecoder.TryDecodeFile(assignment.Path, autoWarnings, srgb));
             if (decoded == null)
             {
+                ErrorLog.Write($"Could not decode texture '{Path.GetFileName(assignment.Path)}' (auto-find slot {assignment.Slot})",
+                    autoWarnings.Count > 0 ? string.Join(Environment.NewLine, autoWarnings) : "Unknown decode error.");
                 ViewportHost.LogDiag($"mesh-tex-autofind-failed slot={assignment.Slot} file={Path.GetFileName(assignment.Path)}");
                 continue;
             }
@@ -853,6 +981,13 @@ public partial class MeshTexturesWindow : Window
         o.ShadowStrength = s.ShadowStrength;
         o.NormalStrength = s.NormalStrength;
         o.SpecularScale = s.SpecularScale;
+        o.ParallaxEnabled = s.ParallaxEnabled;
+        o.ParallaxDepth = s.ParallaxDepth;
+        o.ParallaxMinLayers = s.ParallaxMinLayers;
+        o.ParallaxMaxLayers = s.ParallaxMaxLayers;
+        o.TessellationEnabled = s.TessellationEnabled;
+        o.TessellationLevel = s.TessellationLevel;
+        o.TessellationHeight = s.TessellationHeight;
         o.ToonCutoff = s.ToonCutoff;
         o.ToonSoftness = s.ToonSoftness;
         o.ToonShadow = s.ToonShadow;
@@ -889,15 +1024,15 @@ public partial class MeshTexturesWindow : Window
         o.AnimeEmissiveColor = s.AnimeEmissiveColor;
         o.AnimeEmissiveIntensity = s.AnimeEmissiveIntensity;
         o.MetalIntensity = s.MetalIntensity;
-        o.UseMetalRamp = s.UseMetalRamp;
         o.SoftLight = s.SoftLight;
         o.SoftLightHighlight = s.SoftLightHighlight;
         o.AnimeRimUseLightColor = s.AnimeRimUseLightColor;
         o.AnimeAlphaValue = s.AnimeAlphaValue;
         o.MatCapEnabled = s.MatCapEnabled;
         o.MatCapIntensity = s.MatCapIntensity;
-        o.MatCapHue = s.MatCapHue;
-        o.MatCapMultiply = s.MatCapMultiply;
+                        o.MatCapHue = s.MatCapHue;
+                o.MatCapRotationDeg = s.MatCapRotationDeg;
+                o.MatCapMultiply = s.MatCapMultiply;
         o.MatCapShadowFade = s.MatCapShadowFade;
         o.MatCapColor = s.MatCapColor;
         o.Halftone = s.Halftone;
@@ -969,6 +1104,14 @@ public partial class MeshTexturesWindow : Window
             Foreground = (Brush)FindResource("TextFaintBrush"),
             Margin = new Thickness(0, 10, 0, 7)
         });
+    }
+
+    private int EffectiveShadingMode(ModelScene scene, int meshIndex)
+    {
+        int nodeIndex = meshIndex >= 0 && meshIndex < scene.Meshes.Count ? scene.Meshes[meshIndex].NodeIndex : -1;
+        var cfg = scene.ResolveObjectShaderOverride(meshIndex, nodeIndex);
+        if (cfg != null && cfg.Enabled) return cfg.ShadingMode;
+        return scene.ResolveShadingOverride(meshIndex, nodeIndex) ?? _sceneSettings.ShadingMode;
     }
 
     private void BuildShaderRows(ModelScene scene, int meshIndex)
@@ -1059,6 +1202,30 @@ public partial class MeshTexturesWindow : Window
             AddObjectShaderSection("fx.shaders.section.pbr");
             AddObjectShaderSlider(meshIndex, "fx.shaders.specular", "specular", 0, 2,
                 V(g => g.SpecularScale, c => c.SpecularScale), "0.00", enabled, (c, v) => c.SpecularScale = (float)v);
+            AddObjectShaderSlider(meshIndex, "fx.shaders.emissive", "emissive", 0, 8,
+                V(g => g.EmissiveBoost, c => c.EmissiveBoost), "0.00", enabled, (c, v) => c.EmissiveBoost = (float)v);
+            AddObjectShaderCheck(meshIndex, "fx.shaders.parallax.enabled", "parallax",
+                B(g => g.ParallaxEnabled, c => c.ParallaxEnabled), enabled,
+                (c, v) => { c.ParallaxEnabled = v; if (v) c.TessellationEnabled = false; }, true);
+            if (B(g => g.ParallaxEnabled, c => c.ParallaxEnabled))
+            {
+                AddObjectShaderSlider(meshIndex, "fx.shaders.parallax.depth", "parallaxdepth", 0, 0.3,
+                    V(g => g.ParallaxDepth, c => c.ParallaxDepth), "0.00", enabled, (c, v) => c.ParallaxDepth = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.parallax.minlayers", "parallaxminlayers", 1, 64,
+                    V(g => g.ParallaxMinLayers, c => c.ParallaxMinLayers), "0", enabled, (c, v) => c.ParallaxMinLayers = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.parallax.maxlayers", "parallaxmaxlayers", 1, 128,
+                    V(g => g.ParallaxMaxLayers, c => c.ParallaxMaxLayers), "0", enabled, (c, v) => c.ParallaxMaxLayers = (float)v);
+            }
+            AddObjectShaderCheck(meshIndex, "fx.shaders.tessellation.enabled", "tessellation",
+                B(g => g.TessellationEnabled, c => c.TessellationEnabled), enabled,
+                (c, v) => { c.TessellationEnabled = v; if (v) c.ParallaxEnabled = false; }, true);
+            if (B(g => g.TessellationEnabled, c => c.TessellationEnabled))
+            {
+                AddObjectShaderSlider(meshIndex, "fx.shaders.tessellation.level", "tesslevel", 1, 6,
+                    V(g => g.TessellationLevel, c => c.TessellationLevel), "0", enabled, (c, v) => c.TessellationLevel = (int)Math.Round(v));
+                AddObjectShaderSlider(meshIndex, "fx.shaders.tessellation.height", "tessheight", 0, 0.5,
+                    V(g => g.TessellationHeight, c => c.TessellationHeight), "0.00", enabled, (c, v) => c.TessellationHeight = (float)v);
+            }
         }
         else
         {
@@ -1091,7 +1258,7 @@ public partial class MeshTexturesWindow : Window
                 AddObjectShaderColor(meshIndex, "fx.shaders.highlightcolor", "highlightcolor", HighlightPalette,
                     C(g => g.ToonHighlightColor, c => c.ToonHighlightColor), enabled, (c, v) => c.ToonHighlightColor = v);
             }
-            AddObjectShaderSlider(meshIndex, "fx.shaders.emissive", "emissive", 0, 4,
+            AddObjectShaderSlider(meshIndex, "fx.shaders.emissive", "emissive", 0, 8,
                 V(g => g.EmissiveBoost, c => c.EmissiveBoost), "0.00", enabled, (c, v) => c.EmissiveBoost = (float)v);
             AddObjectShaderColor(meshIndex, "fx.shaders.shadecolor", "shadecolor", ShadePalette,
                 C(g => g.ToonShadeColor, c => c.ToonShadeColor), enabled, (c, v) => c.ToonShadeColor = v);
@@ -1153,8 +1320,6 @@ public partial class MeshTexturesWindow : Window
                     C(g => g.AnimeEmissiveColor, c => c.AnimeEmissiveColor), enabled, (c, v) => c.AnimeEmissiveColor = v);
                 AddObjectShaderSlider(meshIndex, "fx.shaders.metalintensity", "metalintensity", 0, 2,
                     V(g => g.MetalIntensity, c => c.MetalIntensity), "0.00", enabled, (c, v) => c.MetalIntensity = (float)v);
-                AddObjectShaderCheck(meshIndex, "fx.shaders.metalramp", "metalramp",
-                    B(g => g.UseMetalRamp, c => c.UseMetalRamp), enabled, (c, v) => c.UseMetalRamp = v);
                 AddObjectShaderCheck(meshIndex, "fx.shaders.softlight", "softlight",
                     B(g => g.SoftLight, c => c.SoftLight), enabled, (c, v) => c.SoftLight = v, true);
                 if (B(g => g.SoftLight, c => c.SoftLight))
@@ -1164,64 +1329,6 @@ public partial class MeshTexturesWindow : Window
                     B(g => g.AnimeRimUseLightColor, c => c.AnimeRimUseLightColor), enabled, (c, v) => c.AnimeRimUseLightColor = v);
                 AddObjectShaderSlider(meshIndex, "fx.shaders.animealpha", "animealpha", 0, 1,
                     V(g => g.AnimeAlphaValue, c => c.AnimeAlphaValue), "0.00", enabled, (c, v) => c.AnimeAlphaValue = (float)v);
-
-                AddObjectShaderSection("fx.shaders.section.matcap", true);
-                AddObjectShaderCheck(meshIndex, "fx.shaders.matcap.enabled", "matcap",
-                    B(g => g.MatCapEnabled, c => c.MatCapEnabled), enabled, (c, v) => c.MatCapEnabled = v, true);
-                if (B(g => g.MatCapEnabled, c => c.MatCapEnabled))
-                {
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.intensity", "matcapintensity", 0, 3,
-                        V(g => g.MatCapIntensity, c => c.MatCapIntensity), "0.00", enabled, (c, v) => c.MatCapIntensity = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.hue", "matcaphue", 0, 1,
-                        V(g => g.MatCapHue, c => c.MatCapHue), "0.00", enabled, (c, v) => c.MatCapHue = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.shadowfade", "matcapshadowfade", 0, 1,
-                        V(g => g.MatCapShadowFade, c => c.MatCapShadowFade), "0.00", enabled, (c, v) => c.MatCapShadowFade = (float)v);
-                    AddObjectShaderCheck(meshIndex, "fx.shaders.matcap.multiply", "matcapmultiply",
-                        B(g => g.MatCapMultiply, c => c.MatCapMultiply), enabled, (c, v) => c.MatCapMultiply = v);
-                    AddObjectShaderColor(meshIndex, "fx.shaders.matcap.color", "matcapcolor", RimPalette,
-                        C(g => g.MatCapColor, c => c.MatCapColor), enabled, (c, v) => c.MatCapColor = v);
-                }
-
-                AddObjectShaderSection("fx.shaders.section.halftone", true);
-                AddObjectShaderCheck(meshIndex, "fx.shaders.halftone.enabled", "halftone",
-                    B(g => g.Halftone, c => c.Halftone), enabled, (c, v) => c.Halftone = v, true);
-                if (B(g => g.Halftone, c => c.Halftone))
-                {
-                    AddObjectShaderSegment(meshIndex, "fx.shaders.halftone.type", "patterntype",
-                        new[] { (0, "fx.shaders.halftone.type.dots"), (1, "fx.shaders.halftone.type.lines"), (2, "fx.shaders.halftone.type.cross") },
-                        I(g => g.PatternType, c => c.PatternType), enabled, (c, v) => c.PatternType = v);
-                    AddObjectShaderSegment(meshIndex, "fx.shaders.halftone.apply", "patternapply",
-                        new[] { (0, "fx.shaders.halftone.apply.shadow"), (1, "fx.shaders.halftone.apply.second"), (2, "fx.shaders.halftone.apply.all") },
-                        I(g => g.PatternApply, c => c.PatternApply), enabled, (c, v) => c.PatternApply = v);
-                    AddObjectShaderSegment(meshIndex, "fx.shaders.halftone.source", "patternsource",
-                        new[] { (0, "fx.shaders.halftone.source.math"), (1, "fx.shaders.halftone.source.texture") },
-                        I(g => g.PatternSource, c => c.PatternSource), enabled, (c, v) => c.PatternSource = v);
-                    AddObjectShaderSegment(meshIndex, "fx.shaders.halftone.space", "patternspace",
-                        new[] { (0, "fx.shaders.halftone.space.surface"), (1, "fx.shaders.halftone.space.screen") },
-                        I(g => g.PatternSpace, c => c.PatternSpace), enabled, (c, v) => c.PatternSpace = v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.density", "patterndensity", 1, 256,
-                        V(g => g.PatternDensity, c => c.PatternDensity), "0", enabled, (c, v) => c.PatternDensity = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.minpx", "patternminpx", 0, 32,
-                        V(g => g.PatternMinPx, c => c.PatternMinPx), "0", enabled, (c, v) => c.PatternMinPx = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.screencells", "patternscreencells", 8, 256,
-                        V(g => g.PatternScreenCells, c => c.PatternScreenCells), "0", enabled, (c, v) => c.PatternScreenCells = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.refdistance", "patternrefdistance", 0.1, 30,
-                        V(g => g.PatternRefDistance, c => c.PatternRefDistance), "0.0", enabled, (c, v) => c.PatternRefDistance = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.distancescale", "patterndistancescale", 0, 4,
-                        V(g => g.PatternDistanceScale, c => c.PatternDistanceScale), "0.00", enabled, (c, v) => c.PatternDistanceScale = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.angle", "patternangle", 0, 360,
-                        V(g => g.PatternAngle, c => c.PatternAngle), "0", enabled, (c, v) => c.PatternAngle = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.range", "patternrange", 0, 1,
-                        V(g => g.PatternRangeStart, c => c.PatternRangeStart), "0.00", enabled, (c, v) => c.PatternRangeStart = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.rangeend", "patternrangeend", 0, 1,
-                        V(g => g.PatternRangeEnd, c => c.PatternRangeEnd), "0.00", enabled, (c, v) => c.PatternRangeEnd = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.softness", "patternsoftness", 0, 1,
-                        V(g => g.PatternSoftness, c => c.PatternSoftness), "0.00", enabled, (c, v) => c.PatternSoftness = (float)v);
-                    AddObjectShaderSlider(meshIndex, "fx.shaders.halftone.strength", "patternstrength", 0, 1,
-                        V(g => g.PatternStrength, c => c.PatternStrength), "0.00", enabled, (c, v) => c.PatternStrength = (float)v);
-                    AddObjectShaderColor(meshIndex, "fx.shaders.halftone.color", "patterncolor", OutlinePalette,
-                        C(g => g.PatternColor, c => c.PatternColor), enabled, (c, v) => c.PatternColor = v);
-                }
 
                 AddObjectShaderSection("fx.shaders.section.face", true);
                 AddObjectShaderCheck(meshIndex, "fx.shaders.face.mode", "facemode",
@@ -1238,6 +1345,26 @@ public partial class MeshTexturesWindow : Window
                         B(g => g.FlipUvFace, c => c.FlipUvFace), enabled, (c, v) => c.FlipUvFace = v);
                 }
 
+            }
+
+            // MatCap works in both Toon and Anime (stylized) shading.
+            AddObjectShaderSection("fx.shaders.section.matcap", true);
+            AddObjectShaderCheck(meshIndex, "fx.shaders.matcap.enabled", "matcap",
+                B(g => g.MatCapEnabled, c => c.MatCapEnabled), enabled, (c, v) => c.MatCapEnabled = v, true);
+            if (B(g => g.MatCapEnabled, c => c.MatCapEnabled))
+            {
+                AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.intensity", "matcapintensity", 0, 3,
+                    V(g => g.MatCapIntensity, c => c.MatCapIntensity), "0.00", enabled, (c, v) => c.MatCapIntensity = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.hue", "matcaphue", 0, 1,
+                    V(g => g.MatCapHue, c => c.MatCapHue), "0.00", enabled, (c, v) => c.MatCapHue = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.rotation", "matcaprotation", 0, 360,
+                    V(g => g.MatCapRotationDeg, c => c.MatCapRotationDeg), "0", enabled, (c, v) => c.MatCapRotationDeg = (float)v);
+                AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.shadowfade", "matcapshadowfade", 0, 1,
+                    V(g => g.MatCapShadowFade, c => c.MatCapShadowFade), "0.00", enabled, (c, v) => c.MatCapShadowFade = (float)v);
+                AddObjectShaderCheck(meshIndex, "fx.shaders.matcap.multiply", "matcapmultiply",
+                    B(g => g.MatCapMultiply, c => c.MatCapMultiply), enabled, (c, v) => c.MatCapMultiply = v);
+                AddObjectShaderColor(meshIndex, "fx.shaders.matcap.color", "matcapcolor", RimPalette,
+                    C(g => g.MatCapColor, c => c.MatCapColor), enabled, (c, v) => c.MatCapColor = v);
             }
         }
 
@@ -1444,7 +1571,10 @@ public partial class MeshTexturesWindow : Window
         var decoded = await Task.Run(() => TextureDecoder.TryDecodeFile(path, warnings, slot.LogName == "base"));
         if (decoded == null)
         {
-            nameText.Text = Loc.F("toast.map.failed", Path.GetFileName(path));
+            string reason = warnings.Count > 0 ? " — " + warnings[0] : "";
+            ErrorLog.Write($"Could not decode texture '{Path.GetFileName(path)}' (slot {slot.LogName})",
+                warnings.Count > 0 ? string.Join(Environment.NewLine, warnings) : "Unknown decode error.");
+            nameText.Text = Loc.F("toast.map.failed", Path.GetFileName(path)) + reason;
             nameText.Foreground = (Brush)FindResource("DangerBrush");
             ViewportHost.LogDiag($"mesh-tex-map-failed slot={slot.LogName} file={Path.GetFileName(path)} mesh={meshIndex} warnings={string.Join(";", warnings)}");
             return;

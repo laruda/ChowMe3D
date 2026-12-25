@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly SceneSettings _sceneSettings = new();
+    private readonly RenderBackend _renderBackend;
     private readonly ViewportHost _viewportA;
     private readonly ViewportHost _viewportB;
 
@@ -77,10 +79,14 @@ public partial class MainWindow : Window
     private bool _loop = true;
     private float _fovDeg = 36f;
     private bool _syncCamera;
+    private bool _syncAnim;
     private bool _syncingCamera;
     private string _measureUnit = "cm";
     private EffectsWindow? _effectsWindow;
     private MeshTexturesWindow? _meshTexturesWindow;
+    private DispatcherTimer? _perfTimer;
+    private readonly ModelHistory _modelHistory = new();
+    private readonly bool _uiTestMode = Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--ui-test", StringComparison.OrdinalIgnoreCase));
     private bool _shaderTweaksExpanded;
     private readonly Dictionary<string, bool> _collapsedShaderGroups = new();
     private CollapsibleSection? _activeShaderGroup;
@@ -99,6 +105,7 @@ public partial class MainWindow : Window
     private bool _folderDragging;
     private string? _folderDragPath;
     private TreeViewItem? _folderDragItem;
+    private string _hierarchyFilter = "";
     private Point _folderDragStart;
     private readonly HashSet<string> _folderExpandedPaths = new(StringComparer.OrdinalIgnoreCase);
 
@@ -157,14 +164,16 @@ public partial class MainWindow : Window
 
         Shortcuts.Load(_settings);
         _syncCamera = _settings.SyncCamera;
+        _syncAnim = _settings.SyncAnim;
         _measureUnit = _settings.MeasureUnit == "ft" ? "ft" : "cm";
 
         _sceneSettings.ApplyPreset(_settings.LightPreset);
         _sceneSettings.ShowGrid = _settings.ShowGrid;
-        _sceneSettings.Shadows = _settings.Shadows;
+        _sceneSettings.Shadows = ProfileShadows(_settings);
         _sceneSettings.InvertCamera = _settings.InvertCamera;
         _sceneSettings.ShowViewGizmo = _settings.ShowViewGizmo;
         _sceneSettings.ShowRuler = _settings.ShowRuler;
+        _sceneSettings.TessellationLevel = ProfileTessellation(_settings);
         // Always start in PBR when the program opens; a shading change applies only to the current session.
         _sceneSettings.Shading = "pbr";
         _settings.Shading = "pbr";
@@ -175,24 +184,47 @@ public partial class MainWindow : Window
         ThemeManager.Apply(_settings.Theme);
         _sceneSettings.DoubleSided = _settings.DoubleSided;
         _sceneSettings.AnimationFpsCap = Math.Clamp(_settings.AnimationFpsCap, 1, 240);
+        _sceneSettings.FlySpeed = (float)Math.Clamp(_settings.FlySpeed, 0.1, 5.0);
+        _sceneSettings.FlyFastMultiplier = (float)Math.Clamp(_settings.FlyFastMultiplier, 1.0, 10.0);
+        _sceneSettings.FlyLookSensitivity = (float)Math.Clamp(_settings.FlyLookSensitivity, 0.1, 2.0);
+        _sceneSettings.FlyInvertY = _settings.FlyInvertY;
+        _sceneSettings.FlySmoothing = _settings.FlySmoothing;
+        _sceneSettings.TextureCompression = ProfileCompression(_settings);
+        _sceneSettings.CompressTexturesBc7 = _sceneSettings.TextureCompression != "rgba";
+        ApplyOnionSettings();
         if (_settings.EnginePreset != "none") _sceneSettings.ApplyEnginePreset(_settings.EnginePreset);
 
         InitializeComponent();
         WireSceneNumericFields();
+        OnionTimelineMarks.SizeChanged += (_, _) => UpdatePlaybackUi();
+        _perfTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _perfTimer.Tick += (_, _) => UpdatePerformanceText();
+        UpdatePerformanceOverlay();
+        if (_uiTestMode)
+        {
+            ShowInTaskbar = false;
+            WindowState = WindowState.Minimized;
+            Opacity = 0;
+            var uiTestTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            uiTestTimer.Tick += async (_, _) => { uiTestTimer.Stop(); await RunUiAutomationTestsAsync(); };
+            uiTestTimer.Start();
+        }
 
         // Never open larger than the desktop work area (screen minus taskbar).
         var workArea = SystemParameters.WorkArea;
         Width = Math.Min(Math.Max(MinWidth, _settings.WindowWidth), Math.Max(MinWidth, workArea.Width));
         Height = Math.Min(Math.Max(MinHeight, _settings.WindowHeight), Math.Max(MinHeight, workArea.Height));
-        if (_settings.WindowMaximized) WindowState = WindowState.Maximized;
+        if (!_uiTestMode && _settings.WindowMaximized) WindowState = WindowState.Maximized;
         SourceInitialized += OnWindowSourceInitialized;
 
-        _viewportA = new ViewportHost(_sceneSettings);
-        _viewportB = new ViewportHost(_sceneSettings);
+        _renderBackend = RenderBackendExtensions.Parse(_settings.RenderBackend);
+        _viewportA = new ViewportHost(_sceneSettings, _renderBackend);
+        _viewportB = new ViewportHost(_sceneSettings, _renderBackend);
         HostA.Children.Add(_viewportA);
         HostB.Children.Add(_viewportB);
         WireViewport(_viewportA, 0);
         WireViewport(_viewportB, 1);
+        UpdatePerformanceOverlay();
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
@@ -274,10 +306,11 @@ public partial class MainWindow : Window
         };
         vp.InitializationFailed += (_, message) =>
         {
+            ErrorLog.Write($"Viewport initialization failed ({_renderBackend})", message);
             if (_scenes[slot] == null)
             {
                 _loading[slot] = false;
-                _error[slot] = Loc.F("error.viewport", message);
+                _error[slot] = Loc.F("error.viewport", _renderBackend == RenderBackend.Vulkan ? "Vulkan" : "Direct3D 11", message);
                 UpdateSlotOverlay(slot);
             }
             ShowToast(Loc.F("toast.failed", message));
@@ -287,6 +320,7 @@ public partial class MainWindow : Window
     private void OnViewportCameraMoved(ViewportHost source)
     {
         if (OrthoToggle != null) OrthoToggle.IsChecked = CurrentViewport.IsOrthographic;
+        if (FlyToggle != null) FlyToggle.IsChecked = CurrentViewport.IsFlyMode;
         if (!_compareMode || !_syncCamera || _syncingCamera) return;
         var other = ReferenceEquals(source, _viewportA) ? _viewportB : _viewportA;
         if (!other.HasScene) return;
@@ -314,6 +348,7 @@ public partial class MainWindow : Window
     {
         bool spanish = Loc.Language == Loc.Spanish;
         _meshTexturesWindow?.RefreshLanguage();
+        void SetTip(DependencyObject el, string key) => ToolTipService.SetToolTip(el, Loc.T(key));
 
         // Title bar / sidebar
         TitleBar.ToolTip = null;
@@ -329,6 +364,7 @@ public partial class MainWindow : Window
         OpenButtonText.Text = Loc.T("sidebar.open");
         OpenSubText.Text = Loc.T("sidebar.open.sub");
         AboutButtonText.Text = Loc.T("sidebar.about");
+        ErrorLogButtonText.Text = Loc.T("sidebar.errorlog");
         ToolTipService.SetToolTip(RecentButton, Loc.T("sidebar.recent.files.tip"));
         UpdateRecentButtonText();
 
@@ -349,10 +385,13 @@ public partial class MainWindow : Window
         WireText.Text = Loc.T("tb.wire");
         ShadowText.Text = Loc.T("tb.shadows");
         OrthoText.Text = Loc.T("tb.ortho");
+        FlyText.Text = Loc.T("tb.fly");
         MeasureText.Text = Loc.T("tb.measure");
         MeasureClearText.Text = Loc.T("tb.measure.clear");
         FaceOrientationText.Text = Loc.T("tb.face");
         ToolTipService.SetToolTip(FaceOrientationToggle, Loc.T("tb.face.tip"));
+        ExportCompareText.Text = Loc.T("tb.exportab");
+        ToolTipService.SetToolTip(ExportCompareButton, Loc.T("tb.exportab.tip"));
         ScreenshotText.Text = Loc.T("tb.screenshot");
         PresentText.Text = Loc.T("tb.present");
         StatsButtonText.Text = Loc.T("tb.stats");
@@ -365,6 +404,7 @@ public partial class MainWindow : Window
         ToolTipService.SetToolTip(WireToggle, Loc.T("tb.wire.tip"));
         ToolTipService.SetToolTip(ShadowToggle, Loc.T("tb.shadows.tip"));
         ToolTipService.SetToolTip(OrthoToggle, Loc.T("tb.ortho.tip"));
+        ToolTipService.SetToolTip(FlyToggle, Loc.T("tb.fly.tip"));
         ToolTipService.SetToolTip(MeasureToggle, Loc.T("tb.measure.tip"));
         ToolTipService.SetToolTip(MeasureClearButton, Loc.T("tb.measure.clear"));
         ToolTipService.SetToolTip(ScreenshotButton, Loc.T("tb.screenshot.tip"));
@@ -373,6 +413,14 @@ public partial class MainWindow : Window
         ToolTipService.SetToolTip(SettingsButton, Loc.T("tb.settings.tip"));
         SyncCameraText.Text = Loc.T("tb.sync");
         ToolTipService.SetToolTip(SyncCameraToggle, Loc.T("tb.sync.tip"));
+        SyncAnimText.Text = Loc.T("tb.syncanim");
+        ToolTipService.SetToolTip(SyncAnimToggle, Loc.T("tb.syncanim.tip"));
+        OnionFramesLabel.Text = Loc.T("settings.onion.frames");
+        OnionUnitLabel.Text = Loc.T("settings.onion.offset.unit");
+        OnionUnitFramesText.Text = Loc.T("settings.onion.unit.frames");
+        OnionUnitSecondsText.Text = Loc.T("settings.onion.unit.seconds");
+        OnionSpacingFramesLabel.Text = Loc.T("settings.onion.offset");
+        OnionSpacingSecondsLabel.Text = Loc.T("settings.onion.offsetSeconds");
         UpdateMeasureUnitUi();
         UpdateSyncCameraUi();
 
@@ -397,6 +445,10 @@ public partial class MainWindow : Window
         PresetSunsetText.Text = Loc.T("insp.scene.preset.sunset");
         PresetOceanText.Text = Loc.T("insp.scene.preset.ocean");
         PresetNightText.Text = Loc.T("insp.scene.preset.night");
+        SetTip(PresetStudio, "insp.scene.preset.studio.tip");
+        SetTip(PresetSunset, "insp.scene.preset.sunset.tip");
+        SetTip(PresetOcean, "insp.scene.preset.ocean.tip");
+        SetTip(PresetNight, "insp.scene.preset.night.tip");
         LightsHeaderText.Text = Loc.T("insp.scene.lights");
         ToolTipService.SetToolTip(LightsHeaderButton, Loc.T("insp.scene.lights.toggle"));
         ToolTipService.SetToolTip(ResetLightsButton, Loc.T("insp.scene.reset.lights"));
@@ -412,6 +464,31 @@ public partial class MainWindow : Window
         RimLightLabel.Text = Loc.T("insp.scene.rim");
         RimIntensityLabel.Text = Loc.T("insp.scene.intensity");
         RimColorLabel.Text = Loc.T("insp.scene.color");
+        // Tooltips for every light control in the Scene tab.
+        SetTip(KeyLightLabel, "insp.scene.key.tip");
+        SetTip(KeyIntensityLabel, "insp.scene.intensity.tip");
+        SetTip(KeyIntensitySlider, "insp.scene.intensity.tip");
+        SetTip(KeyIntensityValue, "insp.scene.intensity.tip");
+        SetTip(KeyAzimuthLabel, "insp.scene.azimuth.tip");
+        SetTip(KeyAzimuthSlider, "insp.scene.azimuth.tip");
+        SetTip(KeyAzimuthValue, "insp.scene.azimuth.tip");
+        SetTip(KeyElevationLabel, "insp.scene.elevation.tip");
+        SetTip(KeyElevationSlider, "insp.scene.elevation.tip");
+        SetTip(KeyElevationValue, "insp.scene.elevation.tip");
+        SetTip(KeyColorLabel, "insp.scene.color.tip");
+        SetTip(KeySwatches, "insp.scene.color.tip");
+        SetTip(FillLightLabel, "insp.scene.fill.tip");
+        SetTip(FillIntensityLabel, "insp.scene.intensity.tip");
+        SetTip(FillIntensitySlider, "insp.scene.intensity.tip");
+        SetTip(FillIntensityValue, "insp.scene.intensity.tip");
+        SetTip(FillColorLabel, "insp.scene.color.tip");
+        SetTip(FillSwatches, "insp.scene.color.tip");
+        SetTip(RimLightLabel, "insp.scene.rim.tip");
+        SetTip(RimIntensityLabel, "insp.scene.intensity.tip");
+        SetTip(RimIntensitySlider, "insp.scene.intensity.tip");
+        SetTip(RimIntensityValue, "insp.scene.intensity.tip");
+        SetTip(RimColorLabel, "insp.scene.color.tip");
+        SetTip(RimSwatches, "insp.scene.color.tip");
         EnvironmentHeaderText.Text = Loc.T("insp.scene.environment");
         ToolTipService.SetToolTip(EnvironmentHeaderButton, Loc.T("insp.scene.environment.toggle"));
         ToolTipService.SetToolTip(EnvironmentCard, Loc.T("insp.scene.envmap.drop.tip"));
@@ -424,11 +501,38 @@ public partial class MainWindow : Window
         BgTopLabel.Text = Loc.T("insp.scene.bgtop");
         BgBottomLabel.Text = Loc.T("insp.scene.bgbottom");
         LightTipText.Text = Loc.T("insp.scene.tip");
+        SetTip(AmbientLabel, "insp.scene.ambient.tip");
+        SetTip(AmbientSlider, "insp.scene.ambient.tip");
+        SetTip(AmbientValue, "insp.scene.ambient.tip");
+        SetTip(ReflectionsLabel, "insp.scene.reflections.tip");
+        SetTip(EnvSlider, "insp.scene.reflections.tip");
+        SetTip(EnvValue, "insp.scene.reflections.tip");
+        SetTip(EnvRotationLabel, "insp.scene.envmap.rotation.tip");
+        SetTip(EnvRotationSlider, "insp.scene.envmap.rotation.tip");
+        SetTip(EnvRotationValue, "insp.scene.envmap.rotation.tip");
+        SetTip(EnvBackgroundLabel, "insp.scene.envmap.background.tip");
+        SetTip(EnvBackgroundSlider, "insp.scene.envmap.background.tip");
+        SetTip(EnvBackgroundValue, "insp.scene.envmap.background.tip");
+        SetTip(EnvLoadButton, "insp.scene.envmap.load.tip");
+        SetTip(FovLabel, "insp.scene.fov.tip");
+        SetTip(FovSlider, "insp.scene.fov.tip");
+        SetTip(FovValue, "insp.scene.fov.tip");
+        SetTip(SkyColorLabel, "insp.scene.sky.tip");
+        SetTip(SkySwatches, "insp.scene.sky.tip");
+        SetTip(GroundColorLabel, "insp.scene.ground.tip");
+        SetTip(GroundSwatches, "insp.scene.ground.tip");
+        SetTip(BgTopLabel, "insp.scene.bgtop.tip");
+        SetTip(BgTopSwatches, "insp.scene.bgtop.tip");
+        SetTip(BgBottomLabel, "insp.scene.bgbottom.tip");
+        SetTip(BgBottomSwatches, "insp.scene.bgbottom.tip");
         SyncSceneSectionsUi();
         EnginePresetsHeader.Text = Loc.T("insp.scene.engine");
         PresetUnityText.Text = Loc.T("insp.scene.engine.unity");
         PresetUnrealText.Text = Loc.T("insp.scene.engine.unreal");
         PresetGodotText.Text = Loc.T("insp.scene.engine.godot");
+        SetTip(PresetUnity, "insp.scene.engine.unity.tip");
+        SetTip(PresetUnreal, "insp.scene.engine.unreal.tip");
+        SetTip(PresetGodot, "insp.scene.engine.godot.tip");
         ModelShadingHeaderText.Text = Loc.T("insp.model.shading");
         ModelShadingPbrText.Text = Loc.T("insp.scene.shading.pbr");
         ModelShadingToonText.Text = Loc.T("insp.scene.shading.toon");
@@ -449,6 +553,8 @@ public partial class MainWindow : Window
         EnvRotationLabel.Text = Loc.T("insp.scene.envmap.rotation");
         EnvBackgroundLabel.Text = Loc.T("insp.scene.envmap.background");
         ToolTipService.SetToolTip(EnvBackgroundSlider, Loc.T("insp.scene.envmap.background.tip"));
+        UseEnvText.Text = Loc.T("insp.scene.envmap.use");
+        ToolTipService.SetToolTip(UseEnvCheck, Loc.T("insp.scene.envmap.use.tip"));
         UpdateEnvUi();
 
         AnimationHeaderText.Text = Loc.T("insp.model.animation");
@@ -555,17 +661,25 @@ public partial class MainWindow : Window
         if (TitleFileText == null) return;
         string? a = _scenes[0]?.FileName;
         string? b = _scenes[1]?.FileName;
+        string? pa = _scenePaths[0] ?? _scenes[0]?.FilePath;
+        string? pb = _scenePaths[1] ?? _scenes[1]?.FilePath;
         if (_compareMode)
         {
             string ta = a ?? "…";
             string tb = b ?? "…";
             Title = a != null && b != null ? Loc.F("title.compare", a, b) : a != null ? Loc.F("title.compareB", a) : Loc.T("title.untitled");
-            TitleFileText.Text = $"A · {ta}    B · {tb}";
+            string pathA = string.IsNullOrWhiteSpace(pa) ? ta : pa!;
+            string pathB = string.IsNullOrWhiteSpace(pb) ? tb : pb!;
+            TitleFileText.Text = $"A · {pathA}    B · {pathB}";
+            ToolTipService.SetToolTip(TitleFileText, $"A · {pathA}\nB · {pathB}");
         }
         else
         {
             Title = a != null ? Loc.F("title.file", a) : Loc.T("title.untitled");
-            TitleFileText.Text = a ?? Loc.T("app.tagline");
+            // Show the full path so two versions of the same model in different folders cannot be confused.
+            string path = string.IsNullOrWhiteSpace(pa) ? (a ?? "") : pa!;
+            TitleFileText.Text = path.Length > 0 ? path : Loc.T("app.tagline");
+            ToolTipService.SetToolTip(TitleFileText, path.Length > 0 ? path : null);
         }
     }
 
@@ -585,7 +699,29 @@ public partial class MainWindow : Window
             SyncCameraToggle.Visibility = _compareMode ? Visibility.Visible : Visibility.Collapsed;
             UpdateSyncCameraUi();
         }
+        if (SyncAnimToggle != null)
+        {
+            SyncAnimToggle.Visibility = _compareMode ? Visibility.Visible : Visibility.Collapsed;
+            UpdateSyncAnimUi();
+        }
+        if (ExportCompareButton != null)
+            ExportCompareButton.Visibility = _compareMode && _scenes[0] != null && _scenes[1] != null ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private static bool ProfileShadows(AppSettings s) => s.QualityProfile switch { "fast" => false, "custom" => s.CustomShadows, _ => true };
+    private static int ProfileTessellation(AppSettings s) => s.QualityProfile switch
+    {
+        "fast" => 1,
+        "balanced" => 2,
+        "custom" => Math.Clamp(s.CustomTessellation, 1, 6),
+        _ => 4
+    };
+    private static string ProfileCompression(AppSettings s) => s.QualityProfile switch
+    {
+        "fast" or "balanced" => "bc7",
+        "custom" => s.CustomTextureCompression is "bc7" or "bc7hq" ? s.CustomTextureCompression : "rgba",
+        _ => "rgba"
+    };
 
     private void UpdateHeader(int slot)
     {
@@ -598,6 +734,7 @@ public partial class MainWindow : Window
         {
             HeaderFileA.Text = scene?.FileName ?? "";
             HeaderFormatA.Text = scene != null ? scene.FormatName : "";
+            ToolTipService.SetToolTip(HeaderFileA, scene?.FilePath);
             ChangeAButton.Visibility = scene != null ? Visibility.Visible : Visibility.Collapsed;
             CloseAButton.Visibility = _compareMode && scene != null ? Visibility.Visible : Visibility.Collapsed;
             HeaderFileA.Foreground = active ? textBrush : (_compareMode ? dimBrush : textBrush);
@@ -608,6 +745,7 @@ public partial class MainWindow : Window
         {
             HeaderFileB.Text = scene?.FileName ?? "";
             HeaderFormatB.Text = scene != null ? scene.FormatName : "";
+            ToolTipService.SetToolTip(HeaderFileB, scene?.FilePath);
             ChangeBButton.Visibility = scene != null ? Visibility.Visible : Visibility.Collapsed;
             HeaderFileB.Foreground = active ? textBrush : dimBrush;
             HeaderFileB.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
@@ -814,12 +952,17 @@ public partial class MainWindow : Window
                 throw new ModelLoadException(Loc.F("error.unsupported", Path.GetExtension(path)));
 
             var scene = await Task.Run(() => ModelLoader.Load(path));
+            foreach (var warning in scene.Warnings)
+                ErrorLog.Write($"Warning loading model '{Path.GetFileName(path)}'", warning);
             _loading[slot] = false;
             AssignScene(slot, scene, path);
+            if (scene.Warnings.Count > 0)
+                ShowToast(Loc.F("toast.warnings", scene.Warnings.Count));
             return true;
         }
         catch (Exception ex)
         {
+            ErrorLog.Write($"Could not load model '{path}'", ex);
             _loading[slot] = false;
             string message = ex.Message;
             if (!hadScene)
@@ -844,13 +987,32 @@ public partial class MainWindow : Window
     private void AssignScene(int slot, ModelScene scene, string path)
     {
         CloseMeshTexturesWindow();
+        if (_scenes[slot] != null && !ReferenceEquals(_scenes[slot], scene))
+        {
+            ModelPresetStore.Save(_scenes[slot]);
+            OnionProfileStore.Save(_scenes[slot], SnapshotOnionSettings());
+        }
         _scenes[slot] = scene;
         _scenePaths[slot] = path;
         _error[slot] = null;
+        bool presetLoaded = ModelPresetStore.Load(scene);
+        var onionProfile = OnionProfileStore.Load(scene);
+        if (onionProfile != null)
+        {
+            ApplyOnionProfileToSettings(onionProfile);
+            ApplyOnionSettings();
+            if (OnionSkinCheck != null) OnionSkinCheck.IsChecked = _settings.OnionSkinEnabled;
+        }
 
         var vp = slot == 0 ? _viewportA : _viewportB;
         vp.SetScene(scene);
-        ViewportHost.LogDiag($"assigned slot={slot} file={scene.FileName}");
+        if (presetLoaded)
+        {
+            vp.RefreshCustomMaps();
+            vp.RefreshMapScales();
+            vp.RefreshObjectShaders();
+        }
+        ViewportHost.LogDiag($"assigned slot={slot} file={scene.FileName} preset={(presetLoaded ? "loaded" : "none")}");
         vp.Loop = _loop;
         vp.PlaybackSpeed = _playbackSpeeds[slot];
 
@@ -872,6 +1034,8 @@ public partial class MainWindow : Window
         UpdateTitle();
         UpdateStatus();
         RefreshInspector();
+        _modelHistory.Reset(scene);
+        UpdateCompareUi();
         UpdateUiTimerState();
     }
 
@@ -1511,6 +1675,48 @@ public partial class MainWindow : Window
         SyncCameraToggle.IsChecked = _syncCamera;
     }
 
+    private void OnSyncAnimToggleClick(object sender, RoutedEventArgs e)
+    {
+        _syncAnim = SyncAnimToggle.IsChecked == true;
+        _settings.SyncAnim = _syncAnim;
+        if (_syncAnim && _compareMode && _viewportA.HasScene && _viewportB.HasScene)
+        {
+            var vp = CurrentViewport;
+            var other = ReferenceEquals(vp, _viewportA) ? _viewportB : _viewportA;
+            int otherSlot = ReferenceEquals(vp, _viewportA) ? 1 : 0;
+            int otherIdx = _selectedAnim[otherSlot];
+            var otherScene = _scenes[otherSlot];
+            if (otherScene != null && otherIdx >= 0 && otherIdx < otherScene.Animations.Count && otherScene.Animations[otherIdx].Playable)
+            {
+                other.PauseAnimation();
+                other.SetAnimationTime(vp.AnimationTime);
+                other.PlaybackSpeed = _playbackSpeeds[otherSlot];
+            }
+        }
+        UpdateSyncAnimUi();
+        UpdatePlaybackUi();
+        UpdateUiTimerState();
+        ViewportHost.LogDiag($"sync-anim={(_syncAnim ? "on" : "off")}");
+    }
+
+    private void UpdateSyncAnimUi()
+    {
+        if (SyncAnimToggle == null) return;
+        SyncAnimToggle.IsChecked = _syncAnim;
+    }
+
+    private void SyncOtherPlaybackTime(double time)
+    {
+        if (!_compareMode || !_syncAnim) return;
+        var vp = CurrentViewport;
+        var other = ReferenceEquals(vp, _viewportA) ? _viewportB : _viewportA;
+        int otherSlot = ReferenceEquals(vp, _viewportA) ? 1 : 0;
+        var otherScene = _scenes[otherSlot];
+        int otherIdx = _selectedAnim[otherSlot];
+        if (!other.HasScene || otherScene == null || otherIdx < 0 || otherIdx >= otherScene.Animations.Count || !otherScene.Animations[otherIdx].Playable) return;
+        other.SetAnimationTime(time);
+    }
+
     private void UpdateMeasureUnitUi() => UpdateStatusHint();
 
     private string FormatDistance(float units)
@@ -1566,9 +1772,31 @@ public partial class MainWindow : Window
     private void OnOrthoToggleClick(object sender, RoutedEventArgs e)
     {
         bool ortho = OrthoToggle.IsChecked == true;
+        if (ortho && (FlyToggle.IsChecked == true || CurrentViewport.IsFlyMode))
+        {
+            FlyToggle.IsChecked = false;
+            _viewportA.SetFlyMode(false);
+            _viewportB.SetFlyMode(false);
+        }
         _viewportA.SetOrthographic(ortho);
         _viewportB.SetOrthographic(ortho);
     }
+
+    private void OnFlyToggleClick(object sender, RoutedEventArgs e)
+    {
+        bool fly = FlyToggle.IsChecked == true;
+        if (fly && OrthoToggle.IsChecked == true)
+        {
+            OrthoToggle.IsChecked = false;
+            OnOrthoToggleClick(OrthoToggle, new RoutedEventArgs());
+        }
+        _viewportA.SetFlyMode(fly);
+        _viewportB.SetFlyMode(fly);
+        ViewportHost.LogDiag($"fly-mode={(fly ? "on" : "off")}");
+    }
+
+    private static bool IsFlyInputKey(Key key) => key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E
+        or Key.Up or Key.Down or Key.Left or Key.Right;
 
     private void OnViewsAClick(object sender, RoutedEventArgs e) => ShowViewsMenu(ViewsAButton, 0);
     private void OnViewsBClick(object sender, RoutedEventArgs e) => ShowViewsMenu(ViewsBButton, 1);
@@ -1749,6 +1977,85 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------------ Screenshot
 
+    private void OnExportCompareClick(object sender, RoutedEventArgs e)
+    {
+        if (!_compareMode || !_viewportA.HasScene || !_viewportB.HasScene)
+        {
+            ShowToast(Loc.T("status.noScene"));
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DefaultScreenshotDirectory);
+            string baseName = Path.GetFileNameWithoutExtension(CurrentScene?.FileName ?? "comparison");
+            var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("dlg.saveab.title"),
+                Filter = Loc.T("dlg.pngFilter"),
+                DefaultExt = ".png",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"{baseName}_AB_{DateTime.Now:yyyyMMdd_HHmmss}.png",
+                InitialDirectory = AppSettings.DefaultScreenshotDirectory
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) path += ".png";
+            ExportCompareToFile(path);
+            ShowToast(Loc.F("toast.exportab", path));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.F("toast.exportab.fail", ex.Message));
+        }
+    }
+
+    /// <summary>Renders both compare viewports and saves them side by side as one PNG.</summary>
+    private void ExportCompareToFile(string path)
+    {
+        string tmpA = Path.Combine(Path.GetTempPath(), "chowme_ab_a.png");
+        string tmpB = Path.Combine(Path.GetTempPath(), "chowme_ab_b.png");
+        try
+        {
+            _viewportA.SaveScreenshot(tmpA);
+            _viewportB.SaveScreenshot(tmpB);
+            using var a = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(tmpA);
+            using var b = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(tmpB);
+            int gap = 6;
+            int width = a.Width + b.Width + gap;
+            int height = Math.Max(a.Height, b.Height);
+            var pixels = new byte[width * height * 4];
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                pixels[i] = 28; pixels[i + 1] = 22; pixels[i + 2] = 20; pixels[i + 3] = 255; // BGRA background
+            }
+            void Blit(SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32> src, int offsetX)
+            {
+                int offsetY = (height - src.Height) / 2;
+                for (int y = 0; y < src.Height; y++)
+                {
+                    for (int x = 0; x < src.Width; x++)
+                    {
+                        var p = src[x, y];
+                        int idx = ((y + offsetY) * width + x + offsetX) * 4;
+                        pixels[idx] = p.B; pixels[idx + 1] = p.G; pixels[idx + 2] = p.R; pixels[idx + 3] = p.A;
+                    }
+                }
+            }
+            Blit(a, 0);
+            Blit(b, a.Width + gap);
+            var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var stream = File.Create(path)) encoder.Save(stream);
+        }
+        finally
+        {
+            try { if (File.Exists(tmpA)) File.Delete(tmpA); } catch { /* best effort */ }
+            try { if (File.Exists(tmpB)) File.Delete(tmpB); } catch { /* best effort */ }
+        }
+    }
+
     private void OnScreenshotClick(object sender, RoutedEventArgs e) => SaveScreenshotInteractive();
 
     private void SaveScreenshotInteractive()
@@ -1814,6 +2121,8 @@ public partial class MainWindow : Window
     {
         if (Keyboard.FocusedElement is TextBoxBase) return;
         if (e.Key == Key.Space && Keyboard.FocusedElement is ButtonBase or ListBoxItem or TreeViewItem) return;
+        // Movement keys belong to the fly camera while it is active.
+        if (IsFlyInputKey(e.Key) && Keyboard.Modifiers == ModifierKeys.None && (CurrentViewport.IsFlyMode || _viewportB.IsFlyMode)) return;
         if ((e.Key == Key.Left || e.Key == Key.Right) && Keyboard.Modifiers == ModifierKeys.None)
         {
             if (HandleAnimationArrow(e.Key == Key.Right ? 1 : -1)) { e.Handled = true; return; }
@@ -1829,6 +2138,7 @@ public partial class MainWindow : Window
             if (MeasureToggle.IsChecked == true) { MeasureToggle.IsChecked = false; OnMeasureToggleClick(MeasureToggle, new RoutedEventArgs()); return true; }
             return false;
         }
+        if (IsFlyInputKey(key) && mods == ModifierKeys.None && (CurrentViewport.IsFlyMode || _viewportB.IsFlyMode)) return false;
         if (!Shortcuts.TryMatch(key, mods, out string action)) return false;
         return ExecuteShortcutAction(action);
     }
@@ -1850,6 +2160,11 @@ public partial class MainWindow : Window
                 if (_presentation) return false;
                 OrthoToggle.IsChecked = !(OrthoToggle.IsChecked == true);
                 OnOrthoToggleClick(OrthoToggle, new RoutedEventArgs());
+                return true;
+            case "view.fly":
+                if (_presentation) return false;
+                FlyToggle.IsChecked = !(FlyToggle.IsChecked == true);
+                OnFlyToggleClick(FlyToggle, new RoutedEventArgs());
                 return true;
             case "tools.grid":
                 if (_presentation) return false;
@@ -1881,6 +2196,12 @@ public partial class MainWindow : Window
                 return true;
             case "anim.playPause":
                 TogglePlayPause();
+                return true;
+            case "edit.undo":
+                UndoModelEdit();
+                return true;
+            case "edit.redo":
+                RedoModelEdit();
                 return true;
             case "compare.toggle":
                 if (_presentation) return false;
@@ -2022,6 +2343,13 @@ public partial class MainWindow : Window
         ViewportHost.LogDiag("lights-reset");
     }
 
+    private void OnUseEnvClick(object sender, RoutedEventArgs e)
+    {
+        _sceneSettings.UseEnvironment = UseEnvCheck.IsChecked == true;
+        MarkDirtyAll();
+        ViewportHost.LogDiag($"hdri-use={_sceneSettings.UseEnvironment}");
+    }
+
     private void OnResetEnvironmentClick(object sender, RoutedEventArgs e)
     {
         _sceneSettings.ResetEnvironment();
@@ -2104,6 +2432,28 @@ public partial class MainWindow : Window
         {
             AddShaderSection("fx.shaders.section.pbr");
             AddShaderSlider("specular", "fx.shaders.specular", 0, 2, s.SpecularScale, "0.00", v => s.SpecularScale = (float)v);
+            AddShaderSlider("emissive", "fx.shaders.emissive", 0, 8, s.EmissiveBoost, "0.00", v => s.EmissiveBoost = (float)v);
+            AddShaderCheck("parallax", "fx.shaders.parallax.enabled", s.ParallaxEnabled, v =>
+            {
+                s.ParallaxEnabled = v;
+                if (v) s.TessellationEnabled = false;
+            }, true);
+            if (s.ParallaxEnabled)
+            {
+                AddShaderSlider("parallaxdepth", "fx.shaders.parallax.depth", 0, 0.3, s.ParallaxDepth, "0.00", v => s.ParallaxDepth = (float)v);
+                AddShaderSlider("parallaxminlayers", "fx.shaders.parallax.minlayers", 1, 64, s.ParallaxMinLayers, "0", v => s.ParallaxMinLayers = (float)v);
+                AddShaderSlider("parallaxmaxlayers", "fx.shaders.parallax.maxlayers", 1, 128, s.ParallaxMaxLayers, "0", v => s.ParallaxMaxLayers = (float)v);
+            }
+            AddShaderCheck("tessellation", "fx.shaders.tessellation.enabled", s.TessellationEnabled, v =>
+            {
+                s.TessellationEnabled = v;
+                if (v) s.ParallaxEnabled = false;
+            }, true);
+            if (s.TessellationEnabled)
+            {
+                AddShaderSlider("tesslevel", "fx.shaders.tessellation.level", 1, 6, s.TessellationLevel, "0", v => s.TessellationLevel = (int)Math.Round(v));
+                AddShaderSlider("tessheight", "fx.shaders.tessellation.height", 0, 0.5, s.TessellationHeight, "0.00", v => s.TessellationHeight = (float)v);
+            }
         }
         else
         {
@@ -2123,7 +2473,7 @@ public partial class MainWindow : Window
                 AddShaderSlider("highlightsharp", "fx.shaders.highlightsharp", 2, 128, s.ToonHighlightSharpness, "0", v => s.ToonHighlightSharpness = (float)v);
                 AddShaderColorRow("highlightcolor", "fx.shaders.highlightcolor", HighlightPalette, () => s.ToonHighlightColor, v => s.ToonHighlightColor = v);
             }
-            AddShaderSlider("emissive", "fx.shaders.emissive", 0, 4, s.EmissiveBoost, "0.00", v => s.EmissiveBoost = (float)v);
+            AddShaderSlider("emissive", "fx.shaders.emissive", 0, 8, s.EmissiveBoost, "0.00", v => s.EmissiveBoost = (float)v);
             AddShaderColorRow("shadecolor", "fx.shaders.shadecolor", ShadePalette, () => s.ToonShadeColor, v => s.ToonShadeColor = v);
             if (anime)
             {
@@ -2159,33 +2509,11 @@ public partial class MainWindow : Window
                 AddShaderSlider("animeemissive", "fx.shaders.animeemissive", 0, 4, s.AnimeEmissiveIntensity, "0.00", v => s.AnimeEmissiveIntensity = (float)v);
                 AddShaderColorRow("animeemissivecolor", "fx.shaders.animeemissive.color", HighlightPalette, () => s.AnimeEmissiveColor, v => s.AnimeEmissiveColor = v);
                 AddShaderSlider("metalintensity", "fx.shaders.metalintensity", 0, 2, s.MetalIntensity, "0.00", v => s.MetalIntensity = (float)v);
-                AddShaderCheck("metalramp", "fx.shaders.metalramp", s.UseMetalRamp, v => s.UseMetalRamp = v);
                 AddShaderCheck("softlight", "fx.shaders.softlight", s.SoftLight, v => s.SoftLight = v, true);
                 if (s.SoftLight)
                     AddShaderSlider("softlighthighlight", "fx.shaders.softlight.highlight", 0, 1, s.SoftLightHighlight, "0.00", v => s.SoftLightHighlight = (float)v);
                 AddShaderCheck("rimlightcolor", "fx.shaders.rimlightcolor", s.AnimeRimUseLightColor, v => s.AnimeRimUseLightColor = v);
                 AddShaderSlider("animealpha", "fx.shaders.animealpha", 0, 1, s.AnimeAlphaValue, "0.00", v => s.AnimeAlphaValue = (float)v);
-
-                AddShaderSection("fx.shaders.section.matcap", true);
-                AddShaderCheck("matcap", "fx.shaders.matcap.enabled", s.MatCapEnabled, v => s.MatCapEnabled = v, true);
-                if (s.MatCapEnabled)
-                {
-                    AddShaderSlider("matcapintensity", "fx.shaders.matcap.intensity", 0, 3, s.MatCapIntensity, "0.00", v => s.MatCapIntensity = (float)v);
-                    AddShaderSlider("matcaphue", "fx.shaders.matcap.hue", 0, 1, s.MatCapHue, "0.00", v => s.MatCapHue = (float)v);
-                    AddShaderSlider("matcapshadowfade", "fx.shaders.matcap.shadowfade", 0, 1, s.MatCapShadowFade, "0.00", v => s.MatCapShadowFade = (float)v);
-                    AddShaderCheck("matcapmultiply", "fx.shaders.matcap.multiply", s.MatCapMultiply, v => s.MatCapMultiply = v);
-                    AddShaderColorRow("matcapcolor", "fx.shaders.matcap.color", RimPalette, () => s.MatCapColor, v => s.MatCapColor = v);
-                }
-
-                AddShaderSection("fx.shaders.section.halftone", true);
-                AddShaderCheck("halftone", "fx.shaders.halftone.enabled", s.Halftone, v => s.Halftone = v, true);
-                if (s.Halftone)
-                {
-                    AddShaderSlider("patterndensity", "fx.shaders.halftone.density", 1, 256, s.PatternDensity, "0", v => s.PatternDensity = (float)v);
-                    AddShaderSlider("patternangle", "fx.shaders.halftone.angle", 0, 360, s.PatternAngle, "0", v => s.PatternAngle = (float)v);
-                    AddShaderSlider("patternstrength", "fx.shaders.halftone.strength", 0, 1, s.PatternStrength, "0.00", v => s.PatternStrength = (float)v);
-                    AddShaderColorRow("patterncolor", "fx.shaders.halftone.color", OutlinePalette, () => s.PatternColor, v => s.PatternColor = v);
-                }
 
                 AddShaderSection("fx.shaders.section.face", true);
                 AddShaderCheck("facemode", "fx.shaders.face.mode", s.FaceMode, v => s.FaceMode = v, true);
@@ -2197,6 +2525,21 @@ public partial class MainWindow : Window
                     AddShaderCheck("faceflip", "fx.shaders.face.flip", s.FlipUvFace, v => s.FlipUvFace = v);
                 }
 
+            }
+        }
+
+        if (stylized)
+        {
+            AddShaderSection("fx.shaders.section.matcap", true);
+            AddShaderCheck("matcap", "fx.shaders.matcap.enabled", s.MatCapEnabled, v => s.MatCapEnabled = v, true);
+            if (s.MatCapEnabled)
+            {
+                AddShaderSlider("matcapintensity", "fx.shaders.matcap.intensity", 0, 3, s.MatCapIntensity, "0.00", v => s.MatCapIntensity = (float)v);
+                AddShaderSlider("matcaphue", "fx.shaders.matcap.hue", 0, 1, s.MatCapHue, "0.00", v => s.MatCapHue = (float)v);
+                AddShaderSlider("matcaprotation", "fx.shaders.matcap.rotation", 0, 360, s.MatCapRotationDeg, "0", v => s.MatCapRotationDeg = (float)v);
+                AddShaderSlider("matcapshadowfade", "fx.shaders.matcap.shadowfade", 0, 1, s.MatCapShadowFade, "0.00", v => s.MatCapShadowFade = (float)v);
+                AddShaderCheck("matcapmultiply", "fx.shaders.matcap.multiply", s.MatCapMultiply, v => s.MatCapMultiply = v);
+                AddShaderColorRow("matcapcolor", "fx.shaders.matcap.color", RimPalette, () => s.MatCapColor, v => s.MatCapColor = v);
             }
         }
 
@@ -2444,6 +2787,7 @@ public partial class MainWindow : Window
         _settings.Shading = _sceneSettings.Shading;
         scene.NodeShading.Clear();
         scene.MeshShading.Clear();
+        _modelHistory.Observe(scene);
         _viewportA.InvalidateVisibility();
         _viewportB.InvalidateVisibility();
         MarkDirtyAll();
@@ -2461,6 +2805,12 @@ public partial class MainWindow : Window
         if (e.NewValue is not TreeViewItem item || item.Tag is not SceneTreeNode node) return;
         _selectedTreeNode = node;
         SyncModelShadingUi();
+        if (_compareMode && _syncAnim && _settings.SyncAnimMesh && node.MeshIndex >= 0)
+        {
+            var other = ReferenceEquals(CurrentViewport, _viewportA) ? _viewportB : _viewportA;
+            other.Renderer?.SetSelectedMesh(node.MeshIndex);
+            CurrentViewport.Renderer?.SetSelectedMesh(node.MeshIndex);
+        }
         ViewportHost.LogDiag($"hier selected={node.Name} node={node.NodeIndex} mesh={node.MeshIndex}");
     }
 
@@ -2538,18 +2888,21 @@ public partial class MainWindow : Window
                 (meshIndex, create) => GetMapConfigForMesh(scene, meshIndex, create),
                 () =>
                 {
+                    _modelHistory.Observe(scene);
                     _viewportA.RefreshCustomMaps();
                     _viewportB.RefreshCustomMaps();
                     MarkDirtyAll();
                 },
                 () =>
                 {
+                    _modelHistory.Observe(scene);
                     _viewportA.RefreshMapScales();
                     _viewportB.RefreshMapScales();
                     MarkDirtyAll();
                 },
                 () =>
                 {
+                    _modelHistory.Observe(scene);
                     _viewportA.RefreshObjectShaders();
                     _viewportB.RefreshObjectShaders();
                     MarkDirtyAll();
@@ -2662,6 +3015,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            ErrorLog.Write($"Could not load environment '{path}'", ex);
             ShowToast(Loc.F("toast.env.failed", ex.Message));
             ViewportHost.LogDiag($"env-error {ex.Message}");
         }
@@ -2672,6 +3026,7 @@ public partial class MainWindow : Window
         _sceneSettings.Environment = env;
         if (env != null)
         {
+            _sceneSettings.UseEnvironment = true;
             // Tint the hemisphere ambient light from the environment averages so the model matches the backdrop.
             _sceneSettings.AmbientSky = TintFromEnvironment(env.AverageSky, 0.18f, 0.85f);
             _sceneSettings.AmbientGround = TintFromEnvironment(env.AverageGround, 0.08f, 0.50f);
@@ -2734,6 +3089,7 @@ public partial class MainWindow : Window
             FovSlider.Value = Math.Clamp(_fovDeg, 15, 80);
             EnvRotationSlider.Value = Math.Clamp(s.EnvironmentRotationDeg, 0, 360);
             EnvBackgroundSlider.Value = Math.Clamp(s.EnvironmentBackground, 0, 1);
+            UseEnvCheck.IsChecked = s.UseEnvironment;
             PresetUnity.IsChecked = s.EnginePreset == "unity";
             PresetUnreal.IsChecked = s.EnginePreset == "unreal";
             PresetGodot.IsChecked = s.EnginePreset == "godot";
@@ -2811,6 +3167,10 @@ public partial class MainWindow : Window
         NoAnimationsText.Text = Loc.T("insp.model.anim.none");
         LoopText.Text = Loc.T("insp.model.anim.loop");
         LoopCheck.IsChecked = _loop;
+        OnionSkinText.Text = Loc.T("insp.model.anim.onion");
+        OnionSkinCheck.IsChecked = _settings.OnionSkinEnabled;
+        OnionSkinCheck.ToolTip = Loc.T("insp.model.anim.onion.tip");
+        UpdateOnionInspectorUi();
 
         _updatingAnimationList = true;
         try
@@ -2946,6 +3306,7 @@ public partial class MainWindow : Window
                         float w = (float)args.NewValue;
                         valueText.Text = w.ToString("0.00", Loc.Culture);
                         CurrentViewport.SetMorphWeight(meshIndex, targetIndex, w);
+                        _modelHistory.Observe(CurrentScene);
                         ViewportHost.LogDiag($"shapekey mesh={meshIndex} target={targetIndex} name={shapeName} weight={w:0.###}");
                     };
                     row.Children.Add(slider);
@@ -3044,6 +3405,22 @@ public partial class MainWindow : Window
         var vp = CurrentViewport;
         if (vp.IsAnimationPlaying) vp.PauseAnimation();
         else vp.PlayAnimation();
+        if (_compareMode && _syncAnim)
+        {
+            var other = ReferenceEquals(vp, _viewportA) ? _viewportB : _viewportA;
+            int otherSlot = ReferenceEquals(vp, _viewportA) ? 1 : 0;
+            int otherIdx = _selectedAnim[otherSlot];
+            var otherScene = _scenes[otherSlot];
+            if (other.HasScene && otherScene != null && otherIdx >= 0 && otherIdx < otherScene.Animations.Count && otherScene.Animations[otherIdx].Playable)
+            {
+                if (vp.IsAnimationPlaying)
+                {
+                    other.PlayAnimation();
+                    other.SetAnimationTime(vp.AnimationTime);
+                }
+                else other.PauseAnimation();
+            }
+        }
         UpdatePlaybackUi();
         UpdateUiTimerState();
     }
@@ -3071,6 +3448,12 @@ public partial class MainWindow : Window
         double value = PlaybackSpeedCycle[next];
         _playbackSpeeds[slot] = value;
         CurrentViewport.PlaybackSpeed = value;
+        if (_compareMode && _syncAnim)
+        {
+            int otherSlot = 1 - slot;
+            _playbackSpeeds[otherSlot] = value;
+            (slot == 0 ? _viewportB : _viewportA).PlaybackSpeed = value;
+        }
         if (SpeedText != null) SpeedText.Text = FormatSpeed(value);
         ViewportHost.LogDiag($"anim-speed={value:0.##} playing={CurrentViewport.IsAnimationPlaying}");
     }
@@ -3096,6 +3479,12 @@ public partial class MainWindow : Window
         var vp = CurrentViewport;
         if (vp.IsAnimationPlaying) vp.PauseAnimation();
         vp.StepAnimationFrame(direction);
+        if (_compareMode && _syncAnim)
+        {
+            var other = ReferenceEquals(vp, _viewportA) ? _viewportB : _viewportA;
+            other.PauseAnimation();
+            SyncOtherPlaybackTime(vp.AnimationTime);
+        }
         UpdatePlaybackUi();
         UpdateUiTimerState();
         ViewportHost.LogDiag($"anim-step dir={direction} t={vp.AnimationTime:0.000} playing={vp.IsAnimationPlaying}");
@@ -3108,6 +3497,412 @@ public partial class MainWindow : Window
         _viewportB.Loop = _loop;
     }
 
+    private void OnOnionSkinClick(object sender, RoutedEventArgs e)
+    {
+        _settings.OnionSkinEnabled = OnionSkinCheck.IsChecked == true;
+        _settings.Save();
+        ApplyOnionSettings();
+        MarkDirtyAll();
+    }
+
+    private void ApplyOnionSettings()
+    {
+        _sceneSettings.OnionSkinEnabled = _settings.OnionSkinEnabled;
+        _sceneSettings.OnionSkinPastColor = ParseHexColor(_settings.OnionSkinPastColor);
+        _sceneSettings.OnionSkinFutureColor = ParseHexColor(_settings.OnionSkinFutureColor);
+        _sceneSettings.OnionSkinOpacity = (float)Math.Clamp(_settings.OnionSkinOpacity, 0.05, 1.0);
+        _sceneSettings.OnionSkinFrames = Math.Clamp(_settings.OnionSkinFrames, 1, 5);
+        _sceneSettings.OnionSkinOffsetFrames = Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20);
+        _sceneSettings.OnionSkinOffsetUnit = _settings.OnionSkinOffsetUnit == "seconds" ? "seconds" : "frames";
+        _sceneSettings.OnionSkinOffsetSeconds = (float)Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0);
+        _sceneSettings.OnionSkinHideWhenLooping = _settings.OnionSkinHideWhenLooping;
+        _sceneSettings.OnionSkinOnlyWhenPaused = _settings.OnionSkinOnlyWhenPaused;
+        var scene = CurrentScene;
+        if (scene != null) OnionProfileStore.Save(scene, SnapshotOnionSettings());
+        UpdateOnionInspectorUi();
+    }
+
+    private bool _updatingOnionInspector;
+
+    private void UpdateOnionInspectorUi()
+    {
+        if (OnionSkinOptions == null) return;
+        OnionSkinOptions.Visibility = _settings.OnionSkinEnabled ? Visibility.Visible : Visibility.Collapsed;
+        _updatingOnionInspector = true;
+        try
+        {
+            int frames = Math.Clamp(_settings.OnionSkinFrames, 1, 5);
+            int spacing = Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20);
+            double seconds = Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0);
+            bool useSeconds = _settings.OnionSkinOffsetUnit == "seconds";
+            OnionFramesSlider.Value = frames;
+            OnionFramesValue.Text = frames.ToString();
+            OnionSpacingFramesSlider.Value = spacing;
+            OnionSpacingFramesValue.Text = spacing.ToString();
+            OnionSpacingSecondsSlider.Value = seconds;
+            OnionSpacingSecondsValue.Text = seconds.ToString("0.00", Loc.Culture) + " s";
+            OnionUnitFramesButton.IsChecked = !useSeconds;
+            OnionUnitSecondsButton.IsChecked = useSeconds;
+            OnionSpacingFramesSlider.IsEnabled = !useSeconds;
+            OnionSpacingSecondsSlider.IsEnabled = useSeconds;
+            OnionSpacingFramesSlider.Opacity = useSeconds ? 0.4 : 1.0;
+            OnionSpacingSecondsSlider.Opacity = useSeconds ? 1.0 : 0.4;
+        }
+        finally { _updatingOnionInspector = false; }
+    }
+
+    private void OnOnionInspectorSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingOnionInspector || _settings == null || _viewportA == null || _viewportB == null
+            || OnionFramesSlider == null || OnionSpacingFramesSlider == null
+            || OnionSpacingSecondsSlider == null || OnionFramesValue == null || OnionSpacingFramesValue == null || OnionSpacingSecondsValue == null) return;
+        int frames = Math.Clamp((int)Math.Round(OnionFramesSlider.Value), 1, 5);
+        int spacing = Math.Clamp((int)Math.Round(OnionSpacingFramesSlider.Value), 1, 20);
+        double seconds = Math.Clamp(OnionSpacingSecondsSlider.Value, 0.01, 5.0);
+        _settings.OnionSkinFrames = frames;
+        _settings.OnionSkinOffsetFrames = spacing;
+        _settings.OnionSkinOffsetSeconds = seconds;
+        OnionFramesValue.Text = frames.ToString();
+        OnionSpacingFramesValue.Text = spacing.ToString();
+        OnionSpacingSecondsValue.Text = seconds.ToString("0.00", Loc.Culture) + " s";
+        ApplyOnionSettings();
+        MarkDirtyAll();
+    }
+
+    private void OnOnionUnitClick(object sender, RoutedEventArgs e)
+    {
+        if (_settings == null || _viewportA == null || _viewportB == null || OnionUnitSecondsButton == null) return;
+        _settings.OnionSkinOffsetUnit = OnionUnitSecondsButton.IsChecked == true ? "seconds" : "frames";
+        ApplyOnionSettings();
+        MarkDirtyAll();
+        UpdateOnionInspectorUi();
+    }
+
+    private OnionSettingsSnapshot SnapshotOnionSettings() => new()
+    {
+        Enabled = _settings.OnionSkinEnabled,
+        PastColor = _settings.OnionSkinPastColor,
+        FutureColor = _settings.OnionSkinFutureColor,
+        Opacity = _settings.OnionSkinOpacity,
+        Frames = Math.Clamp(_settings.OnionSkinFrames, 1, 5),
+        OffsetFrames = Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20),
+        OffsetUnit = _settings.OnionSkinOffsetUnit == "seconds" ? "seconds" : "frames",
+        OffsetSeconds = Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0),
+        OnlyWhenPaused = _settings.OnionSkinOnlyWhenPaused,
+        HideWhenLooping = _settings.OnionSkinHideWhenLooping
+    };
+
+    private void ApplyOnionProfileToSettings(OnionSettingsSnapshot p)
+    {
+        _settings.OnionSkinEnabled = p.Enabled;
+        _settings.OnionSkinPastColor = p.PastColor;
+        _settings.OnionSkinFutureColor = p.FutureColor;
+        _settings.OnionSkinOpacity = Math.Clamp(p.Opacity, 0.05, 1.0);
+        _settings.OnionSkinFrames = Math.Clamp(p.Frames, 1, 5);
+        _settings.OnionSkinOffsetFrames = Math.Clamp(p.OffsetFrames, 1, 20);
+        _settings.OnionSkinOffsetUnit = p.OffsetUnit == "seconds" ? "seconds" : "frames";
+        _settings.OnionSkinOffsetSeconds = Math.Clamp(p.OffsetSeconds, 0.01, 5.0);
+        _settings.OnionSkinOnlyWhenPaused = p.OnlyWhenPaused;
+        _settings.OnionSkinHideWhenLooping = p.HideWhenLooping;
+    }
+
+    private void UndoModelEdit()
+    {
+        var scene = CurrentScene;
+        if (scene == null) return;
+        if (_modelHistory.Undo(scene) == null) return;
+        AfterModelRestore(scene);
+        ViewportHost.LogDiag("model-undo");
+    }
+
+    private void RedoModelEdit()
+    {
+        var scene = CurrentScene;
+        if (scene == null) return;
+        if (_modelHistory.Redo(scene) == null) return;
+        AfterModelRestore(scene);
+        ViewportHost.LogDiag("model-redo");
+    }
+
+    private void AfterModelRestore(ModelScene scene)
+    {
+        _viewportA.RefreshCustomMaps();
+        _viewportB.RefreshCustomMaps();
+        _viewportA.RefreshMapScales();
+        _viewportB.RefreshMapScales();
+        _viewportA.RefreshObjectShaders();
+        _viewportB.RefreshObjectShaders();
+        _viewportA.RefreshMorphs();
+        _viewportB.RefreshMorphs();
+        _viewportA.InvalidateVisibility();
+        _viewportB.InvalidateVisibility();
+        RefreshShapeKeys(scene);
+        BuildTree(scene);
+        SyncModelShadingUi();
+        MarkDirtyAll();
+    }
+
+    /// <summary>Automated UI smoke tests started with --ui-test: drives toolbar toggles and shortcuts, then exits with a result code.</summary>
+    private async System.Threading.Tasks.Task RunUiAutomationTestsAsync()
+    {
+        var results = new List<string>();
+        string testFile = Path.Combine(Path.GetTempPath(), "chowme-ui-test.txt");
+        void Check(string name, bool ok)
+        {
+            string line = (ok ? "PASS " : "FAIL ") + name;
+            results.Add(line);
+            try { File.AppendAllText(testFile, line + Environment.NewLine); } catch { /* best effort */ }
+        }
+        try
+        {
+            await System.Threading.Tasks.Task.Delay(500);
+            bool grid0 = _sceneSettings.ShowGrid;
+            GridToggle.IsChecked = !grid0;
+            OnGridToggleClick(GridToggle, new RoutedEventArgs());
+            Check("grid-toggle", _sceneSettings.ShowGrid == !grid0);
+            GridToggle.IsChecked = grid0;
+            OnGridToggleClick(GridToggle, new RoutedEventArgs());
+
+            bool wire0 = _sceneSettings.Wireframe;
+            WireToggle.IsChecked = !wire0;
+            OnWireToggleClick(WireToggle, new RoutedEventArgs());
+            Check("wire-toggle", _sceneSettings.Wireframe == !wire0);
+            WireToggle.IsChecked = wire0;
+            OnWireToggleClick(WireToggle, new RoutedEventArgs());
+
+            bool shadows0 = _sceneSettings.Shadows;
+            ShadowToggle.IsChecked = !shadows0;
+            OnShadowToggleClick(ShadowToggle, new RoutedEventArgs());
+            Check("shadows-toggle", _sceneSettings.Shadows == !shadows0);
+            ShadowToggle.IsChecked = shadows0;
+            OnShadowToggleClick(ShadowToggle, new RoutedEventArgs());
+
+            OrthoToggle.IsChecked = true;
+            OnOrthoToggleClick(OrthoToggle, new RoutedEventArgs());
+            Check("ortho-on", _viewportA.IsOrthographic && _viewportB.IsOrthographic);
+            OrthoToggle.IsChecked = false;
+            OnOrthoToggleClick(OrthoToggle, new RoutedEventArgs());
+            Check("ortho-off", !_viewportA.IsOrthographic && !_viewportB.IsOrthographic);
+
+            FlyToggle.IsChecked = true;
+            OnFlyToggleClick(FlyToggle, new RoutedEventArgs());
+            Check("fly-on", _viewportA.IsFlyMode && _viewportB.IsFlyMode && !_viewportA.IsOrthographic);
+            FlyToggle.IsChecked = false;
+            OnFlyToggleClick(FlyToggle, new RoutedEventArgs());
+            Check("fly-off", !_viewportA.IsFlyMode && !_viewportB.IsFlyMode);
+
+            bool onion0 = _settings.OnionSkinEnabled;
+            OnionSkinCheck.IsChecked = !onion0;
+            OnOnionSkinClick(OnionSkinCheck, new RoutedEventArgs());
+            Check("onion-toggle-sync", _settings.OnionSkinEnabled == !onion0 && _sceneSettings.OnionSkinEnabled == !onion0);
+            OnionSkinCheck.IsChecked = onion0;
+            OnOnionSkinClick(OnionSkinCheck, new RoutedEventArgs());
+
+            bool flyShortcut = ExecuteShortcutAction("view.fly");
+            Check("shortcut-view-fly", flyShortcut && FlyToggle.IsChecked == true);
+            ExecuteShortcutAction("view.fly");
+            Check("shortcut-view-fly-off", FlyToggle.IsChecked == false);
+
+            // New settings sliders and options (driven through the real Settings window controls).
+            var settingsWindow = new SettingsWindow(_settings, _sceneSettings, null);
+            Check("settings-window-build", settingsWindow != null);
+            // Onion skin controls moved to the Model inspector and shown only when onion skin is on.
+            bool onionOn0 = _settings.OnionSkinEnabled;
+            double onionFrames0 = _settings.OnionSkinFrames;
+            int onionSpacing0 = _settings.OnionSkinOffsetFrames;
+            double onionSpacingSec0 = _settings.OnionSkinOffsetSeconds;
+            string onionUnit0 = _settings.OnionSkinOffsetUnit;
+            OnionSkinCheck.IsChecked = true;
+            OnOnionSkinClick(OnionSkinCheck, new RoutedEventArgs());
+            Check("inspector-onion-panel-visible", OnionSkinOptions.Visibility == Visibility.Visible);
+            OnionFramesSlider.Value = 4;
+            Check("inspector-onion-frames-slider", _settings.OnionSkinFrames == 4);
+            OnionSpacingFramesSlider.Value = 20;
+            Check("inspector-onion-spacing-frames-max", _settings.OnionSkinOffsetFrames == 20);
+            OnionSpacingSecondsSlider.Value = 5.0;
+            Check("inspector-onion-spacing-seconds-max", Math.Abs(_settings.OnionSkinOffsetSeconds - 5.0) < 1e-6);
+            OnionUnitSecondsButton.IsChecked = true;
+            OnionUnitSecondsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check("inspector-onion-unit-seconds", _settings.OnionSkinOffsetUnit == "seconds");
+            OnionSpacingFramesSlider.IsEnabled = true;
+            OnionFramesSlider.Value = onionFrames0;
+            OnionSpacingFramesSlider.Value = onionSpacing0;
+            OnionSpacingSecondsSlider.Value = onionSpacingSec0;
+            _settings.OnionSkinOffsetUnit = onionUnit0;
+            UpdateOnionInspectorUi();
+            OnionSkinCheck.IsChecked = onionOn0;
+            OnOnionSkinClick(OnionSkinCheck, new RoutedEventArgs());
+            Check("inspector-onion-panel-follows-toggle", (OnionSkinOptions.Visibility == Visibility.Visible) == onionOn0);
+
+            var flyLookSlider = settingsWindow.FindByAutomationId<Slider>("FlyMouseSensitivitySlider");
+            double flyLook0 = _settings.FlyLookSensitivity;
+            if (flyLookSlider != null) flyLookSlider.Value = 0.75;
+            Check("settings-fly-look-slider", flyLookSlider != null && Math.Abs(_settings.FlyLookSensitivity - 0.75) < 1e-6);
+            if (flyLookSlider != null) flyLookSlider.Value = flyLook0;
+
+            var flyInvertCheck = settingsWindow.FindByAutomationId<CheckBox>("settings.fly.inverty");
+            bool flyInvert0 = _settings.FlyInvertY;
+            if (flyInvertCheck != null) { flyInvertCheck.IsChecked = !flyInvert0; flyInvertCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+            Check("settings-fly-invert-y", flyInvertCheck != null && _settings.FlyInvertY == !flyInvert0);
+            if (flyInvertCheck != null) { flyInvertCheck.IsChecked = flyInvert0; flyInvertCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+
+            var flySmoothCheck = settingsWindow.FindByAutomationId<CheckBox>("settings.fly.smooth");
+            bool flySmooth0 = _settings.FlySmoothing;
+            if (flySmoothCheck != null) { flySmoothCheck.IsChecked = !flySmooth0; flySmoothCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+            Check("settings-fly-smoothing", flySmoothCheck != null && _settings.FlySmoothing == !flySmooth0);
+            if (flySmoothCheck != null) { flySmoothCheck.IsChecked = flySmooth0; flySmoothCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+
+            var onionLoopCheck = settingsWindow.FindByAutomationId<CheckBox>("settings.onion.hideloop");
+            bool onionLoop0 = _settings.OnionSkinHideWhenLooping;
+            if (onionLoopCheck != null) { onionLoopCheck.IsChecked = !onionLoop0; onionLoopCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+            Check("settings-onion-hide-loop", onionLoopCheck != null && _settings.OnionSkinHideWhenLooping == !onionLoop0);
+            if (onionLoopCheck != null) { onionLoopCheck.IsChecked = onionLoop0; onionLoopCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+
+            // Quality profiles, including the saved user-defined profile.
+            string qp0 = _settings.QualityProfile;
+            bool cs0 = _settings.CustomShadows, qs0 = _settings.Shadows;
+            int ct0 = _settings.CustomTessellation;
+            string cc0 = _settings.CustomTextureCompression, tc0 = _settings.TextureCompression;
+            _settings.QualityProfile = "custom";
+            _settings.CustomShadows = false;
+            _settings.CustomTessellation = 5;
+            _settings.CustomTextureCompression = "bc7hq";
+            ApplySettingsLive(false);
+            Check("quality-custom-applied", _sceneSettings.TessellationLevel == 5 && !_sceneSettings.Shadows && _sceneSettings.TextureCompression == "bc7hq");
+            var reloadedSettings = AppSettings.Load();
+            Check("quality-custom-persisted", reloadedSettings.QualityProfile == "custom" && reloadedSettings.CustomTessellation == 5
+                && reloadedSettings.CustomTextureCompression == "bc7hq");
+
+            var syncMeshCheck = settingsWindow.FindByAutomationId<CheckBox>("settings.sync.mesh");
+            var syncCameraCheck = settingsWindow.FindByAutomationId<CheckBox>("settings.sync.camera");
+            Check("settings-sync-options", syncMeshCheck != null && syncCameraCheck != null);
+            _settings.QualityProfile = "fast";
+            ApplySettingsLive(false);
+            Check("quality-fast-applied", _sceneSettings.TessellationLevel == 1 && !_sceneSettings.Shadows && _sceneSettings.TextureCompression == "bc7");
+            _settings.QualityProfile = "high";
+            ApplySettingsLive(false);
+            Check("quality-high-applied", _sceneSettings.TessellationLevel == 4 && _sceneSettings.Shadows && _sceneSettings.TextureCompression == "rgba");
+            _settings.QualityProfile = qp0; _settings.CustomShadows = cs0; _settings.Shadows = qs0;
+            _settings.CustomTessellation = ct0; _settings.CustomTextureCompression = cc0; _settings.TextureCompression = tc0;
+            _settings.CompressTexturesBc7 = tc0 != "rgba";
+            ApplySettingsLive(false);
+
+            // Model loading, stats window, timeline and per-model onion profile.
+            string modelPath = @"E:\Chowme\tests\assets\Fox.glb";
+            if (!File.Exists(modelPath)) modelPath = @"E:\Chowme\tests\assets\RobotExpressive.glb";
+            bool loaded = await LoadModelIntoSlotAsync(0, modelPath);
+            Check("load-model", loaded && _viewportA.HasScene);
+            var loadedScene = _viewportA.Scene;
+            Check("stats-window-build", loadedScene != null && new StatsWindow(loadedScene) != null);
+            if (loadedScene != null)
+            {
+                int durationMs = _viewportA.AnimationDurationMs;
+                double seekTime = durationMs > 0 ? Math.Min(0.1, durationMs / 2000.0) : 0.0;
+                _viewportA.PlayAnimation();
+                Check("timeline-play", _viewportA.IsAnimationPlaying);
+                _viewportA.PauseAnimation();
+                _viewportA.SetAnimationTime(seekTime);
+                Check("timeline-seek", Math.Abs(_viewportA.AnimationTime - seekTime) < 0.05);
+
+                int frames0 = _settings.OnionSkinFrames;
+                _settings.OnionSkinFrames = 3;
+                ApplyOnionSettings();
+                var savedProfile = OnionProfileStore.Load(loadedScene);
+                Check("onion-profile-saved", savedProfile != null && savedProfile.Frames == 3);
+                _settings.OnionSkinFrames = frames0;
+                ApplyOnionSettings();
+
+                // Compare export: load the model in B too and save a side-by-side PNG.
+                SetCompareMode(true);
+                bool loadedB = await LoadModelIntoSlotAsync(1, modelPath);
+                string png = Path.Combine(Path.GetTempPath(), "chowme-ab-test.png");
+                try
+                {
+                    ExportCompareToFile(png);
+                    Check("export-ab-png", loadedB && File.Exists(png) && new FileInfo(png).Length > 500);
+                }
+                finally
+                {
+                    try { if (File.Exists(png)) File.Delete(png); } catch { /* best effort */ }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            results.Add("FAIL exception " + ex.GetType().Name + ": " + ex.Message);
+        }
+        bool allPass = results.Count > 0 && results.All(r => r.StartsWith("PASS "));
+        results.Add(allPass ? "RESULT PASS" : "RESULT FAIL");
+        try { File.AppendAllText(testFile, (allPass ? "RESULT PASS" : "RESULT FAIL") + Environment.NewLine); } catch { /* best effort */ }
+        Application.Current.Shutdown(allPass ? 0 : 1);
+    }
+
+    private void UpdatePerformanceOverlay()
+    {
+        if (PerfOverlayA == null || _perfTimer == null || _viewportA == null) return;
+        bool on = _settings.ShowPerformance;
+        PerfOverlayA.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (on) { _perfTimer.Start(); UpdatePerformanceText(); }
+        else _perfTimer.Stop();
+    }
+
+    private void UpdatePerformanceText()
+    {
+        if (PerfOverlayA == null || PerfTextA == null || _viewportA == null || PerfOverlayA.Visibility != Visibility.Visible) return;
+        var vp = CurrentViewport;
+        if (vp == null) return;
+        var renderer = vp.Renderer;
+        if (renderer == null) { PerfTextA.Text = Loc.T("perf.waiting"); return; }
+        string text = $"{vp.Fps:0} FPS  ·  {renderer.LastFrameMs:0.0} ms  ·  {renderer.LastTriangles:N0} tris  ·  {renderer.LastVisibleMeshes} obj";
+        var parts = renderer.LastVisibleMeshStats;
+        for (int i = 0; i < parts.Count && i < 4; i++)
+            text += $"\n{parts[i].Name}: {parts[i].Triangles:N0} tris";
+        if (parts.Count > 4) text += $"\n+{parts.Count - 4} mallas";
+        PerfTextA.Text = text;
+    }
+
+    private static Color ColorFromHex(string? hex)
+    {
+        var v = ParseHexColor(hex);
+        return Color.FromRgb((byte)Math.Clamp(v.X * 255f, 0f, 255f), (byte)Math.Clamp(v.Y * 255f, 0f, 255f), (byte)Math.Clamp(v.Z * 255f, 0f, 255f));
+    }
+
+    /// <summary>Draws small coloured ticks under the timeline for the past and future ghost frames.</summary>
+    private void UpdateOnionTimelineMarks(double duration, double ticksPerSecond, double time, bool playing)
+    {
+        if (OnionTimelineMarks == null) return;
+        OnionTimelineMarks.Children.Clear();
+        if (!_settings.OnionSkinEnabled || duration <= 0.0001) return;
+        if (_settings.OnionSkinOnlyWhenPaused && playing) return;
+        if (_settings.OnionSkinHideWhenLooping && _loop && playing) return;
+        double width = OnionTimelineMarks.ActualWidth;
+        if (width <= 1) return;
+        double step = _settings.OnionSkinOffsetUnit == "seconds"
+            ? Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0)
+            : Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20) / Math.Clamp(ticksPerSecond, 1.0, 240.0);
+        int layers = Math.Clamp(_settings.OnionSkinFrames, 1, 5);
+        var pastBrush = new SolidColorBrush(ColorFromHex(_settings.OnionSkinPastColor));
+        var futureBrush = new SolidColorBrush(ColorFromHex(_settings.OnionSkinFutureColor));
+        for (int k = 1; k <= layers; k++)
+        {
+            double fade = 1.0 / (1.0 + 0.7 * (k - 1));
+            double tp = time - k * step;
+            double tf = time + k * step;
+            if (tp >= 0)
+            {
+                var tick = new System.Windows.Shapes.Rectangle { Width = 2, Height = 5, Fill = pastBrush, Opacity = fade };
+                Canvas.SetLeft(tick, Math.Clamp(tp / duration * width, 0, width - 2));
+                OnionTimelineMarks.Children.Add(tick);
+            }
+            if (tf <= duration)
+            {
+                var tick = new System.Windows.Shapes.Rectangle { Width = 2, Height = 5, Fill = futureBrush, Opacity = fade };
+                Canvas.SetLeft(tick, Math.Clamp(tf / duration * width, 0, width - 2));
+                OnionTimelineMarks.Children.Add(tick);
+            }
+        }
+    }
+
     private void OnTimelineValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_updatingTimeline || _updatingInspector || TimelineSlider == null) return;
@@ -3117,6 +3912,7 @@ public partial class MainWindow : Window
         if (scene == null || idx < 0 || idx >= scene.Animations.Count || !scene.Animations[idx].Playable) return;
         double t = TimelineSlider.Value;
         CurrentViewport.SetAnimationTime(t);
+        SyncOtherPlaybackTime(t);
         TimeText.Text = $"{FormatTime(t)} / {FormatTime(scene.Animations[idx].Duration)}";
     }
 
@@ -3142,6 +3938,7 @@ public partial class MainWindow : Window
         TimelineSlider.Value = t;
         _updatingTimeline = false;
         TimeText.Text = playable ? $"{FormatTime(t)} / {FormatTime(anim!.Duration)}" : "";
+        UpdateOnionTimelineMarks(playable ? anim!.Duration : 0, playable ? anim!.TicksPerSecond : 30, t, vp.IsAnimationPlaying);
         PlayPauseText.Text = Loc.T(vp.IsAnimationPlaying && playable ? "insp.model.anim.pause" : "insp.model.anim.play");
         SpeedText.Text = FormatSpeed(_playbackSpeeds[slot]);
     }
@@ -3161,6 +3958,12 @@ public partial class MainWindow : Window
             UpdatePlaybackUi();
             _uiTimer.Stop();
             return;
+        }
+        if (_compareMode && _syncAnim && _settings.SyncAnimCamera && _viewportA.HasScene && _viewportB.HasScene && !_syncingCamera)
+        {
+            _syncingCamera = true;
+            try { SyncOtherViewportCamera(vp); }
+            finally { _syncingCamera = false; }
         }
         UpdatePlaybackUi();
     }
@@ -3195,8 +3998,20 @@ public partial class MainWindow : Window
         }
         NoHierarchyText.Visibility = Visibility.Collapsed;
         SceneTree.Visibility = Visibility.Visible;
+        string filter = _hierarchyFilter;
         foreach (var node in scene.Tree)
-            SceneTree.Items.Add(BuildTreeItem(node, 0, scene));
+        {
+            var treeItem = BuildTreeItem(node, 0, scene, filter);
+            if (treeItem != null) SceneTree.Items.Add(treeItem);
+        }
+        if (filter.Length > 0 && SceneTree.Items.Count == 0)
+        {
+            NoHierarchyText.Text = Loc.T("hier.noResults");
+            NoHierarchyText.Visibility = Visibility.Visible;
+            SceneTree.Visibility = Visibility.Collapsed;
+            _selectedTreeNode = null;
+            return;
+        }
         if (previousSelection != null)
         {
             bool found = TrySelectTreeNode(SceneTree, previousSelection);
@@ -3233,8 +4048,25 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private TreeViewItem BuildTreeItem(SceneTreeNode node, int depth, ModelScene scene)
+    private void OnHierarchySearchChanged(object sender, TextChangedEventArgs e)
     {
+        _hierarchyFilter = (HierarchySearchBox.Text ?? "").Trim();
+        if (CurrentScene is ModelScene scene) BuildTree(scene);
+    }
+
+    private static bool TreeMatchesFilter(SceneTreeNode node, string filter)
+    {
+        if (string.IsNullOrEmpty(filter)) return true;
+        if ((node.Name ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase)) return true;
+        if ((node.Detail ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var child in node.Children)
+            if (TreeMatchesFilter(child, filter)) return true;
+        return false;
+    }
+
+    private TreeViewItem? BuildTreeItem(SceneTreeNode node, int depth, ModelScene scene, string filter = "")
+    {
+        if (!TreeMatchesFilter(node, filter)) return null;
         bool canToggle = node.NodeIndex >= 0 || node.MeshIndex >= 0;
         bool hidden = node.NodeIndex >= 0
             ? scene.HiddenNodes.Contains(node.NodeIndex)
@@ -3299,14 +4131,17 @@ public partial class MainWindow : Window
         {
             Header = header,
             Tag = node,
-            IsExpanded = depth == 0
+            IsExpanded = depth == 0 || filter.Length > 0
         };
         item.PreviewMouseLeftButtonDown += OnHierarchyItemPreviewMouseDown;
         System.Windows.Automation.AutomationProperties.SetName(item, string.IsNullOrWhiteSpace(node.Name) ? "—" : node.Name);
         if (depth < 40)
         {
             foreach (var child in node.Children)
-                item.Items.Add(BuildTreeItem(child, depth + 1, scene));
+            {
+                var childItem = BuildTreeItem(child, depth + 1, scene, filter);
+                if (childItem != null) item.Items.Add(childItem);
+            }
         }
         return item;
     }
@@ -3488,6 +4323,12 @@ public partial class MainWindow : Window
         _sceneSettings.InvertCamera = _settings.InvertCamera;
         _sceneSettings.ShowViewGizmo = _settings.ShowViewGizmo;
         _sceneSettings.ShowRuler = _settings.ShowRuler;
+        string newCompression = ProfileCompression(_settings);
+        bool bc7Changed = !string.Equals(_sceneSettings.TextureCompression, newCompression, StringComparison.Ordinal);
+        _sceneSettings.TextureCompression = newCompression;
+        _sceneSettings.CompressTexturesBc7 = newCompression != "rgba";
+        _sceneSettings.TessellationLevel = ProfileTessellation(_settings);
+        _sceneSettings.Shadows = ProfileShadows(_settings);
         _sceneSettings.RulerColor = ParseHexColor(_settings.RulerColor);
         _sceneSettings.RulerStyle = _settings.RulerStyle;
         _sceneSettings.WireColor = ParseHexColor(_settings.WireColor);
@@ -3496,6 +4337,14 @@ public partial class MainWindow : Window
         ApplyInterfaceBackground();
         _sceneSettings.DoubleSided = _settings.DoubleSided;
         _sceneSettings.AnimationFpsCap = Math.Clamp(_settings.AnimationFpsCap, 1, 240);
+        _sceneSettings.FlySpeed = (float)Math.Clamp(_settings.FlySpeed, 0.1, 5.0);
+        _sceneSettings.FlyFastMultiplier = (float)Math.Clamp(_settings.FlyFastMultiplier, 1.0, 10.0);
+        _sceneSettings.FlyLookSensitivity = (float)Math.Clamp(_settings.FlyLookSensitivity, 0.1, 2.0);
+        _sceneSettings.FlyInvertY = _settings.FlyInvertY;
+        _sceneSettings.FlySmoothing = _settings.FlySmoothing;
+        ApplyOnionSettings();
+        if (OnionSkinCheck != null) OnionSkinCheck.IsChecked = _settings.OnionSkinEnabled;
+        UpdatePerformanceOverlay();
         _measureUnit = _settings.MeasureUnit == "ft" ? "ft" : "cm";
         _settings.Save();
         BuildSwatches();
@@ -3507,6 +4356,11 @@ public partial class MainWindow : Window
         UpdateStatus();
         _viewportA.RefreshDoubleSided();
         _viewportB.RefreshDoubleSided();
+        if (bc7Changed)
+        {
+            _viewportA.RefreshTextureCompression();
+            _viewportB.RefreshTextureCompression();
+        }
         UpdateMeasureUnitUi();
         MarkDirtyAll();
         ViewportHost.LogDiag($"{(fromClose ? "settings-closed" : "settings-live")} cameraInverted={_settings.InvertCamera} gizmo={_settings.ShowViewGizmo} ruler={_settings.ShowRuler} rulerColor={_settings.RulerColor} rulerStyle={_settings.RulerStyle} wireColor={_settings.WireColor} wireOpacity={_settings.WireOpacity:0.00} shading={_sceneSettings.Shading} unit={_measureUnit} theme={_settings.Theme} bg={(string.IsNullOrWhiteSpace(_settings.BackgroundImagePath) ? "none" : "set")}");
@@ -3599,6 +4453,12 @@ public partial class MainWindow : Window
         about.ShowDialog();
     }
 
+    private void OnErrorLogClick(object sender, RoutedEventArgs e)
+    {
+        var window = new ErrorLogWindow { Owner = this };
+        window.ShowDialog();
+    }
+
     // ------------------------------------------------------------------ Window lifetime
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -3622,6 +4482,9 @@ public partial class MainWindow : Window
         Loc.LanguageChanged -= OnLanguageChanged;
         try { _effectsWindow?.Close(); } catch { /* ignore */ }
         CloseMeshTexturesWindow();
+        foreach (var scene in _scenes)
+            if (scene != null) ModelPresetStore.Save(scene);
+        if (CurrentScene is { } onionScene) OnionProfileStore.Save(onionScene, SnapshotOnionSettings());
         CancelFolderDrag();
         _toastTimer.Stop();
         _uiTimer.Stop();
@@ -3631,6 +4494,7 @@ public partial class MainWindow : Window
             _settings.ShowGrid = GridToggle.IsChecked == true;
             _settings.Shadows = ShadowToggle.IsChecked == true;
             _settings.SyncCamera = _syncCamera;
+            _settings.SyncAnim = _syncAnim;
             _settings.MeasureUnit = _measureUnit;
             _settings.EnginePreset = _sceneSettings.EnginePreset;
             _settings.LightPreset = _sceneSettings.PresetId;
@@ -3638,6 +4502,8 @@ public partial class MainWindow : Window
             _sceneSettings.InvertCamera = _settings.InvertCamera;
             _sceneSettings.ShowViewGizmo = _settings.ShowViewGizmo;
             _sceneSettings.ShowRuler = _settings.ShowRuler;
+            _sceneSettings.CompressTexturesBc7 = _settings.CompressTexturesBc7;
+            _sceneSettings.TessellationLevel = ProfileTessellation(_settings);
             Shortcuts.WriteTo(_settings);
             if (!_presentation)
             {

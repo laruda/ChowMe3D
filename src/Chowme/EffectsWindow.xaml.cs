@@ -126,14 +126,24 @@ public partial class EffectsWindow : Window
         AddSlider("insp.scene.exposure", 0.4, 2.0, _settings.Exposure, "0.00", v => _settings.Exposure = (float)v);
         AddSlider("insp.scene.contrast", 0.5, 1.5, _settings.Contrast, "0.00", v => _settings.Contrast = (float)v);
         AddSlider("insp.scene.saturation", 0.0, 1.5, _settings.Saturation, "0.00", v => _settings.Saturation = (float)v);
+        AddButton("insp.scene.grading.reset", () =>
+        {
+            _settings.ResetGrading();
+            ShowTab("post");
+            _onChanged();
+            ViewportHost.LogDiag("grading-reset");
+        });
 
         AddSectionHeader("fx.post.effects");
-        AddSlider("fx.post.bloom", 0, 1, _settings.BloomIntensity, "0.00", v => _settings.BloomIntensity = (float)v);
+        AddSlider("fx.post.bloom", 0, 2, _settings.BloomIntensity, "0.00", v => _settings.BloomIntensity = (float)v);
         AddSlider("fx.post.bloom.threshold", 0.2, 1.5, _settings.BloomThreshold, "0.00", v => _settings.BloomThreshold = (float)v);
         AddSlider("fx.post.vignette", 0, 1, _settings.Vignette, "0.00", v => _settings.Vignette = (float)v);
         AddSlider("fx.post.ca", 0, 0.03, _settings.ChromaticAberration, "0.000", v => _settings.ChromaticAberration = (float)v);
         AddSlider("fx.post.grain", 0, 0.5, _settings.Grain, "0.00", v => _settings.Grain = (float)v);
         AddSlider("fx.post.sharpen", 0, 1.5, _settings.Sharpen, "0.00", v => _settings.Sharpen = (float)v);
+        AddSlider("fx.post.lensflare", 0, 1, _settings.LensFlareIntensity, "0.00", v => _settings.LensFlareIntensity = (float)v);
+        AddSlider("fx.post.lensflare.threshold", 0.2, 1.5, _settings.LensFlareThreshold, "0.00", v => _settings.LensFlareThreshold = (float)v);
+        AddSlider("fx.post.lensflare.size", 0.2, 3, _settings.LensFlareSize, "0.00", v => _settings.LensFlareSize = (float)v);
 
         AddButton("fx.post.reset", () =>
         {
@@ -176,6 +186,28 @@ public partial class EffectsWindow : Window
         {
             AddSectionHeader("fx.shaders.section.pbr");
             AddSlider("fx.shaders.specular", 0, 2, _settings.SpecularScale, "0.00", v => _settings.SpecularScale = (float)v);
+            AddSlider("fx.shaders.emissive", 0, 8, _settings.EmissiveBoost, "0.00", v => _settings.EmissiveBoost = (float)v);
+            AddCheck("fx.shaders.parallax.enabled", _settings.ParallaxEnabled, v =>
+            {
+                _settings.ParallaxEnabled = v;
+                if (v) _settings.TessellationEnabled = false;
+            }, true);
+            if (_settings.ParallaxEnabled)
+            {
+                AddSlider("fx.shaders.parallax.depth", 0, 0.3, _settings.ParallaxDepth, "0.00", v => _settings.ParallaxDepth = (float)v);
+                AddSlider("fx.shaders.parallax.minlayers", 1, 64, _settings.ParallaxMinLayers, "0", v => _settings.ParallaxMinLayers = (float)v);
+                AddSlider("fx.shaders.parallax.maxlayers", 1, 128, _settings.ParallaxMaxLayers, "0", v => _settings.ParallaxMaxLayers = (float)v);
+            }
+            AddCheck("fx.shaders.tessellation.enabled", _settings.TessellationEnabled, v =>
+            {
+                _settings.TessellationEnabled = v;
+                if (v) _settings.ParallaxEnabled = false;
+            }, true);
+            if (_settings.TessellationEnabled)
+            {
+                AddSlider("fx.shaders.tessellation.level", 1, 6, _settings.TessellationLevel, "0", v => _settings.TessellationLevel = (int)Math.Round(v));
+                AddSlider("fx.shaders.tessellation.height", 0, 0.5, _settings.TessellationHeight, "0.00", v => _settings.TessellationHeight = (float)v);
+            }
         }
         else
         {
@@ -196,7 +228,7 @@ public partial class EffectsWindow : Window
                 AddSlider("fx.shaders.highlightsharp", 2, 128, _settings.ToonHighlightSharpness, "0", v => _settings.ToonHighlightSharpness = (float)v);
                 AddColorRow("fx.shaders.highlightcolor", HighlightPalette, () => _settings.ToonHighlightColor, v => _settings.ToonHighlightColor = v);
             }
-            AddSlider("fx.shaders.emissive", 0, 4, _settings.EmissiveBoost, "0.00", v => _settings.EmissiveBoost = (float)v);
+            AddSlider("fx.shaders.emissive", 0, 8, _settings.EmissiveBoost, "0.00", v => _settings.EmissiveBoost = (float)v);
             AddColorRow("fx.shaders.shadecolor", ShadePalette, () => _settings.ToonShadeColor, v => _settings.ToonShadeColor = v);
             if (anime)
             {
@@ -237,48 +269,11 @@ public partial class EffectsWindow : Window
             AddSlider("fx.shaders.animeemissive", 0, 4, _settings.AnimeEmissiveIntensity, "0.00", v => _settings.AnimeEmissiveIntensity = (float)v);
             AddColorRow("fx.shaders.animeemissive.color", HighlightPalette, () => _settings.AnimeEmissiveColor, v => _settings.AnimeEmissiveColor = v);
             AddSlider("fx.shaders.metalintensity", 0, 2, _settings.MetalIntensity, "0.00", v => _settings.MetalIntensity = (float)v);
-            AddCheck("fx.shaders.metalramp", _settings.UseMetalRamp, v => _settings.UseMetalRamp = v);
             AddCheck("fx.shaders.softlight", _settings.SoftLight, v => _settings.SoftLight = v, true);
             if (_settings.SoftLight)
                 AddSlider("fx.shaders.softlight.highlight", 0, 1, _settings.SoftLightHighlight, "0.00", v => _settings.SoftLightHighlight = (float)v);
             AddCheck("fx.shaders.rimlightcolor", _settings.AnimeRimUseLightColor, v => _settings.AnimeRimUseLightColor = v);
             AddSlider("fx.shaders.animealpha", 0, 1, _settings.AnimeAlphaValue, "0.00", v => _settings.AnimeAlphaValue = (float)v);
-
-            AddSectionHeader("fx.shaders.section.matcap", true);
-            AddCheck("fx.shaders.matcap.enabled", _settings.MatCapEnabled, v => _settings.MatCapEnabled = v, true);
-            if (_settings.MatCapEnabled)
-            {
-                AddSlider("fx.shaders.matcap.intensity", 0, 3, _settings.MatCapIntensity, "0.00", v => _settings.MatCapIntensity = (float)v);
-                AddSlider("fx.shaders.matcap.hue", 0, 1, _settings.MatCapHue, "0.00", v => _settings.MatCapHue = (float)v);
-                AddSlider("fx.shaders.matcap.shadowfade", 0, 1, _settings.MatCapShadowFade, "0.00", v => _settings.MatCapShadowFade = (float)v);
-                AddCheck("fx.shaders.matcap.multiply", _settings.MatCapMultiply, v => _settings.MatCapMultiply = v);
-                AddColorRow("fx.shaders.matcap.color", RimPalette, () => _settings.MatCapColor, v => _settings.MatCapColor = v);
-            }
-
-            AddSectionHeader("fx.shaders.section.halftone", true);
-            AddCheck("fx.shaders.halftone.enabled", _settings.Halftone, v => _settings.Halftone = v, true);
-            if (_settings.Halftone)
-            {
-                AddSegment("fx.shaders.halftone.type", new[] { ("0", "fx.shaders.halftone.type.dots"), ("1", "fx.shaders.halftone.type.lines"), ("2", "fx.shaders.halftone.type.cross") },
-                    () => _settings.PatternType.ToString(), v => _settings.PatternType = int.Parse(v));
-                AddSegment("fx.shaders.halftone.apply", new[] { ("0", "fx.shaders.halftone.apply.shadow"), ("1", "fx.shaders.halftone.apply.second"), ("2", "fx.shaders.halftone.apply.all") },
-                    () => _settings.PatternApply.ToString(), v => _settings.PatternApply = int.Parse(v));
-                AddSegment("fx.shaders.halftone.source", new[] { ("0", "fx.shaders.halftone.source.math"), ("1", "fx.shaders.halftone.source.texture") },
-                    () => _settings.PatternSource.ToString(), v => _settings.PatternSource = int.Parse(v));
-                AddSegment("fx.shaders.halftone.space", new[] { ("0", "fx.shaders.halftone.space.surface"), ("1", "fx.shaders.halftone.space.screen") },
-                    () => _settings.PatternSpace.ToString(), v => _settings.PatternSpace = int.Parse(v));
-                AddSlider("fx.shaders.halftone.density", 1, 256, _settings.PatternDensity, "0", v => _settings.PatternDensity = (float)v);
-                AddSlider("fx.shaders.halftone.minpx", 0, 32, _settings.PatternMinPx, "0", v => _settings.PatternMinPx = (float)v);
-                AddSlider("fx.shaders.halftone.screencells", 8, 256, _settings.PatternScreenCells, "0", v => _settings.PatternScreenCells = (float)v);
-                AddSlider("fx.shaders.halftone.refdistance", 0.1, 30, _settings.PatternRefDistance, "0.0", v => _settings.PatternRefDistance = (float)v);
-                AddSlider("fx.shaders.halftone.distancescale", 0, 4, _settings.PatternDistanceScale, "0.00", v => _settings.PatternDistanceScale = (float)v);
-                AddSlider("fx.shaders.halftone.angle", 0, 360, _settings.PatternAngle, "0", v => _settings.PatternAngle = (float)v);
-                AddSlider("fx.shaders.halftone.range", 0, 1, _settings.PatternRangeStart, "0.00", v => _settings.PatternRangeStart = (float)v);
-                AddSlider("fx.shaders.halftone.rangeend", 0, 1, _settings.PatternRangeEnd, "0.00", v => _settings.PatternRangeEnd = (float)v);
-                AddSlider("fx.shaders.halftone.softness", 0, 1, _settings.PatternSoftness, "0.00", v => _settings.PatternSoftness = (float)v);
-                AddSlider("fx.shaders.halftone.strength", 0, 1, _settings.PatternStrength, "0.00", v => _settings.PatternStrength = (float)v);
-                AddColorRow("fx.shaders.halftone.color", OutlinePalette, () => _settings.PatternColor, v => _settings.PatternColor = v);
-            }
 
             AddSectionHeader("fx.shaders.section.face", true);
             AddCheck("fx.shaders.face.mode", _settings.FaceMode, v => _settings.FaceMode = v, true);
@@ -290,6 +285,22 @@ public partial class EffectsWindow : Window
                 AddCheck("fx.shaders.face.flip", _settings.FlipUvFace, v => _settings.FlipUvFace = v);
             }
 
+        }
+
+        // MatCap is available in both Toon and Anime (stylized) shading.
+        if (stylized)
+        {
+            AddSectionHeader("fx.shaders.section.matcap", true);
+            AddCheck("fx.shaders.matcap.enabled", _settings.MatCapEnabled, v => _settings.MatCapEnabled = v, true);
+            if (_settings.MatCapEnabled)
+            {
+                AddSlider("fx.shaders.matcap.intensity", 0, 3, _settings.MatCapIntensity, "0.00", v => _settings.MatCapIntensity = (float)v);
+                AddSlider("fx.shaders.matcap.hue", 0, 1, _settings.MatCapHue, "0.00", v => _settings.MatCapHue = (float)v);
+                AddSlider("fx.shaders.matcap.rotation", 0, 360, _settings.MatCapRotationDeg, "0", v => _settings.MatCapRotationDeg = (float)v);
+                AddSlider("fx.shaders.matcap.shadowfade", 0, 1, _settings.MatCapShadowFade, "0.00", v => _settings.MatCapShadowFade = (float)v);
+                AddCheck("fx.shaders.matcap.multiply", _settings.MatCapMultiply, v => _settings.MatCapMultiply = v);
+                AddColorRow("fx.shaders.matcap.color", RimPalette, () => _settings.MatCapColor, v => _settings.MatCapColor = v);
+            }
         }
 
         _activeGroup = null;

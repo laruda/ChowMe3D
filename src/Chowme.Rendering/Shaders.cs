@@ -39,7 +39,7 @@ internal static class Shaders
             float4 WireColor;         // rgb wireframe color
             float4 BackgroundImageParams; // x has custom background image, y image aspect, z view aspect, w unused
             float4 AnimeToggles;      // x shadowEdge, y threeShade, z softGradient, w halftone
-            float4 AnimeToggles2;     // x rimLight, y matCap, z metalRamp, w softLight
+            float4 AnimeToggles2;     // x rimLight, y matCap, z unused, w softLight
             float4 AnimeToggles3;     // x faceMode, y indicator, z getHit, w upgrade
             float4 AnimeParams1;      // x ramp smoothness, y texture brightness, z receiveShadow, w alphaValue
             float4 AnimeParams2;      // x second threshold, y second smooth, z soft gradient intensity, w soft gradient range
@@ -64,6 +64,8 @@ internal static class Shaders
             float4 AnimeIndicatorColor;
             float4 AnimeGetHitColor;
             float4 AnimeUpgradeColor;
+            float4 PostParams3;      // x lens flare intensity, y flare threshold, z flare size
+            float4 PbrParams;        // x parallax enabled, y parallax depth, z min layers, w max layers
         };
         """;
 
@@ -120,6 +122,7 @@ internal static class Shaders
             float4 ObjAnimeIndicatorColor;
             float4 ObjAnimeGetHitColor;
             float4 ObjAnimeUpgradeColor;
+            float4 ObjPbrParams;    // x parallax enabled, y parallax depth, z min layers, w max layers
         };
 
         Texture2D BaseColorTex : register(t0);
@@ -133,6 +136,7 @@ internal static class Shaders
         Texture2D FaceTex : register(t8);
         Texture2D DissolveTex : register(t9);
         Texture2D PatternTex : register(t10);
+        Texture2D HeightTex : register(t11);
         SamplerState MatSampler : register(s0);
         SamplerState ShadowSampler : register(s1);
         SamplerState EnvSampler : register(s2);
@@ -182,6 +186,7 @@ internal static class Shaders
         float3 EffAnimeIndicatorColor() { return ObjOverride() ? ObjAnimeIndicatorColor.rgb : AnimeIndicatorColor.rgb; }
         float3 EffAnimeGetHitColor() { return ObjOverride() ? ObjAnimeGetHitColor.rgb : AnimeGetHitColor.rgb; }
         float3 EffAnimeUpgradeColor() { return ObjOverride() ? ObjAnimeUpgradeColor.rgb : AnimeUpgradeColor.rgb; }
+        float4 EffPbrParams() { return ObjOverride() ? ObjPbrParams : PbrParams; }
 
         struct VSInput
         {
@@ -419,21 +424,43 @@ internal static class Shaders
             return max(shifted, 0.0);
         }
 
-        float3 ApplyMatCapColor(float3 color, float3 N, float3 V, int mapFlags, float lightRamp01)
+        // MatCap: sample a lit sphere texture with the view-space normal XY (the standard MatCap
+        // mapping used by Three.js and toon shaders). The normal points up in +Y, so the texture V
+        // is flipped to match images whose top row holds the highlight.
+        float3 SampleMatCap(float3 N)
+        {
+            float3 right = normalize(CameraRight.xyz);
+            float3 up = normalize(CameraUp.xyz);
+            float3 fwd = normalize(CameraForward.xyz);
+            float3 nv = normalize(float3(dot(N, right), dot(N, up), dot(N, -fwd)));
+            // MatCap rotation: turns the view-space normal around the view axis before the lookup.
+            float ang = EffAnimeToggles2().z * 6.2831853;
+            float s, c;
+            sincos(ang, s, c);
+            float2 nxy = float2(nv.x * c - nv.y * s, nv.x * s + nv.y * c);
+            float2 uv = float2(nxy.x, -nxy.y) * 0.495 + 0.5;
+            float3 mat = ToLinear(MatCapTex.Sample(MatSampler, saturate(uv)).rgb);
+            mat *= max(EffAnimeMatCapColor().rgb, 0.0);
+            return AnimeHueShift(mat, EffAnimeParams4().y * 360.0);
+        }
+
+        // MatCap is a shading replacement/multiplier, never an additive light: the texture already
+        // contains the lighting of the sphere. Mode 0 replaces the cel/PBR shading tinted by the
+        // base color; mode 1 (Multiply) keeps the scene shading and multiplies it by the MatCap.
+        float3 ApplyMatCapColor(float3 color, float3 albedo, float3 N, int mapFlags, float litMask)
         {
             if ((mapFlags & 32) == 0 || EffAnimeToggles2().y < 0.5) return color;
-            float3 camUp = normalize(CameraUp.xyz);
-            float3 right = normalize(cross(V, camUp) + float3(1e-5, 0.0, 0.0));
-            float3 up = cross(right, V);
-            float2 uv = float2(dot(right, N), dot(up, N)) * 0.5 + 0.5;
-            float3 mat = MatCapTex.Sample(MatSampler, uv).rgb * EffAnimeMatCapColor().rgb;
-            mat = AnimeHueShift(mat, EffAnimeParams4().y);
+            float intensity = max(EffAnimeParams4().x * max(MapParams3.x, 0.0), 0.0);
+            if (intensity < 0.0001) return color;
+            float3 mat = SampleMatCap(N);
+            // Shadow fade: 0 applies the MatCap only on lit areas, 1 keeps it everywhere.
+            float mask = lerp(saturate(litMask), 1.0, saturate(EffAnimeParams4().z));
+            float strength = saturate(intensity * mask);
             if (EffAnimeParams4().w < 0.5)
             {
-                float shadowFade = lerp(1.0, lightRamp01, EffAnimeParams4().z);
-                return color + mat * (EffAnimeParams4().x * shadowFade);
+                float3 matcapLit = mat * max(albedo, 0.0) * max(intensity, 1.0);
+                return lerp(color, matcapLit, strength);
             }
-            float strength = saturate(EffAnimeParams4().x);
             return color * lerp(float3(1.0, 1.0, 1.0), mat, strength);
         }
 
@@ -469,40 +496,6 @@ internal static class Shaders
             float dark = 2.0 * baseC * level + baseC * baseC * (1.0 - 2.0 * level);
             float bright = sqrt(max(baseC, 0.0)) * (2.0 * level - 1.0) + 2.0 * baseC * (1.0 - level);
             return lerp(dark, bright, step(0.5, level));
-        }
-
-        float2 AnimePatternRotate(float2 p, float angleDeg)
-        {
-            float s, c;
-            sincos(radians(angleDeg), s, c);
-            return float2(c * p.x - s * p.y, s * p.x + c * p.y);
-        }
-
-        float AnimePatternLayer(float2 p, float patternType, float tone, float cellsPerPx, float softness, int mapFlags)
-        {
-            if (EffAnimeParams6().z > 0.5 && (mapFlags & 256) != 0)
-            {
-                float threshold = PatternTex.Sample(MatSampler, p).r;
-                float edge = max(cellsPerPx * 2.0, 0.02) + softness;
-                edge = min(edge, min(tone, 1.0 - tone) * 2.0);
-                return saturate((tone - threshold) / max(edge, 1e-4) + 0.5);
-            }
-            float2 f = frac(p) - 0.5;
-            float dist;
-            if (patternType < 0.5) dist = length(f) * 2.0;
-            else if (patternType < 1.5) dist = abs(f.y) * 2.0;
-            else dist = min(abs(f.x), abs(f.y)) * 2.0;
-            float radius;
-            if (patternType < 0.5)
-            {
-                float exact = 2.0 * sqrt(saturate(tone) / 3.14159);
-                float fill = smoothstep(0.6, 1.0, saturate(tone));
-                radius = lerp(exact, 1.45, fill);
-            }
-            else if (patternType < 1.5) radius = saturate(tone);
-            else radius = 1.0 - sqrt(max(1.0 - saturate(tone), 0.0));
-            float edge = min(cellsPerPx * 2.0 + softness, max(radius * 2.0, 1e-4));
-            return saturate((radius - dist) / max(edge, 1e-4) + 0.5);
         }
 
         float4 AnimeShade(float3 baseCol, float3 rawBase, float3 N, float3 V, float3 worldPos, float2 uv, float2 screenUV,
@@ -586,19 +579,21 @@ internal static class Shaders
             if (EffAnimeParams3().y > 0.0001)
                 col += lightRamp01 * EffAnimeHairColor().rgb * EffAnimeParams3().y * lightColor;
 
-            if (EffAnimeParams12().w > 0.0001)
-                col += diffuseBright * EffAnimeEmissiveColor().rgb * EffAnimeParams12().w;
 
             float em = max(EffEmissiveBoost(), 0.0);
             float3 emissive = EmissiveFactorCutoff.rgb;
             if (Flags2.x > 0.5) emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
             col += emissive * em;
 
-            if (EffAnimeToggles2().z > 0.5)
+            // Stylized metal sheen (Metal intensity): brightens the lit side of the cel ramp. It works
+            // on every material; metallic surfaces get the full effect, non-metals a lighter version.
+            float metalIntensity = max(EffAnimeParams3().x, 0.0);
+            if (metalIntensity > 0.0001)
             {
-                float metalMask = saturate(metallic);
+                float metalMask = lerp(0.35, 1.0, saturate(metallic));
                 float metalGrad = smoothstep(0.10, 0.90, NdotL);
-                col += col * (metalGrad * metalMask * EffAnimeParams3().x);
+                float3 metalTint = lerp(float3(1.0, 1.0, 1.0), baseCol, 0.35);
+                col += (col * 0.90 + lightColor * metalTint * 0.25) * (metalGrad * metalMask * metalIntensity);
             }
 
             float specIntensity = max(EffToonHighlight(), 0.0);
@@ -613,7 +608,7 @@ internal static class Shaders
                 col += band * EffHighlightColor() * specIntensity * saturate(lightRamp01 * 2.0) * lightColor;
             }
 
-            col = ApplyMatCapColor(col, N, V, mapFlags, lightRamp01);
+            col = ApplyMatCapColor(col, baseCol, N, mapFlags, lightRamp01);
 
             if (EffAnimeToggles2().x > 0.5)
             {
@@ -631,59 +626,6 @@ internal static class Shaders
                 float lvl = 0.2;
                 float3 soft = float3(AnimeSoftLightChannel(col.r, lvl), AnimeSoftLightChannel(col.g, lvl), AnimeSoftLightChannel(col.b, lvl));
                 col = lerp(col, soft, EffAnimeParams3().z);
-            }
-
-            if (EffAnimeToggles().w > 0.5)
-            {
-                float3 painted = saturate(rawBase * lerp(rampShadowColor, rampLitColor, lightRamp01));
-                float pShade = 1.0 - dot(painted, float3(0.2126, 0.7152, 0.0722));
-                int pApply = (int)(EffAnimeParams6().y + 0.5);
-                float litInk = pApply > 1 ? 1.0 : 0.0;
-                float shadowInk = pApply == 1 ? 0.0 : 1.0;
-                float region = lerp(lerp(litInk, shadowInk, 1.0 - lightRamp01), 1.0, deepShadeMask);
-                float tone = saturate((saturate(pShade * region) - EffAnimeParams8().x) / max(EffAnimeParams8().y - EffAnimeParams8().x, 1e-3));
-                int pType = (int)(EffAnimeParams6().x + 0.5);
-                float pAng = EffAnimeParams5().y;
-                float pSoft = EffAnimeParams5().w;
-                float coverage = tone;
-                if (EffAnimeParams6().w < 0.5)
-                {
-                    float3 wN = pow(abs(N), 8.0);
-                    wN /= max(wN.x + wN.y + wN.z, 1e-4);
-                    float posPerPx = max((length(ddx(worldPos)) + length(ddy(worldPos))) * 0.5, 1e-5);
-                    float cellsPerPx = EffAnimeParams5().x * posPerPx;
-                    float3 pPos = worldPos;
-                    float covX = AnimePatternLayer(AnimePatternRotate(pPos.zy, pAng) * EffAnimeParams5().x, pType, tone, cellsPerPx, pSoft, mapFlags);
-                    float covY = AnimePatternLayer(AnimePatternRotate(pPos.xz, pAng) * EffAnimeParams5().x, pType, tone, cellsPerPx, pSoft, mapFlags);
-                    float covZ = AnimePatternLayer(AnimePatternRotate(pPos.xy, pAng) * EffAnimeParams5().x, pType, tone, cellsPerPx, pSoft, mapFlags);
-                    coverage = covX * wN.x + covY * wN.y + covZ * wN.z;
-                    float cellPx = (1.0 / max(EffAnimeParams5().x, 1e-3)) / posPerPx;
-                    float fade = saturate((cellPx - EffAnimeParams7().x * 0.5) / max(EffAnimeParams7().x * 0.5, 1e-3));
-                    coverage = lerp(tone, coverage, fade);
-                }
-                else
-                {
-                    float4 anchorCS = mul(float4(0.0, 0.0, 0.0, 1.0), ViewProj);
-                    float2 anchorUV = float2(0.5, 0.5);
-                    if (anchorCS.w > 1e-4)
-                    {
-                        anchorUV = float2(anchorCS.x / anchorCS.w, anchorCS.y / anchorCS.w) * 0.5 + 0.5;
-                        anchorUV.y = 1.0 - anchorUV.y;
-                    }
-                    float aspect = PostParams2.w / max(PostParams2.z, 1e-6);
-                    float2 p = screenUV - anchorUV;
-                    p.x *= aspect;
-                    float d = distance(float3(0.0, 0.0, 0.0), CameraPos.xyz);
-                    float ratio = d / max(EffAnimeParams7().z, 0.01);
-                    float effCells = EffAnimeParams7().y * pow(max(ratio, 1e-3), EffAnimeParams7().w);
-                    p = AnimePatternRotate(p * effCells, pAng);
-                    float cellsPerPx = effCells * PostParams2.w;
-                    coverage = AnimePatternLayer(p, pType, tone, cellsPerPx, pSoft, mapFlags);
-                    float cellPx = 1.0 / max(effCells * PostParams2.w, 1e-4);
-                    float fade = saturate((cellPx - EffAnimeParams7().x * 0.5) / max(EffAnimeParams7().x * 0.5, 1e-3));
-                    coverage = lerp(tone, coverage, fade);
-                }
-                col = lerp(col, EffAnimePatternColor().rgb, coverage * EffAnimeParams5().z);
             }
 
             float outAlpha = 1.0;
@@ -757,20 +699,85 @@ internal static class Shaders
             float3 emissive = EmissiveFactorCutoff.rgb;
             if (Flags2.x > 0.5) emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
             col += emissive * em;
-            col = ApplyMatCapColor(col, N, V, mapFlags, lit);
+            col = ApplyMatCapColor(col, albedo, N, mapFlags, lit);
             return col;
         }
 
         float4 PSMain(VSOut i) : SV_Target
         {
             int mapFlags = (int)(MapParams.w + 0.5);
+            int shadingMode = (int)((ShadingOverride.y > 0.5 ? ShadingOverride.x : ShadingParams.x) + 0.5);
+            float3 Ngeo = normalize(i.Normal);
+            float3 V = normalize(CameraPos.xyz - i.WorldPos);
+            float2 uv = i.UV;
+            bool doubleSided = Flags2.y > 0.5;
+            float3 T = float3(0.0, 0.0, 0.0);
+            float3 B = float3(0.0, 0.0, 0.0);
+            // Parallax works in every shading mode (PBR, Toon and Anime); unlit materials skip it.
+            bool wantsParallax = Flags2.w < 0.5 && (mapFlags & 4096) != 0 && EffPbrParams().x > 0.5;
+            if (Flags.y > 0.5 || wantsParallax)
+            {
+                float3 dp1 = ddx(i.WorldPos);
+                float3 dp2 = ddy(i.WorldPos);
+                float2 duv1 = ddx(i.UV);
+                float2 duv2 = ddy(i.UV);
+                float3 dp2perp = cross(dp2, Ngeo);
+                float3 dp1perp = cross(Ngeo, dp1);
+                T = dp2perp * duv1.x + dp1perp * duv2.x;
+                B = dp2perp * duv1.y + dp1perp * duv2.y;
+                float invmax = rsqrt(max(dot(T, T), dot(B, B)) + 1e-12);
+                T *= invmax;
+                B *= invmax;
+            }
+
+            // Parallax occlusion mapping (PBR + custom height map): offset UVs before sampling every map.
+            if (wantsParallax)
+            {
+                float4 pp = EffPbrParams();
+                float3 viewTS = float3(dot(V, T), dot(V, B), dot(V, Ngeo));
+                // Clamp the grazing angle and the total offset so shallow views never jump across
+                // the whole height map (those jumps produced the dark patches at small angles).
+                float2 slope = viewTS.xy / max(abs(viewTS.z), 0.35);
+                float slopeLen = length(slope);
+                if (slopeLen > 1.0) slope /= slopeLen;
+                // Curvature/texel-density guard: on tightly curved or very dense UV surfaces the
+                // offset would swim; fade it out smoothly there instead of producing dark patches.
+                float texelSize = max(length(ddx(uv)), length(ddy(uv)));
+                float curvatureFade = saturate(1.0 / (1.0 + texelSize * 40.0));
+                float facingW = abs(dot(Ngeo, V));
+                float numLayers = clamp(lerp(pp.w, pp.z, facingW), 4.0, 128.0);
+                float layerDepth = 1.0 / numLayers;
+                float depthScale = clamp(max(pp.y, 0.0) * max(MapParams3.y, 0.0), 0.0, 0.25) * curvatureFade;
+                float2 deltaUV = slope * depthScale / numLayers;
+                float2 currUV = uv;
+                float currentLayerDepth = 0.0;
+                float currentDepth = 1.0 - HeightTex.Sample(MatSampler, currUV).r;
+                int steps = 0;
+                while (currentLayerDepth < currentDepth && steps < 128)
+                {
+                    currUV -= deltaUV;
+                    currentDepth = 1.0 - HeightTex.Sample(MatSampler, currUV).r;
+                    currentLayerDepth += layerDepth;
+                    steps++;
+                }
+                float2 prevUV = currUV + deltaUV;
+                float prevDepth = 1.0 - HeightTex.Sample(MatSampler, prevUV).r;
+                float afterDepth = currentDepth - currentLayerDepth;
+                float beforeDepth = prevDepth - (currentLayerDepth - layerDepth);
+                float weight = saturate(afterDepth / max(afterDepth - beforeDepth, 1e-4));
+                uv = lerp(uv, lerp(currUV, prevUV, weight), curvatureFade);
+            }
+
             float4 texBase = float4(1.0, 1.0, 1.0, 1.0);
             if (Flags.x > 0.5)
             {
-                texBase = BaseColorTex.Sample(MatSampler, i.UV);
+                texBase = BaseColorTex.Sample(MatSampler, uv);
             }
 
-            float4 baseColor = BaseColorFactor;
+            // A zero base color factor must not cancel a map or a multiplier: in that case the map/multiplier works alone.
+            float3 baseFactor = BaseColorFactor.rgb;
+            if (dot(baseFactor, float3(1.0, 1.0, 1.0)) < 0.0001 && (Flags.x > 0.5 || abs(MapParams2.x - 1.0) > 0.0001)) baseFactor = float3(1.0, 1.0, 1.0);
+            float4 baseColor = float4(baseFactor, BaseColorFactor.a);
             if (Flags.x > 0.5)
             {
                 baseColor.rgb *= ToLinear(texBase.rgb);
@@ -792,30 +799,16 @@ internal static class Shaders
                 return float4(unlit, alpha);
             }
 
-            float3 V = normalize(CameraPos.xyz - i.WorldPos);
-            float3 N = normalize(i.Normal);
-            bool doubleSided = Flags2.y > 0.5;
+            float3 N = Ngeo;
             if (doubleSided && dot(N, V) < 0.0) N = -N;
 
             if (Flags.y > 0.5)
             {
-                float3 tn = NormalTex.Sample(MatSampler, i.UV).xyz * 2.0 - 1.0;
+                float3 tn = NormalTex.Sample(MatSampler, uv).xyz * 2.0 - 1.0;
                 if (MapParams2.z < 0.0) tn.y = -tn.y;
                 float normalScale = Params.z * max(EffNormalStrength(), 0.0) * max(MapParams2.y, 0.0);
                 tn.xy *= normalScale;
                 tn = normalize(tn);
-
-                float3 dp1 = ddx(i.WorldPos);
-                float3 dp2 = ddy(i.WorldPos);
-                float2 duv1 = ddx(i.UV);
-                float2 duv2 = ddy(i.UV);
-                float3 dp2perp = cross(dp2, N);
-                float3 dp1perp = cross(N, dp1);
-                float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
-                float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
-                float invmax = rsqrt(max(dot(T, T), dot(B, B)) + 1e-12);
-                T *= invmax;
-                B *= invmax;
                 N = normalize(tn.x * T + tn.y * B + tn.z * N);
                 if (doubleSided && dot(N, V) < 0.0) N = -N;
             }
@@ -824,15 +817,18 @@ internal static class Shaders
             float4 mrSample = float4(1.0, 1.0, 1.0, 1.0);
             if (Flags.z > 0.5)
             {
-                mrSample = MetalRoughTex.Sample(MatSampler, i.UV);
+                mrSample = MetalRoughTex.Sample(MatSampler, uv);
             }
             // Multipliers scale the material factors/maps too, even without a custom map.
+            // When the material factor is 0, a map or a moved multiplier works alone instead of staying at 0.
             float roughScale = max(MapParams.z, 0.0);
             float metalScale = max(MapParams.y, 0.0);
-            float baseRoughness = clamp(Params.y * roughScale, 0.045, 1.0);
-            float baseMetallic = saturate(Params.x * metalScale);
-            float roughness = Flags.z > 0.5 ? clamp(Params.y * mrSample.g * roughScale, 0.045, 1.0) : baseRoughness;
-            float metallic = Flags.z > 0.5 ? saturate(Params.x * mrSample.b * metalScale) : baseMetallic;
+            float metalFactor = Params.x > 0.0001 ? Params.x : ((abs(metalScale - 1.0) > 0.0001 || (mapFlags & 2) != 0) ? 1.0 : 0.0);
+            float roughFactor = Params.y > 0.0001 ? Params.y : ((abs(roughScale - 1.0) > 0.0001 || (mapFlags & 4) != 0) ? 1.0 : 0.045);
+            float baseRoughness = clamp(roughFactor * roughScale, 0.045, 1.0);
+            float baseMetallic = saturate(metalFactor * metalScale);
+            float roughness = Flags.z > 0.5 ? clamp(roughFactor * mrSample.g * roughScale, 0.045, 1.0) : baseRoughness;
+            float metallic = Flags.z > 0.5 ? saturate(metalFactor * mrSample.b * metalScale) : baseMetallic;
             if ((mapFlags & 4) != 0)
             {
                 // Custom roughness map: packed G already stores roughness (smoothness maps are inverted on load).
@@ -847,7 +843,7 @@ internal static class Shaders
             float occlusion = 1.0;
             if (Flags.w > 0.5)
             {
-                float aoSample = OcclusionTex.Sample(MatSampler, i.UV).r;
+                float aoSample = OcclusionTex.Sample(MatSampler, uv).r;
                 if ((mapFlags & 1) != 0) occlusion = aoSample;
                 else occlusion = lerp(1.0, aoSample, Params.w);
             }
@@ -855,23 +851,33 @@ internal static class Shaders
             occlusion = saturate(occlusion * max(MapParams.x, 0.0));
 
             // Per-object shading override (Model tab) or the global shading mode (Scene tab).
-            int shadingMode = (int)((ShadingOverride.y > 0.5 ? ShadingOverride.x : ShadingParams.x) + 0.5);
             if (shadingMode > 0)
             {
                 float3 stylized;
                 float outAlpha = alpha;
                 if (shadingMode > 1)
                 {
-                    float4 animeOut = AnimeShade(baseColor.rgb, texBase.rgb, N, V, i.WorldPos, i.UV, i.ScreenUV, metallic, roughness, occlusion, mapFlags);
+                    float4 animeOut = AnimeShade(baseColor.rgb, texBase.rgb, N, V, i.WorldPos, uv, i.ScreenUV, metallic, roughness, occlusion, mapFlags);
                     if (animeOut.a < 0.5) discard;
                     stylized = animeOut.rgb;
                     outAlpha = saturate(alpha * saturate(EffAnimeParams1().w));
                 }
                 else
                 {
-                    stylized = StylizedShade(baseColor.rgb, N, V, i.WorldPos, i.UV, 0.0, occlusion, metallic, roughness, mapFlags);
+                    stylized = StylizedShade(baseColor.rgb, N, V, i.WorldPos, uv, 0.0, occlusion, metallic, roughness, mapFlags);
                 }
-                return float4(ApplyGrade(stylized), outAlpha);
+                float3 graded = ApplyGrade(stylized);
+                if (shadingMode > 1)
+                {
+                    // Stylized emission is added after grading so it stays bright and feeds the bloom pass.
+                    float emissionIntensity = max(EffAnimeParams12().w, 0.0);
+                    if (emissionIntensity > 0.0001)
+                    {
+                        float3 emissionBase = baseColor.rgb * max(EffAnimeParams1().y, 0.0);
+                        graded += emissionBase * EffAnimeEmissiveColor().rgb * emissionIntensity;
+                    }
+                }
+                return float4(graded, outAlpha);
             }
 
             // Approximate MToon (VRM avatars): two-tone toon shading, shade color, rim light and emissive.
@@ -890,12 +896,18 @@ internal static class Shaders
                 float3 rim = ToonRimColor.rgb * (fres + ToonParams.z) * lerp(1.0, 0.35 + 0.65 * lit, ToonParams.w);
                 toonColor += rim;
                 float3 toonEmissive = EmissiveFactorCutoff.rgb;
-                if (Flags2.x > 0.5) toonEmissive *= ToLinear(EmissiveTex.Sample(MatSampler, i.UV).rgb);
-                toonColor += toonEmissive;
+                if (Flags2.x > 0.5) toonEmissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
+                toonColor += toonEmissive * max(EffEmissiveBoost(), 0.0);
                 return float4(ApplyGrade(toonColor), alpha);
             }
 
             float3 albedo = baseColor.rgb;
+            // A black base color makes a metallic surface almost invisible; when the user assigns a custom
+            // metallic map, fall back to a neutral metal tint so the map always has a visible effect.
+            if (metallic > 0.001 && (mapFlags & 2) != 0 && max(albedo.r, max(albedo.g, albedo.b)) < 0.02)
+            {
+                albedo = float3(0.78, 0.78, 0.82);
+            }
             float3 F0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
             float NdotV = saturate(dot(N, V)) + 1e-5;
 
@@ -948,22 +960,59 @@ internal static class Shaders
                 color += KeyColor.rgb * KeyDirIntensity.w * glint * Fenv * 0.20 * shadow * AmbientGround.w;
             }
 
-            // Emissive
+            // Emissive (the boost also works in PBR; before it was only applied in Toon/Anime).
             float3 emissive = EmissiveFactorCutoff.rgb;
             if (Flags2.x > 0.5)
             {
-                emissive *= ToLinear(EmissiveTex.Sample(MatSampler, i.UV).rgb);
+                emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
             }
-            color += emissive;
+            color += emissive * max(EffEmissiveBoost(), 0.0);
             // Custom MatCap maps also show in PBR so assigning one always has an effect.
-            color = ApplyMatCapColor(color, N, V, mapFlags, saturate(dot(N, normalize(KeyDirIntensity.xyz))));
+            color = ApplyMatCapColor(color, albedo, N, mapFlags, saturate(dot(N, Lkey)));
 
             return float4(ApplyGrade(color), alpha);
+        }
+
+        // Lens-flare source pass: writes what each mesh emits (and the stylized anime emission) so
+        // mesh lights and emissive materials feed the lens flare without adding ghost mesh copies.
+        float4 EmissivePS(VSOut i) : SV_Target
+        {
+            int shadingMode = (int)((ShadingOverride.y > 0.5 ? ShadingOverride.x : ShadingParams.x) + 0.5);
+            float2 uv = i.UV;
+            // Alpha-masked cutouts must not emit or block light outside their opaque shape.
+            if (Flags2.z > 0.5)
+            {
+                float a = BaseColorFactor.a;
+                if (Flags.x > 0.5) a *= BaseColorTex.Sample(MatSampler, uv).a;
+                if (a < EmissiveFactorCutoff.a) discard;
+            }
+            float3 emissive = max(EmissiveFactorCutoff.rgb, 0.0);
+            if (Flags2.x > 0.5) emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
+            emissive *= max(EffEmissiveBoost(), 0.0);
+            float3 display = ApplyGrade(emissive);
+            if (shadingMode > 1)
+            {
+                float emissionIntensity = max(EffAnimeParams12().w, 0.0);
+                if (emissionIntensity > 0.0001)
+                {
+                    float3 baseColor = BaseColorFactor.rgb;
+                    if (Flags.x > 0.5) baseColor *= ToLinear(BaseColorTex.Sample(MatSampler, uv).rgb);
+                    baseColor *= max(MapParams2.x, 0.0) * ToLinear(max(BaseColorTint.rgb, 0.0)) * i.Color.rgb;
+                    display += baseColor * max(EffAnimeParams1().y, 0.0) * EffAnimeEmissiveColor().rgb * emissionIntensity;
+                }
+            }
+            return float4(display, 1.0);
         }
 
         float4 WirePS(VSOut i) : SV_Target
         {
             return float4(WireColor.rgb, saturate(WireColor.a));
+        }
+
+        // Onion-skin ghost: flat colour and opacity from the material BaseColorFactor.
+        float4 OnionPS(VSOut i) : SV_Target
+        {
+            return float4(BaseColorFactor.rgb, saturate(BaseColorFactor.a));
         }
         """;
 
@@ -1040,7 +1089,14 @@ internal static class Shaders
         {
             bool objOverride = ObjTweaks4.w > 0.5;
             float outlineWidth = max(objOverride ? ObjTweaks3.x : ShadingParams.w, 0.0);
-            float3 p = i.Pos + normalize(i.Nrm) * (ShadingParams.y * outlineWidth);
+            float3 n = normalize(i.Nrm);
+            // View-angle outline: thicker on silhouettes, thinner on surfaces facing the camera.
+            float3 v = normalize(CameraPos.xyz - i.Pos);
+            float facing = saturate(abs(dot(n, v)));
+            float angleScale = lerp(1.35, 0.72, facing);
+            // Per-material outline scale (map override, 1 by default).
+            float materialScale = max(MapParams2.w, 0.0);
+            float3 p = i.Pos + n * (ShadingParams.y * outlineWidth * angleScale * materialScale);
             return mul(float4(p, 1.0), ViewProj);
         }
 
@@ -1244,6 +1300,7 @@ internal static class Shaders
 
         Texture2D PostTex : register(t0);
         SamplerState PostSampler : register(s0);
+        Texture2D FlareTex : register(t1);
 
         struct VSOut
         {
@@ -1310,15 +1367,67 @@ internal static class Shaders
                     for (int iy = -2; iy <= 2; iy++)
                     {
                         float2 o = float2(ix, iy);
-                        float3 s = PostTex.Sample(PostSampler, uv + o * texel * 2.5).rgb;
-                        float br = max(s.r, max(s.g, s.b));
-                        float k = saturate((br - threshold) / max(1.0 - threshold, 0.001));
-                        float w = exp(-dot(o, o) * 0.35);
-                        sum += s * k * w;
-                        wsum += w;
+                        float falloff = exp(-dot(o, o) * 0.35);
+                        // Two rings: a tight glow and a wider halo so emission blooms into the scene.
+                        for (int ring = 0; ring < 2; ring++)
+                        {
+                            float radius = ring == 0 ? 2.0 : 5.5;
+                            float ringWeight = ring == 0 ? 1.0 : 0.75;
+                            // Bloom source is the emissive/flare pass (only lights and emissive meshes
+                            // emit there), so the threshold filters real emitters and not the whole scene.
+                            float3 s = FlareTex.Sample(PostSampler, uv + o * texel * radius).rgb;
+                            float br = max(s.r, max(s.g, s.b));
+                            float k = saturate((br - threshold) / max(1.0 - threshold, 0.001));
+                            float w = falloff * ringWeight;
+                            sum += s * k * w;
+                            wsum += w;
+                        }
                     }
                 }
                 c += (sum / max(wsum, 0.0001)) * bloom * 1.6;
+            }
+
+            // Lens flare: light ghosts mirrored across the centre, a soft halo and a wide streak.
+            float flare = PostParams3.x;
+            if (flare > 0.001)
+            {
+                float flareThreshold = max(PostParams3.y, 0.001);
+                float flareSize = max(PostParams3.z, 0.1);
+                float2 dir = uv - 0.5;
+                float3 fl = float3(0.0, 0.0, 0.0);
+                float totalW = 0.0;
+                for (int gi = 1; gi <= 5; gi++)
+                {
+                    float t = 1.0 - gi * 0.32 * flareSize;
+                    float2 suv = 0.5 + dir * t;
+                    if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
+                    float3 s = FlareTex.Sample(PostSampler, suv).rgb;
+                    float br = max(s.r, max(s.g, s.b));
+                    float k = saturate((br - flareThreshold) / max(1.0 - flareThreshold, 0.001));
+                    float wgt = 1.0 - gi * 0.12;
+                    float3 tint = lerp(float3(0.55, 0.78, 1.0), float3(1.0, 0.72, 0.42), (gi - 1) / 4.0);
+                    fl += s * k * tint * wgt;
+                    totalW += wgt;
+                }
+                float2 haloUV = 0.5 + dir * (1.0 + 0.45 * flareSize);
+                if (haloUV.x >= 0.0 && haloUV.x <= 1.0 && haloUV.y >= 0.0 && haloUV.y <= 1.0)
+                {
+                    float3 hs = FlareTex.Sample(PostSampler, haloUV).rgb;
+                    float hb = max(hs.r, max(hs.g, hs.b));
+                    float hk = saturate((hb - flareThreshold) / max(1.0 - flareThreshold, 0.001));
+                    fl += hs * hk * float3(0.75, 0.88, 1.0) * 0.45;
+                    totalW += 0.45;
+                }
+                float2 streakUV = float2(saturate(0.5 + dir.x * (0.55 + 0.25 * flareSize)), 0.5 + dir.y * 0.12);
+                if (streakUV.x >= 0.0 && streakUV.x <= 1.0)
+                {
+                    float3 ss = FlareTex.Sample(PostSampler, streakUV).rgb;
+                    float sb = max(ss.r, max(ss.g, ss.b));
+                    float sk = saturate((sb - flareThreshold) / max(1.0 - flareThreshold, 0.001));
+                    fl += ss * sk * float3(0.85, 0.92, 1.0) * 0.6;
+                    totalW += 0.6;
+                }
+                c += fl * (flare * 0.55 / max(totalW, 1.0));
             }
 
             // Vignette.

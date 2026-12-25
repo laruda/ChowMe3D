@@ -83,21 +83,21 @@ Chowme 3D is built as a native desktop application, not a wrapped web app.
 
 | Layer | Technology |
 |---|---|
-| Application UI | **C# / .NET 10 / WPF** on Windows x64 |
-| Graphics API | **Direct3D 11** through **Veldrid 4.9**, creating the D3D11 device directly on the native viewport window |
-| Shaders | Custom **HLSL** shaders compiled at runtime by the Direct3D 11 backend: PBR metallic-roughness, toon/anime shading with outlines, shadow mapping, HDR environment lighting, post-processing, face-orientation, wireframe, ruler and viewport gizmo overlays |
+| Application UI | **C# / .NET 10 / WPF** on Windows x64; **Avalonia 11.3** frontend for Linux x64 |
+| Graphics API | **Veldrid 4.9** with **Direct3D 11** (current engine, default) or **Vulkan** — selectable in Settings on Windows; the Linux frontend uses Vulkan |
+| Shaders | Custom shaders for PBR metallic-roughness, toon/anime shading with outlines, shadow mapping, HDR environment lighting, post-processing, face-orientation, wireframe, ruler and viewport gizmo overlays: **HLSL** compiled at runtime on Direct3D 11 and precompiled **SPIR-V** on Vulkan |
 | Model loading | **AssimpNetter 6.0.6** (Assimp) plus custom loaders for **VRM**, **PMX**, **VRML**, **OpenUSD** (via the bundled `chowme-usd.exe` converter) and glTF content |
 | Image and texture decoding | **SixLabors.ImageSharp 3.1.12** plus custom **Radiance HDR** and **OpenEXR** decoders |
 | Packaging | Self-contained Windows x64 publish + **Inno Setup** installer (no administrator rights required) |
 
-The renderer is a custom pipeline: a real-time Direct3D 11 scene pass with shadow maps, environment lighting and material textures, followed by a full-screen post-processing pass (tone mapping, exposure, contrast, saturation, bloom, vignette, chromatic aberration, grain and sharpening). Overlays such as the ruler, axes and face-orientation view share the same GPU pipeline.
+The renderer is a shared cross-platform pipeline: a real-time scene pass (Direct3D 11 or Vulkan) with shadow maps, environment lighting and material textures, followed by a full-screen post-processing pass (tone mapping, exposure, contrast, saturation, bloom, vignette, chromatic aberration, grain and sharpening). Overlays such as the ruler, axes and face-orientation view share the same GPU pipeline.
 
 ## Supported operating systems
 
-- **Windows 10 x64** (version 1809 / build 17763 or later)
-- **Windows 11 x64**
+- **Windows 10 x64** (version 1809 / build 17763 or later) and **Windows 11 x64**
+- **Linux x64** (preview): Avalonia frontend with the Vulkan renderer. Open models, orbit/pan/zoom, animation playback, a collapsible scene hierarchy, mesh selection (from the hierarchy or by clicking the viewport, with a wireframe highlight), lighting, shading modes, environment presets, basic post-processing (bloom, vignette, chromatic aberration, grain, sharpen and lens flare) and PNG capture are available.
 
-That is the current supported platform for this release. Chowme 3D is built on WPF, Win32 window hosting and Direct3D 11, so **there is no native Linux or macOS build yet**. A Linux version requires a separate port of the interface and viewport host (for example a cross-platform UI toolkit plus a Vulkan/OpenGL rendering path) rather than a simple rebuild. Native Linux support is an ambition for the future; it is not available in version 1.0.0.
+On Windows, choose **Settings → Graphics backend → Current (Direct3D 11)** or **Vulkan** and restart the app to switch. macOS is not supported.
 
 ## Hardware requirements
 
@@ -120,16 +120,18 @@ Chowme 3D is lightweight, but large models, 4K textures and high-resolution view
 
 **Nothing extra needs to be installed.**
 
-- The release is **self-contained** and includes the .NET runtime.
+- The release is **self-contained** and includes the .NET runtime, on Windows and on Linux.
 - DirectX 11 and the required system libraries ship with Windows 10/11; install your GPU vendor's current graphics driver.
-- The installer installs per user and does **not** require administrator rights.
+- The Linux package does not need .NET 10 installed separately. It needs glibc 2.38+, an X11 desktop and a working Vulkan driver (`libvulkan1` plus your GPU driver, for example `mesa-vulkan-drivers`). WSLg works too.
+- The Windows installer installs per user and does **not** require administrator rights.
 - No web browser, Electron, Node.js, Python, Unity or Unreal is needed.
 - No internet connection is required to view models.
 
 ### For building from source
 
-- Windows 10/11 x64
+- Windows 10/11 x64 or Linux x64
 - **.NET 10 SDK**
+- On Linux: glibc 2.38 or newer (for example Ubuntu 24.04+) and a working Vulkan loader and GPU driver (`libvulkan1` + your GPU driver, for example `mesa-vulkan-drivers`)
 - **Inno Setup 6** (only to compile the `.exe` installer)
 - Optional: Python 3 with Pillow (only to regenerate logo assets from `tools/logo-source.png`)
 
@@ -141,6 +143,18 @@ dotnet publish src/Chowme/Chowme.csproj -c Release -r win-x64 --self-contained t
 # Compile the installer
 ISCC.exe installer\Chowme.iss
 ```
+
+```bash
+# Publish the self-contained Linux frontend (no .NET 10 runtime needed)
+dotnet publish src/Chowme.Linux/Chowme.Linux.csproj -c Release -r linux-x64 --self-contained true \
+  -p:DebugType=none -p:DebugSymbols=false -o build/linux/Chowme-3D-linux-x64
+
+# Run it (or launch chowme-3d.desktop from the package folder)
+chmod +x build/linux/Chowme-3D-linux-x64/Chowme build/linux/Chowme-3D-linux-x64/chowme-3d.desktop
+./build/linux/Chowme-3D-linux-x64/Chowme model.glb
+```
+
+The package includes `Chowme`, `chowme-3d.desktop`, `chowme.png` and the .NET runtime.
 
 The output is `build\publish\` and `build\Chowme-Setup-1.0.0.exe`.
 

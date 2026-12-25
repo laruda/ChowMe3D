@@ -105,6 +105,11 @@ public sealed class MeshData
     public VertexData[] Vertices { get; set; } = Array.Empty<VertexData>();
     public uint[] Indices { get; set; } = Array.Empty<uint>();
 
+    /// <summary>Original source polygons (3+ vertex indices per face, in face order) so quads stay quads.</summary>
+    public uint[] FaceIndices { get; set; } = Array.Empty<uint>();
+    /// <summary>Vertex count of each original source face (3 triangle, 4 quad, ...).</summary>
+    public int[] FaceSizes { get; set; } = Array.Empty<int>();
+
     /// <summary>Current world-space geometry (baked pose after load, animated pose during playback).</summary>
     public VertexData[] WorldVertices { get; set; } = Array.Empty<VertexData>();
 
@@ -286,8 +291,13 @@ public sealed class MapOverrideConfig
     public bool EmissiveCleared { get; set; }
     public float EmissiveScale { get; set; } = 1f;
 
+    public TextureData? HeightMap { get; set; }
+    public float HeightScale { get; set; } = 1f;
+
     public TextureData? MatCapMap { get; set; }
     public float MatCapScale { get; set; } = 1f;
+    /// <summary>Per-object outline width multiplier for the Anime outline pass.</summary>
+    public float OutlineScale { get; set; } = 1f;
 
     // Anime style maps
     public TextureData? FaceMap { get; set; }
@@ -295,13 +305,13 @@ public sealed class MapOverrideConfig
 
     public bool HasAnyMap => BaseColorMap != null || NormalMap != null || AoMap != null
                              || MetallicMap != null || RoughnessMap != null || EmissiveMap != null
-                             || MatCapMap != null || FaceMap != null || PatternMap != null;
+                             || HeightMap != null || MatCapMap != null || FaceMap != null || PatternMap != null;
 
     /// <summary>True when the configuration has any texture, non-default multiplier, invert flag or tint.</summary>
     public bool HasAnySettings => HasAnyMap
         || BaseColorCleared || NormalCleared || AoCleared || MetallicCleared || RoughnessCleared || EmissiveCleared
         || BaseColorScale != 1f || NormalScale != 1f || AoScale != 1f || MetallicScale != 1f
-        || RoughnessScale != 1f || EmissiveScale != 1f || MatCapScale != 1f
+        || RoughnessScale != 1f || EmissiveScale != 1f || HeightScale != 1f || MatCapScale != 1f || OutlineScale != 1f
         || AoInvert || MetallicInvert || RoughnessInvert || !NormalOpenGL
         || (BaseColorTintEnabled && BaseColorTint != Vector3.One);
 }
@@ -315,6 +325,13 @@ public sealed class ObjectShaderOverride
     public float ShadowStrength { get; set; } = 0.86f;
     public float NormalStrength { get; set; } = 1f;
     public float SpecularScale { get; set; } = 1f;
+    public bool ParallaxEnabled { get; set; }
+    public float ParallaxDepth { get; set; } = 0.05f;
+    public float ParallaxMinLayers { get; set; } = 8f;
+    public float ParallaxMaxLayers { get; set; } = 64f;
+    public bool TessellationEnabled { get; set; }
+    public int TessellationLevel { get; set; } = 2;
+    public float TessellationHeight { get; set; } = 0.03f;
     public float ToonCutoff { get; set; }
     public float ToonSoftness { get; set; } = 0.5f;
     public float ToonShadow { get; set; } = 1f;
@@ -353,14 +370,14 @@ public sealed class ObjectShaderOverride
     public Vector3 AnimeEmissiveColor { get; set; } = Vector3.One;
     public float AnimeEmissiveIntensity { get; set; }
     public float MetalIntensity { get; set; } = 1.0f;
-    public bool UseMetalRamp { get; set; } = true;
     public bool SoftLight { get; set; } = true;
     public float SoftLightHighlight { get; set; } = 0.5f;
     public bool AnimeRimUseLightColor { get; set; }
     public float AnimeAlphaValue { get; set; } = 1.0f;
-    public bool MatCapEnabled { get; set; } = true;
+    public bool MatCapEnabled { get; set; }
     public float MatCapIntensity { get; set; } = 1.0f;
     public float MatCapHue { get; set; }
+    public float MatCapRotationDeg { get; set; }
     public bool MatCapMultiply { get; set; }
     public float MatCapShadowFade { get; set; }
     public Vector3 MatCapColor { get; set; } = Vector3.One;
@@ -506,6 +523,9 @@ public sealed class ModelScene
 
     public int TotalVertices => Meshes.Sum(m => m.Vertices.Length);
     public int TotalTriangles => Meshes.Sum(m => m.Indices.Length / 3);
+    /// <summary>Total source polygons: quads count as one face. Falls back to triangles for triangle-only loaders.</summary>
+    public long TotalFaces => Meshes.Sum(m => (long)(m.FaceSizes.Length > 0 ? m.FaceSizes.Length : m.Indices.Length / 3));
+    public bool HasQuads => Meshes.Any(m => m.FaceSizes.Any(s => s == 4));
     public int MeshCount => Meshes.Count;
     public int MaterialCount => Materials.Count;
     public int TextureCount => Textures.Count;

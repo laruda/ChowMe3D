@@ -13,8 +13,8 @@ using Chowme.Rendering;
 namespace Chowme.Controls;
 
 /// <summary>
-/// Win32 host window (HwndHost) that owns the Direct3D 11 renderer and forwards native mouse,
-/// wheel, keyboard and file-drop messages to the renderer.
+/// Win32 host window (HwndHost) that owns the renderer (Direct3D 11 or Vulkan) and forwards native
+/// mouse, wheel, keyboard and file-drop messages to it.
 /// </summary>
 public sealed class ViewportHost : HwndHost
 {
@@ -27,6 +27,7 @@ public sealed class ViewportHost : HwndHost
     private const int WM_PAINT = 0x000F;
     private const int WM_ERASEBKGND = 0x0014;
     private const int WM_SETCURSOR = 0x0020;
+    private const int WM_SETFOCUS = 0x0007;
     private const int WM_KILLFOCUS = 0x0008;
     private const int WM_CANCELMODE = 0x001F;
     private const int WM_MOUSEACTIVATE = 0x0021;
@@ -128,6 +129,7 @@ public sealed class ViewportHost : HwndHost
     private static extern void DragFinish(IntPtr hDrop);
 
     private readonly SceneSettings _settings;
+    private readonly RenderBackend _backend;
     private IntPtr _hwnd;
     private Renderer? _renderer;
     private ModelScene? _pendingScene;
@@ -137,6 +139,9 @@ public sealed class ViewportHost : HwndHost
     private bool _failed;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _lastTickTicks;
+    private long _fpsStartTicks;
+    private int _fpsTicks;
+    public double Fps { get; private set; }
 
     private int _mouseX, _mouseY;
     private int _downX, _downY;
@@ -147,6 +152,9 @@ public sealed class ViewportHost : HwndHost
     private long _lastClickTicks;
     private int _lastClickX, _lastClickY;
     private bool _cursorSet;
+    private bool _hasFocus;
+    private float _pendingLookX, _pendingLookY;
+    private float _flySmoothF, _flySmoothR, _flySmoothU;
     private IntPtr _cursorArrow, _cursorCross, _cursorSizeAll;
 
     public bool MeasureMode { get; set; }
@@ -189,7 +197,21 @@ public sealed class ViewportHost : HwndHost
         d.Pitch = s.Pitch;
         d.FieldOfViewDeg = s.FieldOfViewDeg;
         d.Orthographic = s.Orthographic;
+        d.SetFlyMode(s.FlyMode);
+        if (s.FlyMode) d.CopyFlyState(s.FlyPosition, s.Target);
         _renderer.MarkDirty();
+    }
+
+    public bool IsFlyMode => _renderer?.Camera.FlyMode ?? false;
+
+    public void SetFlyMode(bool enabled)
+    {
+        if (_renderer == null) return;
+        _renderer.Camera.SetFlyMode(enabled);
+        if (!enabled) { _pendingLookX = _pendingLookY = 0f; _flySmoothF = _flySmoothR = _flySmoothU = 0f; }
+        _renderer.MarkDirty();
+        if (enabled && _hwnd != IntPtr.Zero) SetFocus(_hwnd);
+        RaiseCameraMoved();
     }
 
     private void RaiseCameraMoved() => CameraMoved?.Invoke(this);
@@ -206,9 +228,10 @@ public sealed class ViewportHost : HwndHost
     public event Action<ViewportHost>? CameraMoved;
     public event Action<ViewportHost, Key, ModifierKeys>? ShortcutPressed;
 
-    public ViewportHost(SceneSettings settings)
+    public ViewportHost(SceneSettings settings, RenderBackend backend = RenderBackend.D3D11)
     {
         _settings = settings;
+        _backend = backend;
         Focusable = true;
         ClipToBounds = true;
         SnapsToDevicePixels = true;
@@ -237,7 +260,7 @@ public sealed class ViewportHost : HwndHost
 
         try
         {
-            _renderer = new Renderer(_hwnd, 16, 16, _settings);
+            _renderer = new Renderer(_hwnd, 16, 16, _settings, _backend);
             _renderer.PlaybackStopped += () => PlaybackStopped?.Invoke(this);
             _renderer.MeasurementChanged += () => MeasurementChanged?.Invoke(this);
             _renderer.SettingsChangedFromRenderer += () => LightSettingsDragged?.Invoke(this);
@@ -397,7 +420,13 @@ public sealed class ViewportHost : HwndHost
                 SetFocus(hwnd);
                 handled = true;
                 return new IntPtr(1);
+            case WM_SETFOCUS:
+                _hasFocus = true;
+                break;
             case WM_KILLFOCUS:
+                _hasFocus = false;
+                ResetInputState();
+                break;
             case WM_CANCELMODE:
                 ResetInputState();
                 break;
@@ -448,6 +477,7 @@ public sealed class ViewportHost : HwndHost
         _mouseY = y;
         _hasMouse = true;
         _renderer.UpdateGizmoHover(x, y);
+        if (_renderer.Camera.FlyMode) _pendingLookX = _pendingLookY = 0f;
 
         // Clicking an axis ball on the corner gizmo snaps the view to that axis (Blender style).
         if (!MeasureMode && !isDouble && !IsKeyDown(VK_MENU) && _renderer.TryPickGizmoAxis(x, y, out int gizmoAxis, out int gizmoSign))
@@ -529,11 +559,22 @@ public sealed class ViewportHost : HwndHost
         {
             if (!IsKeyDown(VK_LBUTTON)) { CancelStaleLeftDrag(); return; }
             // Normal orbit: the model follows the drag. Invert camera flips both axes.
+            bool fly = _renderer.Camera.FlyMode;
             float sign = _settings.InvertCamera ? -1f : 1f;
-            _renderer.Camera.Orbit(dx * sign, dy * sign);
-            _renderer.MarkDirty();
-            RaiseCameraMoved();
-            LogInput($"orbit yaw={_renderer.Camera.Yaw:0.0000} pitch={_renderer.Camera.Pitch:0.0000}");
+            float ddx = dx * sign;
+            float ddy = dy * sign * (fly && _settings.FlyInvertY ? -1f : 1f);
+            if (fly && _settings.FlySmoothing)
+            {
+                _pendingLookX += ddx;
+                _pendingLookY += ddy;
+            }
+            else
+            {
+                _renderer.Camera.Orbit(ddx, ddy, fly ? Math.Clamp(_settings.FlyLookSensitivity, 0.1f, 2.0f) : 1f);
+                _renderer.MarkDirty();
+                RaiseCameraMoved();
+                LogInput($"orbit yaw={_renderer.Camera.Yaw:0.0000} pitch={_renderer.Camera.Pitch:0.0000}");
+            }
         }
         else if (_panning)
         {
@@ -622,8 +663,11 @@ public sealed class ViewportHost : HwndHost
         _cursorSet = false;
     }
 
+    private static bool IsFlyMovementVk(int vk) => vk is 0x57 or 0x41 or 0x53 or 0x44 or 0x51 or 0x45 or 0x26 or 0x28 or 0x25 or 0x27;
+
     private void OnNativeKeyDown(int vk)
     {
+        if (_renderer != null && _renderer.Camera.FlyMode && IsFlyMovementVk(vk)) return;
         var key = KeyInterop.KeyFromVirtualKey(vk);
         ModifierKeys mods = ModifierKeys.None;
         if (IsKeyDown(VK_CONTROL)) mods |= ModifierKeys.Control;
@@ -663,15 +707,81 @@ public sealed class ViewportHost : HwndHost
         if (dt > 0.1) dt = 0.1;
         GuardStaleButtons();
         if (ActualHeight < 1 || ActualWidth < 1 || !IsVisible) return;
+        UpdateFlyCamera(dt);
         try
         {
             _renderer.RenderFrame(dt);
+            _fpsTicks++;
+            long fpsNow = _clock.ElapsedTicks;
+            if (_fpsStartTicks == 0) _fpsStartTicks = fpsNow;
+            double fpsElapsed = (fpsNow - _fpsStartTicks) / (double)Stopwatch.Frequency;
+            if (fpsElapsed >= 0.5)
+            {
+                Fps = _fpsTicks / fpsElapsed;
+                _fpsTicks = 0;
+                _fpsStartTicks = fpsNow;
+            }
         }
         catch (Exception ex)
         {
             _failed = true;
             InitializationError = ex.Message;
             InitializationFailed?.Invoke(this, ex.Message);
+        }
+    }
+
+    /// <summary>WASD / arrow keys move the fly camera; Q goes up, E goes down, Shift moves faster.</summary>
+    private void UpdateFlyCamera(double dt)
+    {
+        if (_renderer == null || !_renderer.Camera.FlyMode)
+        {
+            _pendingLookX = _pendingLookY = 0f;
+            _flySmoothF = _flySmoothR = _flySmoothU = 0f;
+            return;
+        }
+        bool changed = false;
+        if (_settings.FlySmoothing && (Math.Abs(_pendingLookX) > 0.01f || Math.Abs(_pendingLookY) > 0.01f))
+        {
+            float ax = _pendingLookX * 0.4f, ay = _pendingLookY * 0.4f;
+            _pendingLookX -= ax;
+            _pendingLookY -= ay;
+            if (Math.Abs(_pendingLookX) < 0.01f) _pendingLookX = 0f;
+            if (Math.Abs(_pendingLookY) < 0.01f) _pendingLookY = 0f;
+            _renderer.Camera.Orbit(ax, ay, Math.Clamp(_settings.FlyLookSensitivity, 0.1f, 2.0f));
+            changed = true;
+        }
+        if (!_hasFocus)
+        {
+            if (changed) { _renderer.MarkDirty(); RaiseCameraMoved(); }
+            return;
+        }
+        float forward = 0f, right = 0f, up = 0f;
+        if (IsKeyDown(0x57) || IsKeyDown(0x26)) forward += 1f; // W / Up arrow
+        if (IsKeyDown(0x53) || IsKeyDown(0x28)) forward -= 1f; // S / Down arrow
+        if (IsKeyDown(0x44) || IsKeyDown(0x27)) right += 1f;   // D / Right arrow
+        if (IsKeyDown(0x41) || IsKeyDown(0x25)) right -= 1f;   // A / Left arrow
+        if (IsKeyDown(0x51)) up += 1f;                         // Q up
+        if (IsKeyDown(0x45)) up -= 1f;                         // E down
+        if (_settings.FlySmoothing)
+        {
+            float lerp = Math.Min(1f, (float)Math.Clamp(dt, 0.0, 0.1) * 12f);
+            _flySmoothF += (forward - _flySmoothF) * lerp;
+            _flySmoothR += (right - _flySmoothR) * lerp;
+            _flySmoothU += (up - _flySmoothU) * lerp;
+            forward = _flySmoothF; right = _flySmoothR; up = _flySmoothU;
+        }
+        if (Math.Abs(forward) < 0.001f && Math.Abs(right) < 0.001f && Math.Abs(up) < 0.001f)
+        {
+            if (changed) { _renderer.MarkDirty(); RaiseCameraMoved(); }
+            return;
+        }
+        bool fast = IsKeyDown(0x10) || IsKeyDown(0xA0);
+        if (_renderer.Camera.MoveFly(forward, right, up, (float)Math.Clamp(dt, 0.0, 0.1), fast, _settings.FlySpeed, _settings.FlyFastMultiplier))
+            changed = true;
+        if (changed)
+        {
+            _renderer.MarkDirty();
+            RaiseCameraMoved();
         }
     }
 
@@ -820,6 +930,8 @@ public sealed class ViewportHost : HwndHost
         _hasMouse = false;
         _trackingMouseLeave = false;
         _cursorSet = false;
+        _pendingLookX = _pendingLookY = 0f;
+        _flySmoothF = _flySmoothR = _flySmoothU = 0f;
         _renderer?.ClearGizmoHover();
         if (wasDragging)
         {
@@ -849,6 +961,8 @@ public sealed class ViewportHost : HwndHost
     }
     public void SetAnimationTime(double seconds) => _renderer?.SetAnimationTime(seconds);
     public void SetMorphWeight(int meshIndex, int targetIndex, float weight) => _renderer?.SetMorphWeight(meshIndex, targetIndex, weight);
+    public void RefreshMorphs() => _renderer?.RefreshAllMorphs();
+    public void RefreshTextureCompression() => _renderer?.ReloadSceneResources();
     public void RefreshDoubleSided()
     {
         _renderer?.RefreshDoubleSided();
