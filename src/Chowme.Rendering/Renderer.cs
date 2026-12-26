@@ -220,6 +220,7 @@ public sealed class Renderer : IDisposable
     private readonly TextureView _flatNormalView;
 
     private readonly Texture _shadowTexture;
+    private readonly Texture _shadowDepthTexture;
     private readonly TextureView _shadowView;
     private readonly Framebuffer _shadowFramebuffer;
     private readonly OutputDescription _shadowOutputs;
@@ -446,7 +447,7 @@ public sealed class Renderer : IDisposable
             };
             _shadowOutputs = new OutputDescription
             {
-                DepthAttachment = null,
+                DepthAttachment = new OutputAttachmentDescription(PixelFormat.D32_Float_S8_UInt),
                 ColorAttachments = new[] { new OutputAttachmentDescription(PixelFormat.R32_Float) },
                 SampleCount = TextureSampleCount.Count1
             };
@@ -560,7 +561,8 @@ public sealed class Renderer : IDisposable
 
             _shadowTexture = _factory.CreateTexture(TextureDescription.Texture2D(ShadowMapSize, ShadowMapSize, 1, 1, PixelFormat.R32_Float, TextureUsage.RenderTarget | TextureUsage.Sampled));
             _shadowView = _factory.CreateTextureView(_shadowTexture);
-            _shadowFramebuffer = _factory.CreateFramebuffer(new FramebufferDescription(null!, _shadowTexture));
+            _shadowDepthTexture = _factory.CreateTexture(TextureDescription.Texture2D(ShadowMapSize, ShadowMapSize, 1, 1, PixelFormat.D32_Float_S8_UInt, TextureUsage.DepthStencil));
+            _shadowFramebuffer = _factory.CreateFramebuffer(new FramebufferDescription(_shadowDepthTexture, _shadowTexture));
 
             // Layout for the post-processing pass (scene texture, sampler and emissive bloom source).
             _postLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
@@ -895,7 +897,8 @@ public sealed class Renderer : IDisposable
         shadow = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             BlendState = BlendStateDescription.SingleDisabled,
-            DepthStencilState = DepthStencilStateDescription.Disabled,
+            // Depth test keeps only the nearest surface to the light in the shadow map.
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqual,
             RasterizerState = noCull,
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ShaderSet = shadowShaderSet,
@@ -1034,7 +1037,7 @@ public sealed class Renderer : IDisposable
         F(s.AnimeShadowSoftness); F(s.AnimeTextureBrightness); B(s.AnimeReceiveShadow); F(s.AnimeAlphaValue);
         F(s.SecondShadeThreshold); F(s.SecondShadeSmooth); F(s.SoftGradientIntensity); F(s.SoftGradientRange);
         F(s.MetalIntensity); F(s.HairHighlightValue); F(s.SoftLightHighlight); B(s.AnimeRimUseLightColor);
-        F(s.MatCapIntensity); F(s.MatCapHue); F(s.MatCapShadowFade); B(s.MatCapMultiply);
+        F(s.MatCapIntensity); F(s.MatCapHue); B(s.MatCapMultiply);
         F(s.FaceShadowUVScale); B(s.FlipUvFace);
         F(s.FaceShadowUVOffsetX); F(s.FaceShadowUVOffsetY); F(s.IndicatorStrength); F(s.IndicatorFresnelPower);
         F(s.UpgradeActive); F(s.UpgradeIntensity); F(s.UpgradeMinBrightness);
@@ -1413,7 +1416,7 @@ public sealed class Renderer : IDisposable
                 sc?.SoftLightHighlight ?? g.SoftLightHighlight, (sc?.AnimeRimUseLightColor ?? g.AnimeRimUseLightColor) ? 1f : 0f),
             MatAnimeParams4 = new Vector4(
                 Math.Max(sc?.MatCapIntensity ?? g.MatCapIntensity, 0f), sc?.MatCapHue ?? g.MatCapHue,
-                Math.Clamp(sc?.MatCapShadowFade ?? g.MatCapShadowFade, 0f, 1f), (sc?.MatCapMultiply ?? g.MatCapMultiply) ? 1f : 0f),
+                0f, (sc?.MatCapMultiply ?? g.MatCapMultiply) ? 1f : 0f),
             MatAnimeParams9 = new Vector4(
                 0f, 0f,
                 Math.Max(sc?.FaceShadowUVScale ?? g.FaceShadowUVScale, 0f), (sc?.FlipUvFace ?? g.FlipUvFace) ? 1f : 0f),
@@ -2598,6 +2601,7 @@ public sealed class Renderer : IDisposable
             _cl.SetViewport(0, new Viewport(0, 0, ShadowMapSize, ShadowMapSize, 0, 1));
             _cl.SetScissorRect(0, 0, 0, ShadowMapSize, ShadowMapSize);
             _cl.ClearColorTarget(0, new RgbaFloat(1, 0, 0, 1));
+            _cl.ClearDepthStencil(1f);
             _cl.SetPipeline(_shadowPipeline);
             _cl.SetGraphicsResourceSet(0, _sceneSet);
             foreach (var item in _meshes)
@@ -3008,7 +3012,7 @@ public sealed class Renderer : IDisposable
             AmbientGround = new Vector4(s.AmbientGround, s.EnvironmentIntensity),
             BackgroundTop = new Vector4(s.BackgroundTop, 1f),
             BackgroundBottom = new Vector4(s.BackgroundBottom, 1f),
-            ShadowParams = new Vector4(shadowsEnabled ? 1f : 0f, 1f / ShadowMapSize, 0.0011f, Math.Clamp(s.ShadowStrength, 0f, 1f)),
+            ShadowParams = new Vector4(shadowsEnabled ? 1f : 0f, 1f / ShadowMapSize, 0.00035f, Math.Clamp(s.ShadowStrength, 0f, 1f)),
             Adjustments = new Vector4(s.Exposure, s.TonemapMode, s.Contrast, s.Saturation),
             CameraRight = new Vector4(_camera.Right, tanHalfH),
             CameraUp = new Vector4(_camera.Up, tanHalfV),
@@ -3024,7 +3028,7 @@ public sealed class Renderer : IDisposable
                 1f / MathF.Max(_width, 1), 1f / MathF.Max(_height, 1)),
             WireColor = new Vector4(s.WireColor, Math.Clamp(s.WireOpacity, 0f, 1f)),
             BackgroundImageParams = Vector4.Zero,
-            OnionParams = new Vector4(s.OnionSkinSilhouette ? 1f : 0f, 0f, 0f, 0f)
+            OnionParams = new Vector4(s.OnionSkinSilhouette ? 1f : 0f, _backend == RenderBackend.Vulkan ? 1f : 0f, 0f, 0f)
         };
     }
 
@@ -3865,6 +3869,7 @@ public sealed class Renderer : IDisposable
             _defaultMatCapView.Dispose();
             _defaultMatCapTexture.Dispose();
             _shadowFramebuffer.Dispose();
+            _shadowDepthTexture.Dispose();
             _shadowTexture.Dispose();
             foreach (var pipeline in _opaqueSingle) pipeline?.Dispose();
             foreach (var pipeline in _opaqueDouble) pipeline?.Dispose();

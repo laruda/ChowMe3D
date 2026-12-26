@@ -1251,7 +1251,6 @@ public partial class MeshTexturesWindow : Window
                         o.MatCapHue = s.MatCapHue;
                 o.MatCapRotationDeg = s.MatCapRotationDeg;
                 o.MatCapMultiply = s.MatCapMultiply;
-        o.MatCapShadowFade = s.MatCapShadowFade;
         o.MatCapColor = s.MatCapColor;
         o.FaceMode = s.FaceMode;
         o.FaceShadowUVScale = s.FaceShadowUVScale;
@@ -1552,8 +1551,6 @@ public partial class MeshTexturesWindow : Window
                     V(g => g.MatCapHue, c => c.MatCapHue), "0.00", enabled, (c, v) => c.MatCapHue = (float)v);
                 AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.rotation", "matcaprotation", 0, 360,
                     V(g => g.MatCapRotationDeg, c => c.MatCapRotationDeg), "0", enabled, (c, v) => c.MatCapRotationDeg = (float)v);
-                AddObjectShaderSlider(meshIndex, "fx.shaders.matcap.shadowfade", "matcapshadowfade", 0, 1,
-                    V(g => g.MatCapShadowFade, c => c.MatCapShadowFade), "0.00", enabled, (c, v) => c.MatCapShadowFade = (float)v);
                 AddObjectShaderCheck(meshIndex, "fx.shaders.matcap.multiply", "matcapmultiply",
                     B(g => g.MatCapMultiply, c => c.MatCapMultiply), enabled, (c, v) => c.MatCapMultiply = v);
                 AddObjectShaderColor(meshIndex, "fx.shaders.matcap.color", "matcapcolor", RimPalette,

@@ -392,7 +392,6 @@ public sealed class ObjectShaderOverride
     public float MatCapHue { get; set; }
     public float MatCapRotationDeg { get; set; }
     public bool MatCapMultiply { get; set; }
-    public float MatCapShadowFade { get; set; }
     public Vector3 MatCapColor { get; set; } = Vector3.One;
     public bool FaceMode { get; set; }
     public float FaceShadowUVScale { get; set; } = 1f;

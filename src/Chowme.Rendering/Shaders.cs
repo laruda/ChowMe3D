@@ -30,7 +30,7 @@ internal static class Shaders
             float4 PostParams2;       // x grain, y sharpen, z 1/width, w 1/height
             float4 WireColor;         // rgb wireframe color
             float4 BackgroundImageParams; // x has custom background image, y image aspect, z view aspect, w unused
-            float4 OnionParams;      // x silhouette-only ghosts
+            float4 OnionParams;      // x silhouette-only ghosts, y shadow map Y flip (Vulkan)
         };
         """;
 
@@ -349,7 +349,9 @@ internal static class Shaders
         {
             if (ShadowParams.x < 0.5) return 1.0;
             float3 proj = lightSpace.xyz / max(lightSpace.w, 1e-5);
-            float2 uv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
+            // Vulkan stores the shadow map vertically flipped (its clip space has Y down), so the
+            // light-space Y is applied without the D3D flip there.
+            float2 uv = float2(proj.x * 0.5 + 0.5, OnionParams.y > 0.5 ? 0.5 + proj.y * 0.5 : 0.5 - proj.y * 0.5);
             if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z > 1.0) return 1.0;
 
             float bias = max(ShadowParams.z * 1.5, ShadowParams.z * 3.0 * (1.0 - NdotL));
@@ -409,15 +411,14 @@ internal static class Shaders
         // base color; mode 1 (Multiply) keeps the scene shading and multiplies it by the MatCap.
         // The renderer always binds a MatCap texture (a built-in neutral sphere when the material
         // has no custom MatCap map), so the effect works without assigning a map.
-        float3 ApplyMatCapColor(float3 color, float3 albedo, float3 N, int mapFlags, float litMask)
+        float3 ApplyMatCapColor(float3 color, float3 albedo, float3 N, int mapFlags)
         {
             if (EffAnimeToggles2().y < 0.5) return color;
             float intensity = max(EffAnimeParams4().x, 0.0);
             if (intensity < 0.0001) return color;
             float3 mat = SampleMatCap(N);
-            // Shadow fade: 0 applies the MatCap only on lit areas, 1 keeps it everywhere.
-            float mask = lerp(saturate(litMask), 1.0, saturate(EffAnimeParams4().z));
-            float strength = saturate(intensity) * mask;
+            // The MatCap is a view-space projection: it covers the whole model, independent of the lights.
+            float strength = saturate(intensity);
             if (EffAnimeParams4().w < 0.5)
             {
                 float3 matcapLit = mat * max(albedo, 0.0) * max(intensity, 1.0);
@@ -557,7 +558,7 @@ internal static class Shaders
                 col += band * EffHighlightColor() * specIntensity * saturate(lightRamp01 * 2.0) * lightColor;
             }
 
-            col = ApplyMatCapColor(col, baseCol, N, mapFlags, lightRamp01);
+            col = ApplyMatCapColor(col, baseCol, N, mapFlags);
 
             if (EffAnimeToggles2().x > 0.5)
             {
@@ -635,7 +636,7 @@ internal static class Shaders
             float3 emissive = EmissiveFactorCutoff.rgb;
             if (Flags2.x > 0.5) emissive *= ToLinear(EmissiveTex.Sample(MatSampler, uv).rgb);
             col += emissive * em;
-            col = ApplyMatCapColor(col, albedo, N, mapFlags, lit);
+            col = ApplyMatCapColor(col, albedo, N, mapFlags);
             return col;
         }
 
@@ -900,7 +901,7 @@ internal static class Shaders
             }
             color += emissive * max(EffEmissiveBoost(), 0.0);
             // Custom MatCap maps also show in PBR so assigning one always has an effect.
-            color = ApplyMatCapColor(color, albedo, N, mapFlags, saturate(dot(N, Lkey)));
+            color = ApplyMatCapColor(color, albedo, N, mapFlags);
 
             return float4(ApplyGrade(color), alpha);
             #endif
@@ -1085,9 +1086,10 @@ internal static class Shaders
             return mul(float4(i.Pos, 1.0), LightViewProj);
         }
 
-        float4 ShadowPS() : SV_Target
+        // Stores the light-space depth of the nearest surface in the R32_Float shadow map.
+        float4 ShadowPS(float4 pos : SV_Position) : SV_Target
         {
-            return float4(0.0, 0.0, 0.0, 1.0);
+            return float4(pos.z, 0.0, 0.0, 1.0);
         }
         """;
 

@@ -2873,7 +2873,6 @@ public partial class MainWindow : Window
                 AddShaderSlider("matcapintensity", "fx.shaders.matcap.intensity", 0, 3, s.MatCapIntensity, "0.00", v => s.MatCapIntensity = (float)v);
                 AddShaderSlider("matcaphue", "fx.shaders.matcap.hue", 0, 1, s.MatCapHue, "0.00", v => s.MatCapHue = (float)v);
                 AddShaderSlider("matcaprotation", "fx.shaders.matcap.rotation", 0, 360, s.MatCapRotationDeg, "0", v => s.MatCapRotationDeg = (float)v);
-                AddShaderSlider("matcapshadowfade", "fx.shaders.matcap.shadowfade", 0, 1, s.MatCapShadowFade, "0.00", v => s.MatCapShadowFade = (float)v);
                 AddShaderCheck("matcapmultiply", "fx.shaders.matcap.multiply", s.MatCapMultiply, v => s.MatCapMultiply = v);
                 AddShaderColorRow("matcapcolor", "fx.shaders.matcap.color", RimPalette, () => s.MatCapColor, v => s.MatCapColor = v);
             }

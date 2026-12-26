@@ -58,13 +58,12 @@ public sealed class MatCapProfile
     public float Hue { get; set; }
     public float RotationDeg { get; set; }
     public bool Multiply { get; set; }
-    public float ShadowFade { get; set; }
     public Vector3 Color { get; set; } = Vector3.One;
 
     public static MatCapProfile Capture(SceneSettings s) => new()
     {
         Enabled = s.MatCapEnabled, Preset = s.MatCapPreset, Intensity = s.MatCapIntensity, Hue = s.MatCapHue,
-        RotationDeg = s.MatCapRotationDeg, Multiply = s.MatCapMultiply, ShadowFade = s.MatCapShadowFade, Color = s.MatCapColor
+        RotationDeg = s.MatCapRotationDeg, Multiply = s.MatCapMultiply, Color = s.MatCapColor
     };
 
     public void ApplyTo(SceneSettings s)
@@ -75,7 +74,6 @@ public sealed class MatCapProfile
         s.MatCapHue = Hue;
         s.MatCapRotationDeg = RotationDeg;
         s.MatCapMultiply = Multiply;
-        s.MatCapShadowFade = ShadowFade;
         s.MatCapColor = Color;
     }
 }

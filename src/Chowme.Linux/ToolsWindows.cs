@@ -419,7 +419,6 @@ public sealed class EffectsWindow : Window
                 Slider(Loc.T("fx.shaders.matcap.intensity"), 0, 3, () => _s.MatCapIntensity, v => _s.MatCapIntensity = (float)v);
                 Slider(Loc.T("fx.shaders.matcap.hue"), 0, 1, () => _s.MatCapHue, v => _s.MatCapHue = (float)v);
                 Slider(Loc.T("fx.shaders.matcap.rotation"), 0, 360, () => _s.MatCapRotationDeg, v => _s.MatCapRotationDeg = (float)v, "0");
-                Slider(Loc.T("fx.shaders.matcap.shadowfade"), 0, 1, () => _s.MatCapShadowFade, v => _s.MatCapShadowFade = (float)v);
                 Check(Loc.T("fx.shaders.matcap.multiply"), () => _s.MatCapMultiply, v => _s.MatCapMultiply = v);
                 ColorRow(Loc.T("fx.shaders.matcap.color"), () => _s.MatCapColor, v => _s.MatCapColor = v);
             }

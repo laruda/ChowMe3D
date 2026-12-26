@@ -304,7 +304,6 @@ public partial class EffectsWindow : Window
                 AddSlider("fx.shaders.matcap.intensity", 0, 3, _settings.MatCapIntensity, "0.00", v => _settings.MatCapIntensity = (float)v);
                 AddSlider("fx.shaders.matcap.hue", 0, 1, _settings.MatCapHue, "0.00", v => _settings.MatCapHue = (float)v);
                 AddSlider("fx.shaders.matcap.rotation", 0, 360, _settings.MatCapRotationDeg, "0", v => _settings.MatCapRotationDeg = (float)v);
-                AddSlider("fx.shaders.matcap.shadowfade", 0, 1, _settings.MatCapShadowFade, "0.00", v => _settings.MatCapShadowFade = (float)v);
                 AddCheck("fx.shaders.matcap.multiply", _settings.MatCapMultiply, v => _settings.MatCapMultiply = v);
                 AddColorRow("fx.shaders.matcap.color", RimPalette, () => _settings.MatCapColor, v => _settings.MatCapColor = v);
             }
