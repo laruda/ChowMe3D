@@ -7,6 +7,8 @@
 <p align="center"><strong>Your 3D models, instantly.</strong><br>
 A fast, native, offline 3D model viewer for Windows and Linux — built for anime characters, game assets and everyday 3D files.</p>
 
+<p align="center">vibe coded with the heart</p>
+
 <p align="center">
   <a href="https://x.com/CruelBoxDevs">Follow on X</a> · Made by <strong>Richard A. Nuñez V.</strong>
 </p>
@@ -28,7 +30,7 @@ It supports 21 formats, including **FBX, GLB/glTF, VRM, PMX (MikuMikuDance), OBJ
 You bought a 3D asset, downloaded a VRM avatar, or exported a character from Blender. You just want to see it — properly, quickly, now. Chowme 3D opens it in a clean space built for looking at models: native speed, faithful materials, anime-friendly shading, clear inspection tools, and zero ceremony.
 
 No browser. No Electron. No account. No upload. No project file. No waiting for shaders to compile. Just your model, on your screen, as it should look.
-![Showing a 3D anime model from Vroid Studio](tests/captures/social.png)
+
 ## Why Chowme 3D exists
 
 I searched the internet for a 3D viewer that could do what I actually wanted and needed — and I never found one.

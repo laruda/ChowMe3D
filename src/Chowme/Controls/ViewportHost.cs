@@ -242,6 +242,7 @@ public sealed class ViewportHost : HwndHost
     public event Action<ViewportHost>? LightSettingsDragged;
     public event Action<ViewportHost>? Activated;
     public event Action<ViewportHost>? CameraMoved;
+    public event Action<ViewportHost>? FrameRendered;
     public event Action<ViewportHost, Key, ModifierKeys>? ShortcutPressed;
 
     static ViewportHost()
@@ -794,7 +795,9 @@ public sealed class ViewportHost : HwndHost
             _failed = true;
             InitializationError = ex.Message;
             InitializationFailed?.Invoke(this, ex.Message);
+            return;
         }
+        FrameRendered?.Invoke(this);
     }
 
     /// <summary>WASD / arrow keys move the fly camera; Q goes up, E goes down, Shift moves faster.</summary>

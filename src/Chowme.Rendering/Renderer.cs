@@ -2295,7 +2295,7 @@ public sealed class Renderer : IDisposable
         item.OnionScratch = null;
     }
 
-    /// <summary>Uploads the current posed vertices shifted along the view axis (depth spacing).</summary>
+    /// <summary>Uploads the current posed vertices shifted along the depth axis (depth spacing).</summary>
     private void UploadGhostPose(DeviceBuffer vb, MeshGpu item, Vector3 offset)
     {
         var verts = item.Mesh.WorldVertices;
@@ -2472,8 +2472,10 @@ public sealed class Renderer : IDisposable
         double step = useSeconds ? Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.005f, 5f) : offsetFrames / ticks;
         Vector3 pastRgb = _settings.OnionSkinPastColor, futureRgb = _settings.OnionSkinFutureColor;
         float opacity = Math.Clamp(_settings.OnionSkinOpacity, 0.02f, 1f);
-        // Depth spacing: pushes each ghost layer towards or away from the camera along the view
-        // axis, proportional to the model radius, so 1-frame ghosts are clearly separated.
+        // Depth spacing: pushes each ghost layer along a fixed world axis (not the camera view
+        // axis), proportional to the model radius, so the separation stays put when the camera
+        // moves and ghosts are not regenerated around the camera on every frame. Past ghosts stay
+        // behind the current pose and future ghosts come forward, matching the original ordering.
         float distanceSpacing = Math.Clamp(_settings.OnionSkinOffsetDistance, 0f, 1.5f);
         float modelRadius = MathF.Max(_scene.Bounds.Radius, 1e-4f);
         float depthStep = distanceSpacing * modelRadius;
@@ -2481,8 +2483,7 @@ public sealed class Renderer : IDisposable
         double refTime = Math.Clamp(_settings.OnionSkinReferenceTime, 0.0, anim.Duration);
         Vector3 refRgb = _settings.OnionSkinReferenceColor;
         bool silhouette = _settings.OnionSkinSilhouette;
-        Vector3 forward = _camera.Forward;
-        forward = forward.LengthSquared() < 1e-8f ? Vector3.UnitZ : Vector3.Normalize(forward);
+        Vector3 forward = Vector3.UnitZ;
         if (_onionCacheValid && _onionCacheIndex == _animationIndex && Math.Abs(_onionCacheTime - _animationTime) < 1e-7
             && _onionCacheLayers == layers && _onionCacheTicks == ticks && _onionCachePast == pastRgb
             && _onionCacheFuture == futureRgb && Math.Abs(_onionCacheOpacity - opacity) < 1e-6
@@ -2498,8 +2499,8 @@ public sealed class Renderer : IDisposable
             double pastTime = Math.Clamp(_animationTime - k * step, 0.0, anim.Duration);
             double futureTime = Math.Clamp(_animationTime + k * step, 0.0, anim.Duration);
             float depthOffset = k * depthStep;
-            Vector3 pastShift = forward * depthOffset;      // past ghosts recede from the camera
-            Vector3 futureShift = -forward * depthOffset;   // future ghosts move towards the camera
+            Vector3 pastShift = -forward * depthOffset;     // past ghosts recede from the camera
+            Vector3 futureShift = forward * depthOffset;    // future ghosts move towards the camera
 
             _animator!.Apply(_animationIndex, pastTime);
             var pastMaterial = new MaterialUniform { BaseColorFactor = new Vector4(pastRgb, layerAlpha) };

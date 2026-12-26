@@ -50,6 +50,7 @@ public partial class MainWindow : Window
     private byte[]? _diffPixelsA, _diffPixelsB, _diffOut;
     private int _diffW, _diffH;
     private long _lastDiffTicks;
+    private readonly List<System.Windows.Shapes.Rectangle> _onionMarks = new();
     private readonly FileSystemWatcher?[] _modelWatchers = new FileSystemWatcher?[2];
     private readonly bool[] _suppressWatcher = new bool[2];
     private readonly bool[] _reloadingSlot = new bool[2];
@@ -327,6 +328,7 @@ public partial class MainWindow : Window
         };
         vp.MeasurementChanged += _ => UpdateStatusHint();
         vp.CameraMoved += OnViewportCameraMoved;
+        vp.FrameRendered += OnViewportFrameRendered;
         vp.LightSettingsDragged += _ => SyncSlidersFromSettings();
         vp.ShortcutPressed += (_, key, mods) =>
         {
@@ -3914,6 +3916,27 @@ public partial class MainWindow : Window
         MarkDirtyAll();
     }
 
+    private void OnViewportFrameRendered(ViewportHost vp)
+    {
+        // Keep the timeline ghost guides in step with every rendered animation frame.
+        if (!vp.IsAnimationPlaying || !ReferenceEquals(vp, CurrentViewport)) return;
+        RefreshOnionTimelineMarks();
+    }
+
+    /// <summary>Recomputes the ghost guides below the timeline for the current viewport frame.</summary>
+    private void RefreshOnionTimelineMarks()
+    {
+        if (OnionTimelineMarks == null || _viewportA == null) return;
+        var scene = CurrentScene;
+        int slot = CurrentSlot;
+        int idx = _selectedAnim[slot];
+        var anim = scene != null && idx >= 0 && idx < scene.Animations.Count ? scene.Animations[idx] : null;
+        var vp = CurrentViewport;
+        bool playable = anim != null && anim.Playable;
+        double t = playable ? Math.Clamp(vp.AnimationTime, 0, anim!.Duration) : 0;
+        UpdateOnionTimelineMarks(playable ? anim!.Duration : 0, playable ? anim!.TicksPerSecond : 30, t, vp.IsAnimationPlaying);
+    }
+
     private void ApplyOnionSettings()
     {
         _sceneSettings.OnionSkinEnabled = _settings.OnionSkinEnabled;
@@ -3934,6 +3957,7 @@ public partial class MainWindow : Window
         var scene = CurrentScene;
         if (scene != null) OnionProfileStore.Save(scene, SnapshotOnionSettings());
         UpdateOnionInspectorUi();
+        RefreshOnionTimelineMarks();
     }
 
     private bool _updatingOnionInspector;
@@ -4341,36 +4365,52 @@ public partial class MainWindow : Window
     private void UpdateOnionTimelineMarks(double duration, double ticksPerSecond, double time, bool playing)
     {
         if (OnionTimelineMarks == null) return;
-        OnionTimelineMarks.Children.Clear();
-        if (!_settings.OnionSkinEnabled || duration <= 0.0001) return;
-        if (_settings.OnionSkinOnlyWhenPaused && playing) return;
-        if (_settings.OnionSkinHideWhenLooping && _loop && playing) return;
+        int used = 0;
+        void HideRest()
+        {
+            for (int i = used; i < _onionMarks.Count; i++) _onionMarks[i].Visibility = Visibility.Collapsed;
+        }
+        if (!_settings.OnionSkinEnabled || duration <= 0.0001
+            || (_settings.OnionSkinOnlyWhenPaused && playing)
+            || (_settings.OnionSkinHideWhenLooping && _loop && playing))
+        {
+            HideRest();
+            return;
+        }
         double width = OnionTimelineMarks.ActualWidth;
-        if (width <= 1) return;
+        if (width <= 1) { HideRest(); return; }
         double step = _settings.OnionSkinOffsetUnit == "seconds"
             ? Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0)
             : Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20) / Math.Clamp(ticksPerSecond, 1.0, 240.0);
         int layers = Math.Clamp(_settings.OnionSkinFrames, 1, 5);
         var pastBrush = new SolidColorBrush(ColorFromHex(_settings.OnionSkinPastColor));
         var futureBrush = new SolidColorBrush(ColorFromHex(_settings.OnionSkinFutureColor));
+        System.Windows.Shapes.Rectangle TakeTick(Brush brush, double fade, double pos)
+        {
+            System.Windows.Shapes.Rectangle tick;
+            if (used < _onionMarks.Count) tick = _onionMarks[used];
+            else
+            {
+                tick = new System.Windows.Shapes.Rectangle { Width = 2, Height = 5, Visibility = Visibility.Visible };
+                _onionMarks.Add(tick);
+                OnionTimelineMarks.Children.Add(tick);
+            }
+            used++;
+            tick.Fill = brush;
+            tick.Opacity = fade;
+            tick.Visibility = Visibility.Visible;
+            Canvas.SetLeft(tick, Math.Clamp(pos, 0, width - 2));
+            return tick;
+        }
         for (int k = 1; k <= layers; k++)
         {
             double fade = 1.0 / (1.0 + 0.7 * (k - 1));
             double tp = time - k * step;
             double tf = time + k * step;
-            if (tp >= 0)
-            {
-                var tick = new System.Windows.Shapes.Rectangle { Width = 2, Height = 5, Fill = pastBrush, Opacity = fade };
-                Canvas.SetLeft(tick, Math.Clamp(tp / duration * width, 0, width - 2));
-                OnionTimelineMarks.Children.Add(tick);
-            }
-            if (tf <= duration)
-            {
-                var tick = new System.Windows.Shapes.Rectangle { Width = 2, Height = 5, Fill = futureBrush, Opacity = fade };
-                Canvas.SetLeft(tick, Math.Clamp(tf / duration * width, 0, width - 2));
-                OnionTimelineMarks.Children.Add(tick);
-            }
+            if (tp >= 0) TakeTick(pastBrush, fade, tp / duration * width);
+            if (tf <= duration) TakeTick(futureBrush, fade, tf / duration * width);
         }
+        HideRest();
     }
 
     private void OnTimelineValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -4384,6 +4424,7 @@ public partial class MainWindow : Window
         CurrentViewport.SetAnimationTime(t);
         SyncOtherPlaybackTime(t);
         TimeText.Text = $"{FormatTime(t)} / {FormatTime(scene.Animations[idx].Duration)}";
+        RefreshOnionTimelineMarks();
     }
 
     private void UpdatePlaybackUi()
