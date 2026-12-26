@@ -48,7 +48,7 @@ public sealed class SceneSettings
     public float ToonSoftness { get; set; } = 0.5f;  // edge softness (0 hard, 1 soft)
     public float ToonShadow { get; set; } = 1.0f;    // shadow brightness multiplier
     public float ToonRim { get; set; } = 0.2f;       // rim light multiplier
-    public float OutlineWidth { get; set; } = 0.08f; // outline width (0 hides outlines)
+    public float OutlineWidth { get; set; } = 0.01f; // outline width (0 hides outlines)
     public Vector3 OutlineColor { get; set; } = new(0.025f, 0.025f, 0.035f);
     public float ToonHighlight { get; set; } = 0f;   // anime highlight band multiplier
     public Vector3 ToonShadeColor { get; set; } = new(0.52f, 0.56f, 0.70f); // toon/anime shade tint
@@ -136,7 +136,7 @@ public sealed class SceneSettings
         ToonSoftness = 0.5f;
         ToonShadow = 1.0f;
         ToonRim = 0.2f;
-        OutlineWidth = 0.08f;
+        OutlineWidth = 0.01f;
         OutlineColor = new Vector3(0.025f, 0.025f, 0.035f);
         ToonHighlight = 0f;
         ToonShadeColor = new Vector3(0.52f, 0.56f, 0.70f);

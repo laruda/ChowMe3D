@@ -359,7 +359,7 @@ public sealed class ObjectShaderOverride
     public float ToonHighlightSize { get; set; } = 0.5f;
     public float ToonHighlightSharpness { get; set; } = 48f;
     public Vector3 ToonHighlightColor { get; set; } = new(1f, 0.98f, 0.92f);
-    public float OutlineWidth { get; set; } = 0.08f;
+    public float OutlineWidth { get; set; } = 0.01f;
     public Vector3 OutlineColor { get; set; } = new(0.025f, 0.025f, 0.035f);
 
     // Anime style shader options
