@@ -191,25 +191,6 @@ if (args.Length >= 1 && args[0] == "--feature-test")
     Report("onion-reference-pixels", refDiff > 100, $"({refDiff} px)");
     Report("onion-silhouette-pixels", silDiff > 50, $"({silDiff} px)");
 
-    // Anime halftone pattern must change the render.
-    var animePlain = RenderSceneFile("DamagedHelmet.glb", s => { s.Shading = "anime"; });
-    var animeHalftone = RenderSceneFile("DamagedHelmet.glb", s =>
-    {
-        s.Shading = "anime"; s.Halftone = true; s.PatternType = 0; s.PatternApply = 2;
-        s.PatternSpace = 0; s.PatternDensity = 24f; s.PatternRangeStart = 0f; s.PatternRangeEnd = 1f;
-        s.PatternStrength = 1f; s.PatternColor = new Vector3(0.02f, 0.02f, 0.03f);
-    });
-    var animePatternScreen = RenderSceneFile("DamagedHelmet.glb", s =>
-    {
-        s.Shading = "anime"; s.Halftone = true; s.PatternType = 1; s.PatternApply = 0;
-        s.PatternSpace = 1; s.PatternScreenCells = 40f; s.PatternRangeStart = 0f; s.PatternRangeEnd = 1f;
-        s.PatternStrength = 1f; s.PatternColor = new Vector3(0.02f, 0.02f, 0.03f);
-    });
-    int halftoneDiff = PixelDiff(animePlain, animeHalftone);
-    int patternScreenDiff = PixelDiff(animePlain, animePatternScreen);
-    Report("anime-halftone-pixels", halftoneDiff > 100, $"({halftoneDiff} px)");
-    Report("anime-halftone-screen-pixels", patternScreenDiff > 100, $"({patternScreenDiff} px)");
-
     // Lightweight texture/material reload keeps the same scene and mesh buffers and updates output.
     {
         var hotSettings = new SceneSettings();

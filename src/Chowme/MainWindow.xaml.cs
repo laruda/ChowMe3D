@@ -2825,45 +2825,6 @@ public partial class MainWindow : Window
                     AddShaderCheck("faceflip", "fx.shaders.face.flip", s.FlipUvFace, v => s.FlipUvFace = v);
                 }
 
-                AddShaderSection("fx.shaders.section.halftone", true);
-                AddShaderCheck("halftone", "fx.shaders.halftone.enabled", s.Halftone, v => s.Halftone = v, true);
-                if (s.Halftone)
-                {
-                    AddShaderSegment("halftonetype", "fx.shaders.halftone.type", new[]
-                    {
-                        ("0", "fx.shaders.halftone.type.dots"),
-                        ("1", "fx.shaders.halftone.type.lines"),
-                        ("2", "fx.shaders.halftone.type.cross")
-                    }, () => s.PatternType.ToString(), v => s.PatternType = int.Parse(v));
-                    AddShaderSegment("halftoneapply", "fx.shaders.halftone.apply", new[]
-                    {
-                        ("0", "fx.shaders.halftone.apply.shadow"),
-                        ("1", "fx.shaders.halftone.apply.second"),
-                        ("2", "fx.shaders.halftone.apply.all")
-                    }, () => s.PatternApply.ToString(), v => s.PatternApply = int.Parse(v));
-                    AddShaderSegment("halftonesource", "fx.shaders.halftone.source", new[]
-                    {
-                        ("0", "fx.shaders.halftone.source.math"),
-                        ("1", "fx.shaders.halftone.source.texture")
-                    }, () => s.PatternSource.ToString(), v => s.PatternSource = int.Parse(v));
-                    AddShaderSegment("halftonespace", "fx.shaders.halftone.space", new[]
-                    {
-                        ("0", "fx.shaders.halftone.space.surface"),
-                        ("1", "fx.shaders.halftone.space.screen")
-                    }, () => s.PatternSpace.ToString(), v => s.PatternSpace = int.Parse(v));
-                    AddShaderSlider("halftonedensity", "fx.shaders.halftone.density", 4, 200, s.PatternDensity, "0", v => s.PatternDensity = (float)v);
-                    AddShaderSlider("halftoneminpx", "fx.shaders.halftone.minpx", 0.5, 16, s.PatternMinPx, "0.0", v => s.PatternMinPx = (float)v);
-                    AddShaderSlider("halftonescreencells", "fx.shaders.halftone.screencells", 4, 160, s.PatternScreenCells, "0", v => s.PatternScreenCells = (float)v);
-                    AddShaderSlider("halftonerefdistance", "fx.shaders.halftone.refdistance", 0.5, 10, s.PatternRefDistance, "0.0", v => s.PatternRefDistance = (float)v);
-                    AddShaderSlider("halftonedistancescale", "fx.shaders.halftone.distancescale", 0, 1, s.PatternDistanceScale, "0.00", v => s.PatternDistanceScale = (float)v);
-                    AddShaderSlider("halftoneangle", "fx.shaders.halftone.angle", 0, 180, s.PatternAngle, "0", v => s.PatternAngle = (float)v);
-                    AddShaderSlider("halftonerange", "fx.shaders.halftone.range", 0, 1, s.PatternRangeStart, "0.00", v => s.PatternRangeStart = (float)v);
-                    AddShaderSlider("halftonerangeend", "fx.shaders.halftone.rangeend", 0, 1, s.PatternRangeEnd, "0.00", v => s.PatternRangeEnd = (float)v);
-                    AddShaderSlider("halftonesoftness", "fx.shaders.halftone.softness", 0, 0.5, s.PatternSoftness, "0.00", v => s.PatternSoftness = (float)v);
-                    AddShaderSlider("halftonestrength", "fx.shaders.halftone.strength", 0, 1, s.PatternStrength, "0.00", v => s.PatternStrength = (float)v);
-                    AddShaderColorRow("halftonecolor", "fx.shaders.halftone.color", OutlinePalette, () => s.PatternColor, v => s.PatternColor = v);
-                }
-
             }
         }
 

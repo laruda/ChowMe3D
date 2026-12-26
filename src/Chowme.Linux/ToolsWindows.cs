@@ -405,26 +405,6 @@ public sealed class EffectsWindow : Window
                 Check(Loc.T("fx.shaders.face.flip"), () => _s.FlipUvFace, v => _s.FlipUvFace = v);
             }
 
-            Section(Loc.T("fx.shaders.section.halftone"));
-            Check(Loc.T("fx.shaders.halftone.enabled"), () => _s.Halftone, v => _s.Halftone = v, rebuild: true);
-            if (_s.Halftone)
-            {
-                Choice(Loc.T("fx.shaders.halftone.type"), new[] { Loc.T("fx.shaders.halftone.type.dots"), Loc.T("fx.shaders.halftone.type.lines"), Loc.T("fx.shaders.halftone.type.cross") }, () => _s.PatternType, i => _s.PatternType = i);
-                Choice(Loc.T("fx.shaders.halftone.apply"), new[] { Loc.T("fx.shaders.halftone.apply.shadow"), Loc.T("fx.shaders.halftone.apply.second"), Loc.T("fx.shaders.halftone.apply.all") }, () => _s.PatternApply, i => _s.PatternApply = i);
-                Choice(Loc.T("fx.shaders.halftone.source"), new[] { Loc.T("fx.shaders.halftone.source.math"), Loc.T("fx.shaders.halftone.source.texture") }, () => _s.PatternSource, i => _s.PatternSource = i);
-                Choice(Loc.T("fx.shaders.halftone.space"), new[] { Loc.T("fx.shaders.halftone.space.surface"), Loc.T("fx.shaders.halftone.space.screen") }, () => _s.PatternSpace, i => _s.PatternSpace = i);
-                Slider(Loc.T("fx.shaders.halftone.density"), 4, 200, () => _s.PatternDensity, v => _s.PatternDensity = (float)v, "0");
-                Slider(Loc.T("fx.shaders.halftone.minpx"), 0.5, 16, () => _s.PatternMinPx, v => _s.PatternMinPx = (float)v, "0.0");
-                Slider(Loc.T("fx.shaders.halftone.screencells"), 4, 160, () => _s.PatternScreenCells, v => _s.PatternScreenCells = (float)v, "0");
-                Slider(Loc.T("fx.shaders.halftone.refdistance"), 0.5, 10, () => _s.PatternRefDistance, v => _s.PatternRefDistance = (float)v, "0.0");
-                Slider(Loc.T("fx.shaders.halftone.distancescale"), 0, 1, () => _s.PatternDistanceScale, v => _s.PatternDistanceScale = (float)v);
-                Slider(Loc.T("fx.shaders.halftone.angle"), 0, 180, () => _s.PatternAngle, v => _s.PatternAngle = (float)v, "0");
-                Slider(Loc.T("fx.shaders.halftone.range"), 0, 1, () => _s.PatternRangeStart, v => _s.PatternRangeStart = (float)v);
-                Slider(Loc.T("fx.shaders.halftone.rangeend"), 0, 1, () => _s.PatternRangeEnd, v => _s.PatternRangeEnd = (float)v);
-                Slider(Loc.T("fx.shaders.halftone.softness"), 0, 0.5, () => _s.PatternSoftness, v => _s.PatternSoftness = (float)v);
-                Slider(Loc.T("fx.shaders.halftone.strength"), 0, 1, () => _s.PatternStrength, v => _s.PatternStrength = (float)v);
-                ColorRow(Loc.T("fx.shaders.halftone.color"), () => _s.PatternColor, v => _s.PatternColor = v);
-            }
         }
 
         if (stylized)

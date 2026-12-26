@@ -67,9 +67,9 @@ PBR_MAP = {
     "BaseColorTex": (1, 1), "NormalTex": (2, 1), "MetalRoughTex": (3, 1),
     "OcclusionTex": (4, 1), "EmissiveTex": (5, 1), "ShadowMap": (6, 1),
     "MatCapTex": (7, 1), "FaceTex": (8, 1),
-    "PatternTex": (9, 1), "HeightTex": (10, 1),
+    "HeightTex": (9, 1),
     "EnvTex": (0, 2), "EnvSampler": (1, 2),
-    "MatSampler": (11, 1), "ShadowSampler": (12, 1),
+    "MatSampler": (10, 1), "ShadowSampler": (11, 1),
 }
 BG_MAP = {
     "SceneCB": (0, 0), "EnvTex": (0, 1), "EnvSampler": (1, 1),

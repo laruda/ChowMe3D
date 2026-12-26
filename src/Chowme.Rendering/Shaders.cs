@@ -73,10 +73,6 @@ internal static class Shaders
             float4 MatAnimeParams2;
             float4 MatAnimeParams3;
             float4 MatAnimeParams4;
-            float4 MatAnimeParams5;
-            float4 MatAnimeParams6;
-            float4 MatAnimeParams7;
-            float4 MatAnimeParams8;
             float4 MatAnimeParams9;
             float4 MatAnimeParams10;
             float4 MatAnimeParams11;
@@ -87,7 +83,6 @@ internal static class Shaders
             float4 MatAnimeHairColor;
             float4 MatAnimeEmissiveColor;
             float4 MatAnimeMatCapColor;
-            float4 MatAnimePatternColor;
             float4 MatAnimeIndicatorColor;
             float4 MatAnimeUpgradeColor;
             float4 MatPbrParams;    // x parallax enabled, y parallax depth, z min layers, w max layers
@@ -102,7 +97,6 @@ internal static class Shaders
         Texture2D EnvTex : register(t6);
         Texture2D MatCapTex : register(t7);
         Texture2D FaceTex : register(t8);
-        Texture2D PatternTex : register(t10);
         Texture2D HeightTex : register(t11);
         SamplerState MatSampler : register(s0);
         SamplerState ShadowSampler : register(s1);
@@ -133,10 +127,6 @@ internal static class Shaders
         float4 EffAnimeParams2() { return MatAnimeParams2; }
         float4 EffAnimeParams3() { return MatAnimeParams3; }
         float4 EffAnimeParams4() { return MatAnimeParams4; }
-        float4 EffAnimeParams5() { return MatAnimeParams5; }
-        float4 EffAnimeParams6() { return MatAnimeParams6; }
-        float4 EffAnimeParams7() { return MatAnimeParams7; }
-        float4 EffAnimeParams8() { return MatAnimeParams8; }
         float4 EffAnimeParams9() { return MatAnimeParams9; }
         float4 EffAnimeParams10() { return MatAnimeParams10; }
         float4 EffAnimeParams11() { return MatAnimeParams11; }
@@ -147,7 +137,6 @@ internal static class Shaders
         float3 EffAnimeHairColor() { return MatAnimeHairColor.rgb; }
         float3 EffAnimeEmissiveColor() { return MatAnimeEmissiveColor.rgb; }
         float3 EffAnimeMatCapColor() { return MatAnimeMatCapColor.rgb; }
-        float3 EffAnimePatternColor() { return MatAnimePatternColor.rgb; }
         float3 EffAnimeIndicatorColor() { return MatAnimeIndicatorColor.rgb; }
         float3 EffAnimeUpgradeColor() { return MatAnimeUpgradeColor.rgb; }
         float4 EffPbrParams() { return MatPbrParams; }
@@ -444,119 +433,6 @@ internal static class Shaders
             return lerp(dark, bright, step(0.5, level));
         }
 
-        // ---- Halftone / screentone pattern ----
-        // Arithmetic dot, line or cross-hatch cells, with an optional threshold texture.
-        // The cell radius follows the tone so the pattern keeps the average darkness of
-        // the shadow it replaces. Anti-aliasing and the far fade use the on-screen cell
-        // size computed from the camera projection, never screen derivatives.
-        void PatternCell(float2 p, int patternType, out float dist, out float fullRadius)
-        {
-            float2 f = frac(p) - 0.5;
-            if (patternType == 0)
-            {
-                dist = length(f) * 2.0;
-                fullRadius = 1.45;
-            }
-            else if (patternType == 1)
-            {
-                dist = abs(f.y) * 2.0;
-                fullRadius = 1.0;
-            }
-            else
-            {
-                dist = min(abs(f.x), abs(f.y)) * 2.0;
-                fullRadius = 1.0;
-            }
-        }
-
-        float PatternRadiusForTone(float tone, int patternType)
-        {
-            tone = saturate(tone);
-            if (patternType == 0)
-            {
-                float exact = 2.0 * sqrt(tone / 3.14159265);
-                float fill = smoothstep(0.6, 1.0, tone);
-                return lerp(exact, 1.45, fill);
-            }
-            if (patternType == 1) return tone;
-            return 1.0 - sqrt(1.0 - tone);
-        }
-
-        float PatternCoverage(float2 p, int patternType, float tone, float cellsPerPx, float softness, bool useTexture)
-        {
-            if (useTexture)
-            {
-                float threshold = PatternTex.Sample(MatSampler, frac(p)).r;
-                float edge = max(cellsPerPx * 2.0, 0.02) + softness;
-                edge = min(edge, min(tone, 1.0 - tone) * 2.0);
-                return saturate((tone - threshold) / max(edge, 1e-4) + 0.5);
-            }
-            float d, fullRadius;
-            PatternCell(p, patternType, d, fullRadius);
-            float radius = PatternRadiusForTone(tone, patternType);
-            float edgeMath = cellsPerPx * 2.0 + softness;
-            edgeMath = min(edgeMath, radius * 2.0);
-            return saturate((radius - d) / max(edgeMath, 1e-4) + 0.5);
-        }
-
-        float PatternTone(float shade, float rangeStart, float rangeEnd)
-        {
-            return saturate((saturate(shade) - rangeStart) / max(rangeEnd - rangeStart, 1e-3));
-        }
-
-        float2 PatternRotate(float2 p, float angleDeg)
-        {
-            float s, c;
-            sincos(radians(angleDeg), s, c);
-            return float2(c * p.x - s * p.y, s * p.x + c * p.y);
-        }
-
-        float2 PatternProjectedAnchorUV()
-        {
-            float4 clip = mul(float4(0.0, 0.0, 0.0, 1.0), ViewProj);
-            if (clip.w <= 1e-4) return float2(0.5, 0.5);
-            float2 ndc = clip.xy / clip.w;
-            return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-        }
-
-        float HalftoneScreen(float2 screenPx, float tone, int patternType, float cells, float refDistance,
-                             float scaling, float minPx, float angleDeg, float softness, bool useTexture)
-        {
-            float width = 1.0 / max(PostParams2.z, 1e-6);
-            float height = 1.0 / max(PostParams2.w, 1e-6);
-            float2 screenUV = screenPx * PostParams2.zw;
-            float2 anchorUV = PatternProjectedAnchorUV();
-            float d = distance(float3(0.0, 0.0, 0.0), CameraPos.xyz);
-            float m11 = 1.0 / max(CameraUp.w, 1e-3);
-            float fovFix = m11 / 1.7320508;
-            float ratio = (d / max(refDistance, 0.01)) / max(fovFix, 1e-3);
-            float effCells = cells * pow(max(ratio, 1e-3), scaling);
-            float2 p = screenUV - anchorUV;
-            p.x *= width / max(height, 1.0);
-            p = PatternRotate(p * effCells, angleDeg);
-            float coverage = PatternCoverage(p, patternType, tone, effCells / max(height, 1.0), softness, useTexture);
-            float cellPx = height / max(effCells, 1e-3);
-            float fade = saturate((cellPx - minPx * 0.5) / max(minPx * 0.5, 1e-3));
-            return lerp(tone, coverage, fade);
-        }
-
-        float HalftoneSurface(float3 positionWS, float3 normalWS, float tone, int patternType, float density,
-                              float minPx, float angleDeg, float softness, bool useTexture)
-        {
-            float viewDepth = abs(dot(positionWS - CameraPos.xyz, normalize(CameraForward.xyz)));
-            float posPerPx = max(2.0 * viewDepth * max(CameraUp.w, 1e-4) * PostParams2.w, 1e-7);
-            float3 w = pow(abs(normalWS), 8.0);
-            w /= max(w.x + w.y + w.z, 1e-4);
-            float cellsPerPx = density * posPerPx;
-            float covX = PatternCoverage(PatternRotate(positionWS.zy, angleDeg) * density, patternType, tone, cellsPerPx, softness, useTexture);
-            float covY = PatternCoverage(PatternRotate(positionWS.xz, angleDeg) * density, patternType, tone, cellsPerPx, softness, useTexture);
-            float covZ = PatternCoverage(PatternRotate(positionWS.xy, angleDeg) * density, patternType, tone, cellsPerPx, softness, useTexture);
-            float coverage = covX * w.x + covY * w.y + covZ * w.z;
-            float cellPx = (1.0 / max(density, 1e-3)) / posPerPx;
-            float fade = saturate((cellPx - minPx * 0.5) / max(minPx * 0.5, 1e-3));
-            return lerp(tone, coverage, fade);
-        }
-
         // Shared Fresnel for the Indicator anime effect.
         float ComputeAnimeFresnel(float3 N, float3 V, float power)
         {
@@ -564,7 +440,7 @@ internal static class Shaders
             return pow(1.0 - dotNV, max(power, 0.1));
         }
 
-        float4 AnimeShade(float3 baseCol, float3 rawBase, float3 N, float3 V, float3 worldPos, float2 uv, float2 screenPx,
+        float4 AnimeShade(float3 baseCol, float3 rawBase, float3 N, float3 V, float3 worldPos, float2 uv,
                           float metallic, float roughness, float occlusion, int mapFlags)
         {
             float3 Lk = normalize(KeyDirIntensity.xyz);
@@ -707,31 +583,6 @@ internal static class Shaders
                 float lvl = 0.2;
                 float3 soft = float3(AnimeSoftLightChannel(col.r, lvl), AnimeSoftLightChannel(col.g, lvl), AnimeSoftLightChannel(col.b, lvl));
                 col = lerp(col, soft, EffAnimeParams3().z);
-            }
-
-            // Halftone: dots, lines or cross-hatch in the shadow (or the whole surface).
-            if (EffAnimeToggles().w > 0.5)
-            {
-                float4 p5 = EffAnimeParams5();
-                float4 p6 = EffAnimeParams6();
-                float4 p7 = EffAnimeParams7();
-                float4 p8 = EffAnimeParams8();
-                int patternType = (int)(p6.x + 0.5);
-                int patternApply = (int)(p6.y + 0.5);
-                bool patternTexture = p6.z > 0.5 && (mapFlags & 256) != 0;
-                bool patternScreen = p6.w > 0.5;
-                float luma = dot(baseCol, float3(0.2126, 0.7152, 0.0722));
-                float shade;
-                if (patternApply == 0) shade = 1.0 - lightRamp01;
-                else if (patternApply == 1) shade = EffAnimeToggles().y > 0.5 ? deepShadeMask : (1.0 - lightRamp01);
-                else shade = saturate(1.0 - (luma * 0.5 + lightRamp01 * 0.5));
-                float tone = PatternTone(shade, p8.x, p8.y);
-                float coverage;
-                if (patternScreen)
-                    coverage = HalftoneScreen(screenPx, tone, patternType, p7.y, p7.z, p7.w, p7.x, p5.y, p5.w, patternTexture);
-                else
-                    coverage = HalftoneSurface(worldPos, N, tone, patternType, p5.x, p7.x, p5.y, p5.w, patternTexture);
-                col = lerp(col, EffAnimePatternColor(), saturate(coverage) * saturate(p5.z));
             }
 
             if (EffAnimeToggles3().y > 0.5)
@@ -946,7 +797,7 @@ internal static class Shaders
             return float4(ApplyGrade(stylized), alpha);
             #elif defined(CHOWME_ANIME)
             // Anime variant: full NPR pipeline from the shared AnimeShade helper.
-            float4 animeOut = AnimeShade(baseColor.rgb, texBase.rgb, N, V, i.WorldPos, uv, i.Pos.xy, metallic, roughness, occlusion, mapFlags);
+            float4 animeOut = AnimeShade(baseColor.rgb, texBase.rgb, N, V, i.WorldPos, uv, metallic, roughness, occlusion, mapFlags);
             if (animeOut.a < 0.5) discard;
             float outAlpha = saturate(alpha * saturate(EffAnimeParams1().w));
             float3 gradedAnime = ApplyGrade(animeOut.rgb);

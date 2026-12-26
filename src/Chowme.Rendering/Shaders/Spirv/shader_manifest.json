@@ -5,10 +5,10 @@
     "spirv": "1.0",
     "shaderModel": "6.0"
   },
-  "sourceHash": "26fd9e134e99a84a309ee4cab8fc49f7dafdbaf889bbbe47aceb85464d83deee",
+  "sourceHash": "4debe193425aa2d370d342e56c671b1e2d886dee10ceb487ee7ded13d220fe16",
   "buffers": {
     "SceneCB": 496,
-    "MaterialCB": 736
+    "MaterialCB": 656
   },
   "variants": [
     {
@@ -36,8 +36,8 @@
       "entry": "PSMain",
       "profile": "ps_6_0",
       "file": "pbr.PSMain.spv",
-      "sha256": "ed2d4d24484e93b84dc20b8b0e3ee264f3a0307a67a1baf2b0adf8081df22828",
-      "size": 42692,
+      "sha256": "c42bb2ab72d62e5389bbcb9da0fa76bcd6b8f1211987884bce59bf9604d2ed42",
+      "size": 42424,
       "bindings": [
         {
           "set": 0,
@@ -95,19 +95,19 @@
         },
         {
           "set": 1,
-          "binding": 10,
+          "binding": 9,
           "name": "HeightTex",
           "kind": "texture"
         },
         {
           "set": 1,
-          "binding": 11,
+          "binding": 10,
           "name": "MatSampler",
           "kind": "sampler"
         },
         {
           "set": 1,
-          "binding": 12,
+          "binding": 11,
           "name": "ShadowSampler",
           "kind": "sampler"
         },
@@ -132,8 +132,8 @@
       "entry": "PSMain",
       "profile": "ps_6_0",
       "file": "toon.PSMain.spv",
-      "sha256": "7abde93d3cf5928e4ce03ff5586f5a7483a95c9e6a81b4c97586a97678f9425b",
-      "size": 29560,
+      "sha256": "95c33cce20abeda32776ed72caf7381dfa9166a31b5452234f38e459043509bb",
+      "size": 29292,
       "bindings": [
         {
           "set": 0,
@@ -191,19 +191,19 @@
         },
         {
           "set": 1,
-          "binding": 10,
+          "binding": 9,
           "name": "HeightTex",
           "kind": "texture"
         },
         {
           "set": 1,
-          "binding": 11,
+          "binding": 10,
           "name": "MatSampler",
           "kind": "sampler"
         },
         {
           "set": 1,
-          "binding": 12,
+          "binding": 11,
           "name": "ShadowSampler",
           "kind": "sampler"
         }
@@ -216,8 +216,8 @@
       "entry": "PSMain",
       "profile": "ps_6_0",
       "file": "anime.PSMain.spv",
-      "sha256": "74e1754dfbdf0e653ec39c9fae255b202cf62fc0688b23ba547a4e5652d4f530",
-      "size": 48468,
+      "sha256": "7f468e712ce0911db342f71c1d93d5a38742b6d4dfed860263098050b98c4aee",
+      "size": 36212,
       "bindings": [
         {
           "set": 0,
@@ -282,24 +282,18 @@
         {
           "set": 1,
           "binding": 9,
-          "name": "PatternTex",
-          "kind": "texture"
-        },
-        {
-          "set": 1,
-          "binding": 10,
           "name": "HeightTex",
           "kind": "texture"
         },
         {
           "set": 1,
-          "binding": 11,
+          "binding": 10,
           "name": "MatSampler",
           "kind": "sampler"
         },
         {
           "set": 1,
-          "binding": 12,
+          "binding": 11,
           "name": "ShadowSampler",
           "kind": "sampler"
         }
@@ -330,8 +324,8 @@
       "entry": "EmissivePS",
       "profile": "ps_6_0",
       "file": "pbr.EmissivePS.spv",
-      "sha256": "0700d900a639fc200307ad5a91e1c0dcba0b65de7f89b2fb7295d740214c32a0",
-      "size": 13364,
+      "sha256": "4d062b50f3d70e4641b7d9f4a7251f8a72ae512fa0aede585ea2163df9d30ba7",
+      "size": 13096,
       "bindings": [
         {
           "set": 0,
@@ -359,7 +353,7 @@
         },
         {
           "set": 1,
-          "binding": 11,
+          "binding": 10,
           "name": "MatSampler",
           "kind": "sampler"
         }
@@ -372,8 +366,8 @@
       "entry": "OnionPS",
       "profile": "ps_6_0",
       "file": "pbr.OnionPS.spv",
-      "sha256": "0391616f4b2761d83235caab08116eaab0aed65532c9d54e1a5031b3973e91ef",
-      "size": 5488,
+      "sha256": "801be2c613c2d40f3625e544eba24d124f117c5d32fa39d781d4dce44a83fdde",
+      "size": 5220,
       "bindings": [
         {
           "set": 0,

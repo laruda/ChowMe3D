@@ -301,11 +301,10 @@ public sealed class MapOverrideConfig
 
     // Anime style maps
     public TextureData? FaceMap { get; set; }
-    public TextureData? PatternMap { get; set; }
 
     public bool HasAnyMap => BaseColorMap != null || NormalMap != null || AoMap != null
                              || MetallicMap != null || RoughnessMap != null || EmissiveMap != null
-                             || HeightMap != null || MatCapMap != null || FaceMap != null || PatternMap != null;
+                             || HeightMap != null || MatCapMap != null || FaceMap != null;
 
     /// <summary>True when the configuration has any texture, non-default multiplier, invert flag or tint.</summary>
     public bool HasAnySettings => HasAnyMap
@@ -326,7 +325,7 @@ public sealed class MapOverrideConfig
         RoughnessMap = RoughnessMap, RoughnessCleared = RoughnessCleared, RoughnessInvert = RoughnessInvert, RoughnessScale = RoughnessScale,
         EmissiveMap = EmissiveMap, EmissiveCleared = EmissiveCleared, EmissiveScale = EmissiveScale,
         HeightMap = HeightMap, HeightScale = HeightScale, MatCapMap = MatCapMap, MatCapScale = MatCapScale,
-        OutlineScale = OutlineScale, FaceMap = FaceMap, PatternMap = PatternMap
+        OutlineScale = OutlineScale, FaceMap = FaceMap
     };
 }
 
@@ -395,22 +394,6 @@ public sealed class ObjectShaderOverride
     public bool MatCapMultiply { get; set; }
     public float MatCapShadowFade { get; set; }
     public Vector3 MatCapColor { get; set; } = Vector3.One;
-    public bool Halftone { get; set; }
-    public int PatternType { get; set; }
-    public int PatternApply { get; set; }
-    public int PatternSource { get; set; }
-    public int PatternSpace { get; set; }
-    public float PatternDensity { get; set; } = 64f;
-    public float PatternMinPx { get; set; } = 3f;
-    public float PatternScreenCells { get; set; } = 80f;
-    public float PatternRefDistance { get; set; } = 3f;
-    public float PatternDistanceScale { get; set; } = 1f;
-    public float PatternAngle { get; set; } = 45f;
-    public float PatternRangeStart { get; set; } = 0.05f;
-    public float PatternRangeEnd { get; set; } = 0.6f;
-    public float PatternSoftness { get; set; }
-    public Vector3 PatternColor { get; set; } = new(0.05f, 0.04f, 0.06f);
-    public float PatternStrength { get; set; } = 1f;
     public bool FaceMode { get; set; }
     public float FaceShadowUVScale { get; set; } = 1f;
     public float FaceShadowUVOffsetX { get; set; }

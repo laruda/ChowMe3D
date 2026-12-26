@@ -93,10 +93,6 @@ public sealed class Renderer : IDisposable
         public Vector4 MatAnimeParams2;
         public Vector4 MatAnimeParams3;
         public Vector4 MatAnimeParams4;
-        public Vector4 MatAnimeParams5;
-        public Vector4 MatAnimeParams6;
-        public Vector4 MatAnimeParams7;
-        public Vector4 MatAnimeParams8;
         public Vector4 MatAnimeParams9;
         public Vector4 MatAnimeParams10;
         public Vector4 MatAnimeParams11;
@@ -107,7 +103,6 @@ public sealed class Renderer : IDisposable
         public Vector4 MatAnimeHairColor;
         public Vector4 MatAnimeEmissiveColor;
         public Vector4 MatAnimeMatCapColor;
-        public Vector4 MatAnimePatternColor;
         public Vector4 MatAnimeIndicatorColor;
         public Vector4 MatAnimeUpgradeColor;
         public Vector4 MatPbrParams;     // x parallax enabled, y parallax depth, z min layers, w max layers
@@ -131,8 +126,6 @@ public sealed class Renderer : IDisposable
         public TextureView? MatCapView;
         public Texture? FaceTexture;
         public TextureView? FaceView;
-        public Texture? PatternTexture;
-        public TextureView? PatternView;
         public Texture? HeightTexture;
         public TextureView? HeightView;
     }
@@ -468,7 +461,6 @@ public sealed class Renderer : IDisposable
                 new ResourceLayoutElementDescription("ShadowMap", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("MatCapTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("FaceTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
-                new ResourceLayoutElementDescription("PatternTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("HeightTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("MatSampler", ResourceKind.Sampler, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("ShadowSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
@@ -1031,22 +1023,18 @@ public sealed class Renderer : IDisposable
         F(s.OutlineWidth); F(s.EmissiveBoost); F(s.ShadowStrength); F(s.NormalStrength); F(s.SpecularScale);
         F(s.ToonHighlightSize); F(s.ToonHighlightSharpness);
         V(s.ToonRimColor); V(s.ToonShadeColor); V(s.ToonHighlightColor); V(s.OutlineColor);
-        B(s.ShadowEdge); B(s.ThreeShade); B(s.SoftGradient); B(s.Halftone);
+        B(s.ShadowEdge); B(s.ThreeShade); B(s.SoftGradient);
         B(s.MatCapEnabled); F(s.MatCapRotationDeg); B(s.SoftLight);
         B(s.FaceMode); B(s.Indicator); B(s.Upgrade);
         F(s.AnimeShadowSoftness); F(s.AnimeTextureBrightness); B(s.AnimeReceiveShadow); F(s.AnimeAlphaValue);
         F(s.SecondShadeThreshold); F(s.SecondShadeSmooth); F(s.SoftGradientIntensity); F(s.SoftGradientRange);
         F(s.MetalIntensity); F(s.HairHighlightValue); F(s.SoftLightHighlight); B(s.AnimeRimUseLightColor);
         F(s.MatCapIntensity); F(s.MatCapHue); F(s.MatCapShadowFade); B(s.MatCapMultiply);
-        F(s.PatternDensity); F(s.PatternAngle); F(s.PatternStrength); F(s.PatternSoftness);
-        h.Add(s.PatternType); h.Add(s.PatternApply); h.Add(s.PatternSource); h.Add(s.PatternSpace);
-        F(s.PatternMinPx); F(s.PatternScreenCells); F(s.PatternRefDistance); F(s.PatternDistanceScale);
-        F(s.PatternRangeStart); F(s.PatternRangeEnd); F(s.FaceShadowUVScale); B(s.FlipUvFace);
+        F(s.FaceShadowUVScale); B(s.FlipUvFace);
         F(s.FaceShadowUVOffsetX); F(s.FaceShadowUVOffsetY); F(s.IndicatorStrength); F(s.IndicatorFresnelPower);
         F(s.UpgradeActive); F(s.UpgradeIntensity); F(s.UpgradeMinBrightness);
         F(s.ShadowEdgeIntensity); F(s.ShadowEdgeWidth); F(s.AnimeEmissiveIntensity);
         V(s.ShadowEdgeColor); V(s.SecondShadeColor); V(s.SoftGradientColor); V(s.HairColor); V(s.AnimeEmissiveColor);
-        V(s.MatCapColor); V(s.PatternColor); V(s.IndicatorColor); V(s.UpgradeColor);
         B(s.ParallaxEnabled); F(s.ParallaxDepth); F(s.ParallaxMinLayers); F(s.ParallaxMaxLayers);
         return h.ToHashCode();
     }
@@ -1297,7 +1285,7 @@ public sealed class Renderer : IDisposable
     private ResourceSet CreateMaterialSet(MaterialData md, MapOverrideConfig? mapCfg, DeviceBuffer buffer)
     {
         TextureView? aoView = null, mrView = null, baseView = null, normalView = null, emissiveView = null;
-        TextureView? matCapView = null, faceView = null, patternView = null, heightView = null;
+        TextureView? matCapView = null, faceView = null, heightView = null;
         if (mapCfg != null && _mapOverrides.TryGetValue(mapCfg, out var gpu))
         {
             aoView = gpu.AoView;
@@ -1307,7 +1295,6 @@ public sealed class Renderer : IDisposable
             emissiveView = gpu.EmissiveView;
             matCapView = gpu.MatCapView;
             faceView = gpu.FaceView;
-            patternView = gpu.PatternView;
             heightView = gpu.HeightView;
         }
         return _factory.CreateResourceSet(new ResourceSetDescription(
@@ -1321,7 +1308,6 @@ public sealed class Renderer : IDisposable
             _shadowView,
             matCapView ?? _defaultMatCapView,
             faceView ?? _whiteView,
-            patternView ?? _whiteView,
             heightView ?? _whiteView,
             _materialSampler,
             _shadowSampler));
@@ -1342,7 +1328,6 @@ public sealed class Renderer : IDisposable
         bool customEmissive = mapCfg?.EmissiveMap != null;
         bool customMatCap = mapCfg?.MatCapMap != null;
         bool customFace = mapCfg?.FaceMap != null;
-        bool customPattern = mapCfg?.PatternMap != null;
         bool customHeight = mapCfg?.HeightMap != null;
         bool clearBase = mapCfg?.BaseColorCleared == true;
         bool clearNormal = mapCfg?.NormalCleared == true;
@@ -1353,7 +1338,6 @@ public sealed class Renderer : IDisposable
         int mapFlags = (customAo ? 1 : 0) | (customMetallic ? 2 : 0) | (customRough ? 4 : 0)
                        | (customBase ? 8 : 0) | (customNormal ? 16 : 0)
                        | (customMatCap ? 32 : 0) | (customFace ? 64 : 0)
-                       | (customPattern ? 256 : 0)
                        | (customHeight ? 4096 : 0)
                        | (clearMetallic ? 512 : 0) | (clearRough ? 1024 : 0) | (clearAo ? 2048 : 0);
         // The emissive multiplier applies to the material emissive even without a custom emissive map.
@@ -1403,7 +1387,7 @@ public sealed class Renderer : IDisposable
             MapParams3 = new Vector4(mapCfg?.MatCapScale ?? 1f, mapCfg?.HeightScale ?? 1f, 0f, 0f),
             MatAnimeToggles = new Vector4(
                 (sc?.ShadowEdge ?? g.ShadowEdge) ? 1f : 0f, (sc?.ThreeShade ?? g.ThreeShade) ? 1f : 0f,
-                (sc?.SoftGradient ?? g.SoftGradient) ? 1f : 0f, (sc?.Halftone ?? g.Halftone) ? 1f : 0f),
+                (sc?.SoftGradient ?? g.SoftGradient) ? 1f : 0f, 0f),
             MatAnimeToggles2 = new Vector4(1f,
                 (sc?.MatCapEnabled ?? g.MatCapEnabled) ? 1f : 0f,
                 (sc?.MatCapRotationDeg ?? g.MatCapRotationDeg) / 360f,
@@ -1425,17 +1409,6 @@ public sealed class Renderer : IDisposable
             MatAnimeParams4 = new Vector4(
                 Math.Max(sc?.MatCapIntensity ?? g.MatCapIntensity, 0f), sc?.MatCapHue ?? g.MatCapHue,
                 Math.Clamp(sc?.MatCapShadowFade ?? g.MatCapShadowFade, 0f, 1f), (sc?.MatCapMultiply ?? g.MatCapMultiply) ? 1f : 0f),
-            MatAnimeParams5 = new Vector4(
-                Math.Max(sc?.PatternDensity ?? g.PatternDensity, 1f), sc?.PatternAngle ?? g.PatternAngle,
-                Math.Clamp(sc?.PatternStrength ?? g.PatternStrength, 0f, 1f), Math.Clamp(sc?.PatternSoftness ?? g.PatternSoftness, 0f, 1f)),
-            MatAnimeParams6 = new Vector4(
-                sc?.PatternType ?? g.PatternType, sc?.PatternApply ?? g.PatternApply, sc?.PatternSource ?? g.PatternSource, sc?.PatternSpace ?? g.PatternSpace),
-            MatAnimeParams7 = new Vector4(
-                Math.Max(sc?.PatternMinPx ?? g.PatternMinPx, 0.1f), Math.Max(sc?.PatternScreenCells ?? g.PatternScreenCells, 1f),
-                Math.Max(sc?.PatternRefDistance ?? g.PatternRefDistance, 0.01f), sc?.PatternDistanceScale ?? g.PatternDistanceScale),
-            MatAnimeParams8 = new Vector4(
-                sc?.PatternRangeStart ?? g.PatternRangeStart, sc?.PatternRangeEnd ?? g.PatternRangeEnd,
-                0f, 0f),
             MatAnimeParams9 = new Vector4(
                 0f, 0f,
                 Math.Max(sc?.FaceShadowUVScale ?? g.FaceShadowUVScale, 0f), (sc?.FlipUvFace ?? g.FlipUvFace) ? 1f : 0f),
@@ -1454,7 +1427,6 @@ public sealed class Renderer : IDisposable
             MatAnimeHairColor = new Vector4(sc?.HairColor ?? g.HairColor, 1f),
             MatAnimeEmissiveColor = new Vector4(sc?.AnimeEmissiveColor ?? g.AnimeEmissiveColor, 1f),
             MatAnimeMatCapColor = new Vector4(sc?.MatCapColor ?? g.MatCapColor, 1f),
-            MatAnimePatternColor = new Vector4(sc?.PatternColor ?? g.PatternColor, 1f),
             MatAnimeIndicatorColor = new Vector4(sc?.IndicatorColor ?? g.IndicatorColor, 1f),
             MatAnimeUpgradeColor = new Vector4(sc?.UpgradeColor ?? g.UpgradeColor, 1f),
             MatPbrParams = new Vector4(
@@ -1535,7 +1507,6 @@ public sealed class Renderer : IDisposable
         UploadOverride(cfg.EmissiveMap, out gpu.EmissiveTexture, out gpu.EmissiveView);
         UploadOverride(cfg.MatCapMap, out gpu.MatCapTexture, out gpu.MatCapView);
         UploadOverride(cfg.FaceMap, out gpu.FaceTexture, out gpu.FaceView);
-        UploadOverride(cfg.PatternMap, out gpu.PatternTexture, out gpu.PatternView);
         UploadOverride(cfg.HeightMap, out gpu.HeightTexture, out gpu.HeightView);
         var ao = MapTextureBuilder.PrepareAo(cfg.AoMap, cfg.AoInvert);
         if (ao != null)
@@ -1583,8 +1554,6 @@ public sealed class Renderer : IDisposable
             gpu.MatCapTexture?.Dispose();
             gpu.FaceView?.Dispose();
             gpu.FaceTexture?.Dispose();
-            gpu.PatternView?.Dispose();
-            gpu.PatternTexture?.Dispose();
             gpu.HeightView?.Dispose();
             gpu.HeightTexture?.Dispose();
         }
@@ -2435,7 +2404,6 @@ public sealed class Renderer : IDisposable
             _whiteView,
             _whiteView,
             _shadowView,
-            _whiteView,
             _whiteView,
             _whiteView,
             _whiteView,

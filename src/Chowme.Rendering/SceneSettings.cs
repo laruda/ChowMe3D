@@ -95,22 +95,6 @@ public sealed class SceneSettings
     public bool MatCapMultiply { get; set; }
     public float MatCapShadowFade { get; set; }
     public Vector3 MatCapColor { get; set; } = Vector3.One;
-    public bool Halftone { get; set; }
-    public int PatternType { get; set; } // 0 dots, 1 lines, 2 cross
-    public int PatternApply { get; set; } // 0 shadow, 1 second shadow, 2 all
-    public int PatternSource { get; set; } // 0 math, 1 texture
-    public int PatternSpace { get; set; } // 0 surface, 1 screen
-    public float PatternDensity { get; set; } = 64f;
-    public float PatternMinPx { get; set; } = 3f;
-    public float PatternScreenCells { get; set; } = 80f;
-    public float PatternRefDistance { get; set; } = 3f;
-    public float PatternDistanceScale { get; set; } = 1f;
-    public float PatternAngle { get; set; } = 45f;
-    public float PatternRangeStart { get; set; } = 0.05f;
-    public float PatternRangeEnd { get; set; } = 0.6f;
-    public float PatternSoftness { get; set; }
-    public Vector3 PatternColor { get; set; } = new(0.05f, 0.04f, 0.06f);
-    public float PatternStrength { get; set; } = 1f;
     public bool FaceMode { get; set; }
     public float FaceShadowUVScale { get; set; } = 1f;
     public float FaceShadowUVOffsetX { get; set; }
@@ -206,22 +190,6 @@ public sealed class SceneSettings
         MatCapMultiply = false;
         MatCapShadowFade = 0f;
         MatCapColor = Vector3.One;
-        Halftone = false;
-        PatternType = 0;
-        PatternApply = 0;
-        PatternSource = 0;
-        PatternSpace = 0;
-        PatternDensity = 64f;
-        PatternMinPx = 3f;
-        PatternScreenCells = 80f;
-        PatternRefDistance = 3f;
-        PatternDistanceScale = 1f;
-        PatternAngle = 45f;
-        PatternRangeStart = 0.05f;
-        PatternRangeEnd = 0.6f;
-        PatternSoftness = 0f;
-        PatternColor = new Vector3(0.05f, 0.04f, 0.06f);
-        PatternStrength = 1f;
         FaceMode = false;
         FaceShadowUVScale = 1f;
         FaceShadowUVOffsetX = 0f;

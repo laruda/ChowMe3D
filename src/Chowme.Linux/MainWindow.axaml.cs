@@ -139,7 +139,7 @@ public partial class MainWindow : Window
             RoughnessMap = s.RoughnessMap, RoughnessCleared = s.RoughnessCleared, RoughnessInvert = s.RoughnessInvert, RoughnessScale = s.RoughnessScale,
             EmissiveMap = s.EmissiveMap, EmissiveCleared = s.EmissiveCleared, EmissiveScale = s.EmissiveScale,
             HeightMap = s.HeightMap, HeightScale = s.HeightScale, MatCapMap = s.MatCapMap, MatCapScale = s.MatCapScale,
-            OutlineScale = s.OutlineScale, FaceMap = s.FaceMap, PatternMap = s.PatternMap
+            OutlineScale = s.OutlineScale, FaceMap = s.FaceMap
         };
 
         private static Dictionary<int, MapOverrideConfig> CloneMaps(Dictionary<int, MapOverrideConfig> src)
@@ -2503,27 +2503,6 @@ public partial class MainWindow : Window
                 AddShaderCheck("rimlightcolor", Loc.T("fx.shaders.rimlightcolor"), s.AnimeRimUseLightColor, v => s.AnimeRimUseLightColor = v);
                 AddShaderSlider("animealpha", Loc.T("fx.shaders.animealpha"), 0, 1, s.AnimeAlphaValue, "0.00", v => s.AnimeAlphaValue = (float)v);
 
-                AddShaderGroup("halftone", Loc.T("fx.shaders.section.halftone"));
-                AddShaderCheck("halftone", Loc.T("fx.shaders.halftone.enabled"), s.Halftone, v => s.Halftone = v, rebuild: true);
-                if (s.Halftone)
-                {
-                    AddShaderChoice(Loc.T("fx.shaders.halftone.type"), new[] { Loc.T("fx.shaders.halftone.type.dots"), Loc.T("fx.shaders.halftone.type.lines"), Loc.T("fx.shaders.halftone.type.cross") }, s.PatternType, i => s.PatternType = i);
-                    AddShaderChoice(Loc.T("fx.shaders.halftone.apply"), new[] { Loc.T("fx.shaders.halftone.apply.shadow"), Loc.T("fx.shaders.halftone.apply.second"), Loc.T("fx.shaders.halftone.apply.all") }, s.PatternApply, i => s.PatternApply = i);
-                    AddShaderChoice(Loc.T("fx.shaders.halftone.source"), new[] { Loc.T("fx.shaders.halftone.source.math"), Loc.T("fx.shaders.halftone.source.texture") }, s.PatternSource, i => s.PatternSource = i);
-                    AddShaderChoice(Loc.T("fx.shaders.halftone.space"), new[] { Loc.T("fx.shaders.halftone.space.surface"), Loc.T("fx.shaders.halftone.space.screen") }, s.PatternSpace, i => s.PatternSpace = i);
-                    AddShaderSlider("halftonedensity", Loc.T("fx.shaders.halftone.density"), 4, 200, s.PatternDensity, "0", v => s.PatternDensity = (float)v);
-                    AddShaderSlider("halftoneminpx", Loc.T("fx.shaders.halftone.minpx"), 0.5, 16, s.PatternMinPx, "0.0", v => s.PatternMinPx = (float)v);
-                    AddShaderSlider("halftonescreencells", Loc.T("fx.shaders.halftone.screencells"), 4, 160, s.PatternScreenCells, "0", v => s.PatternScreenCells = (float)v);
-                    AddShaderSlider("halftonerefdistance", Loc.T("fx.shaders.halftone.refdistance"), 0.5, 10, s.PatternRefDistance, "0.0", v => s.PatternRefDistance = (float)v);
-                    AddShaderSlider("halftonedistancescale", Loc.T("fx.shaders.halftone.distancescale"), 0, 1, s.PatternDistanceScale, "0.00", v => s.PatternDistanceScale = (float)v);
-                    AddShaderSlider("halftoneangle", Loc.T("fx.shaders.halftone.angle"), 0, 180, s.PatternAngle, "0", v => s.PatternAngle = (float)v);
-                    AddShaderSlider("halftonerange", Loc.T("fx.shaders.halftone.range"), 0, 1, s.PatternRangeStart, "0.00", v => s.PatternRangeStart = (float)v);
-                    AddShaderSlider("halftonerangeend", Loc.T("fx.shaders.halftone.rangeend"), 0, 1, s.PatternRangeEnd, "0.00", v => s.PatternRangeEnd = (float)v);
-                    AddShaderSlider("halftonesoftness", Loc.T("fx.shaders.halftone.softness"), 0, 0.5, s.PatternSoftness, "0.00", v => s.PatternSoftness = (float)v);
-                    AddShaderSlider("halftonestrength", Loc.T("fx.shaders.halftone.strength"), 0, 1, s.PatternStrength, "0.00", v => s.PatternStrength = (float)v);
-                    AddShaderColorRow(Loc.T("fx.shaders.halftone.color"), () => s.PatternColor, v => s.PatternColor = v);
-                }
-
                 AddShaderGroup("face", Loc.T("fx.shaders.section.face"));
                 AddShaderCheck("facemode", Loc.T("fx.shaders.face.mode"), s.FaceMode, v => s.FaceMode = v, rebuild: true);
                 if (s.FaceMode)
@@ -3200,7 +3179,7 @@ public partial class MainWindow : Window
                 {
                     AddPath(cfg.BaseColorMap?.SourcePath); AddPath(cfg.NormalMap?.SourcePath); AddPath(cfg.AoMap?.SourcePath);
                     AddPath(cfg.MetallicMap?.SourcePath); AddPath(cfg.RoughnessMap?.SourcePath); AddPath(cfg.EmissiveMap?.SourcePath);
-                    AddPath(cfg.HeightMap?.SourcePath); AddPath(cfg.MatCapMap?.SourcePath); AddPath(cfg.FaceMap?.SourcePath); AddPath(cfg.PatternMap?.SourcePath);
+                    AddPath(cfg.HeightMap?.SourcePath); AddPath(cfg.MatCapMap?.SourcePath); AddPath(cfg.FaceMap?.SourcePath);
                 }
             }
             AddMaps(scene.MeshMaps); AddMaps(scene.NodeMaps);

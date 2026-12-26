@@ -71,10 +71,6 @@ public partial class MeshTexturesWindow : Window
             _ => null, c => c?.FaceMap, (c, m) => c.FaceMap = m,
             _ => false, (_, _) => { }, "", 1,
             c => 1f, (_, _) => { }, false, false),
-        new("meshTex.pattern", "pattern", false,
-            _ => null, c => c?.PatternMap, (c, m) => c.PatternMap = m,
-            _ => false, (_, _) => { }, "", 1,
-            c => 1f, (_, _) => { }, false, false),
     };
 
     private static bool IsSlotCleared(MapOverrideConfig? cfg, string logName) => cfg != null && logName switch
@@ -690,11 +686,11 @@ public partial class MeshTexturesWindow : Window
                 Foreground = (Brush)FindResource("TextFaintBrush"),
                 Margin = new Thickness(0, 2, 0, 8)
             });
-            // Face-shadow and halftone texture maps only make sense with the Anime shader; hide them otherwise.
+            // Face-shadow texture maps only make sense with the Anime shader; hide them otherwise.
             bool animeMode = EffectiveShadingMode(scene, meshIndex) == 2;
             foreach (var slot in Slots)
             {
-                if (!animeMode && (slot.LogName == "face" || slot.LogName == "pattern")) continue;
+                if (!animeMode && slot.LogName == "face") continue;
                 AddSlotCard(slot, md, cfg, meshIndex);
             }
         }
@@ -1088,7 +1084,7 @@ public partial class MeshTexturesWindow : Window
                 EmissiveMap = src.EmissiveMap, EmissiveCleared = src.EmissiveCleared, EmissiveScale = src.EmissiveScale,
                 HeightMap = src.HeightMap, HeightScale = src.HeightScale,
                 MatCapMap = src.MatCapMap, MatCapScale = src.MatCapScale, OutlineScale = src.OutlineScale,
-                FaceMap = src.FaceMap, PatternMap = src.PatternMap
+                FaceMap = src.FaceMap
             };
             count++;
         }
@@ -1257,22 +1253,6 @@ public partial class MeshTexturesWindow : Window
                 o.MatCapMultiply = s.MatCapMultiply;
         o.MatCapShadowFade = s.MatCapShadowFade;
         o.MatCapColor = s.MatCapColor;
-        o.Halftone = s.Halftone;
-        o.PatternType = s.PatternType;
-        o.PatternApply = s.PatternApply;
-        o.PatternSource = s.PatternSource;
-        o.PatternSpace = s.PatternSpace;
-        o.PatternDensity = s.PatternDensity;
-        o.PatternMinPx = s.PatternMinPx;
-        o.PatternScreenCells = s.PatternScreenCells;
-        o.PatternRefDistance = s.PatternRefDistance;
-        o.PatternDistanceScale = s.PatternDistanceScale;
-        o.PatternAngle = s.PatternAngle;
-        o.PatternRangeStart = s.PatternRangeStart;
-        o.PatternRangeEnd = s.PatternRangeEnd;
-        o.PatternSoftness = s.PatternSoftness;
-        o.PatternColor = s.PatternColor;
-        o.PatternStrength = s.PatternStrength;
         o.FaceMode = s.FaceMode;
         o.FaceShadowUVScale = s.FaceShadowUVScale;
         o.FaceShadowUVOffsetX = s.FaceShadowUVOffsetX;

@@ -25,10 +25,9 @@ public static class ShaderLayouts
         new ShaderLayoutBinding(1, 6, "ShadowMap", ShaderLayoutBinding.Texture, ShaderStageMask.Fragment),
         new ShaderLayoutBinding(1, 7, "MatCapTex", ShaderLayoutBinding.Texture, ShaderStageMask.Fragment),
         new ShaderLayoutBinding(1, 8, "FaceTex", ShaderLayoutBinding.Texture, ShaderStageMask.Fragment),
-        new ShaderLayoutBinding(1, 9, "PatternTex", ShaderLayoutBinding.Texture, ShaderStageMask.Fragment),
-        new ShaderLayoutBinding(1, 10, "HeightTex", ShaderLayoutBinding.Texture, ShaderStageMask.Fragment),
-        new ShaderLayoutBinding(1, 11, "MatSampler", ShaderLayoutBinding.Sampler, ShaderStageMask.Fragment),
-        new ShaderLayoutBinding(1, 12, "ShadowSampler", ShaderLayoutBinding.Sampler, ShaderStageMask.Fragment)
+        new ShaderLayoutBinding(1, 9, "HeightTex", ShaderLayoutBinding.Texture, ShaderStageMask.Fragment),
+        new ShaderLayoutBinding(1, 10, "MatSampler", ShaderLayoutBinding.Sampler, ShaderStageMask.Fragment),
+        new ShaderLayoutBinding(1, 11, "ShadowSampler", ShaderLayoutBinding.Sampler, ShaderStageMask.Fragment)
     };
 
     // En el pipeline PBR el entorno va en el set 2 (set 1 es material).

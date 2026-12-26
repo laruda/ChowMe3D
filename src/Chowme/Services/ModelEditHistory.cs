@@ -53,8 +53,7 @@ public sealed class ModelSnapshot
         MatCapMap = s.MatCapMap,
         MatCapScale = s.MatCapScale,
         OutlineScale = s.OutlineScale,
-        FaceMap = s.FaceMap,
-        PatternMap = s.PatternMap
+        FaceMap = s.FaceMap
     };
 
     private static Dictionary<int, MapOverrideConfig> CloneMapDict(Dictionary<int, MapOverrideConfig> src)
@@ -140,7 +139,7 @@ public sealed class ModelSnapshot
         + (c.NormalOpenGL ? 0 : 71) + (c.BaseColorTintEnabled ? c.BaseColorTint.X * 73 + c.BaseColorTint.Y * 79 + c.BaseColorTint.Z * 83 : 0)
         + ScaleHash(c.BaseColorMap) + ScaleHash(c.NormalMap) * 3 + ScaleHash(c.AoMap) * 5 + ScaleHash(c.MetallicMap) * 7
         + ScaleHash(c.RoughnessMap) * 11 + ScaleHash(c.EmissiveMap) * 13 + ScaleHash(c.HeightMap) * 17
-        + ScaleHash(c.MatCapMap) * 19 + ScaleHash(c.FaceMap) * 23 + ScaleHash(c.PatternMap) * 29;
+        + ScaleHash(c.MatCapMap) * 19 + ScaleHash(c.FaceMap) * 23;
 
     public static string ComputeSignature(ModelScene scene)
     {
@@ -297,7 +296,6 @@ public static class ModelPresetStore
         public string? HeightMap { get; set; }
         public string? MatCapMap { get; set; }
         public string? FaceMap { get; set; }
-        public string? PatternMap { get; set; }
 
         public static MapPreset From(MapOverrideConfig c) => new()
         {
@@ -311,7 +309,7 @@ public static class ModelPresetStore
             BaseColorMap = c.BaseColorMap?.SourcePath, NormalMap = c.NormalMap?.SourcePath, AoMap = c.AoMap?.SourcePath,
             MetallicMap = c.MetallicMap?.SourcePath, RoughnessMap = c.RoughnessMap?.SourcePath,
             EmissiveMap = c.EmissiveMap?.SourcePath, HeightMap = c.HeightMap?.SourcePath,
-            MatCapMap = c.MatCapMap?.SourcePath, FaceMap = c.FaceMap?.SourcePath, PatternMap = c.PatternMap?.SourcePath
+            MatCapMap = c.MatCapMap?.SourcePath, FaceMap = c.FaceMap?.SourcePath
         };
 
         public MapOverrideConfig ToConfig()
@@ -333,7 +331,7 @@ public static class ModelPresetStore
                 MatCapScale = MatCapScale, OutlineScale = OutlineScale,
                 BaseColorMap = Tex(BaseColorMap), NormalMap = Tex(NormalMap), AoMap = Tex(AoMap),
                 MetallicMap = Tex(MetallicMap), RoughnessMap = Tex(RoughnessMap), EmissiveMap = Tex(EmissiveMap),
-                HeightMap = Tex(HeightMap), MatCapMap = Tex(MatCapMap), FaceMap = Tex(FaceMap), PatternMap = Tex(PatternMap)
+                HeightMap = Tex(HeightMap), MatCapMap = Tex(MatCapMap), FaceMap = Tex(FaceMap)
             };
         }
     }
