@@ -7,7 +7,7 @@
 <p align="center"><strong>Your 3D models, instantly.</strong><br>
 A fast, native, offline 3D model viewer for Windows and Linux — built for anime characters, game assets and everyday 3D files.</p>
 
-<p align="center">vibe coded with the heart</p>
+<p align="center"><strong>English</strong> · <a href="README.es.md">Español</a></p>
 
 <p align="center">
   <a href="https://x.com/CruelBoxDevs">Follow on X</a> · Made by <strong>Richard A. Nuñez V.</strong>
@@ -235,7 +235,7 @@ dotnet run --project tests/Chowme.Tests -c Release -- --golden
 ## Languages
 
 - **Interface:** English and Spanish (switch with ES / EN in the title bar). Every label, dialog, settings tab and shortcut description is localized.
-- **README:** English.
+- **README:** English and Spanish (`README.md`, `README.es.md`).
 
 ## Positioning vs. the competition
 
@@ -309,3 +309,5 @@ Chowme 3D is released under the MIT License. See [LICENSE](LICENSE).
 ---
 
 **Chowme 3D** · Version 1.0.0 · Project made by **Richard A. Nuñez V.** · [https://x.com/CruelBoxDevs](https://x.com/CruelBoxDevs)
+
+<p align="center">Vibe coded with the heart ❤️</p>
