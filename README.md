@@ -96,6 +96,14 @@ Many tools either did not guarantee how my models would look, buried everything 
   - **Difference** view that highlights differing pixels and shows the percentage that changed.
   - Export the current comparison as a PNG.
 
+### Compare A/B with the curtain view
+
+<p align="center">
+  <img src="docs/assets/compare-curtain.png" width="800" alt="Chowme 3D compare A/B curtain view showing two models split by a draggable vertical divider">
+</p>
+
+<p align="center"><em>Compare A/B curtain view: drag the divider to reveal one model over the other.</em></p>
+
 ### Make it yours
 
 - **13 color themes**: Default, Light, Darkness, Ocean, Sakura, Forest, Sunset, Nord, Dracula, Matrix, Mocha, Lavender and Cyberpunk.
