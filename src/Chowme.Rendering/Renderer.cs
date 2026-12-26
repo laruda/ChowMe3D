@@ -242,6 +242,11 @@ public sealed class Renderer : IDisposable
     private readonly Pipeline[] _blendSingle = new Pipeline[3];
     private readonly Pipeline[] _blendDouble = new Pipeline[3];
     private readonly Shader?[] _shadingPS = new Shader?[3];
+    // DXBC of Toon/Anime compiled on a worker thread; the device thread turns them into pipelines.
+    private readonly byte[]?[] _shadingDxbc = new byte[3][];
+    private int _shadingCompiledMask;
+    private int _shadingAppliedMask;
+    private bool _shadingPrecompileStarted;
     private Shader? _pbrVS;
     private VertexLayoutDescription _meshLayout;
     private RasterizerStateDescription _singleSidedRaster;
@@ -342,6 +347,8 @@ public sealed class Renderer : IDisposable
     public uint PixelHeight => _height;
     public event Action? PlaybackStopped;
     public event Action? SettingsChangedFromRenderer;
+    /// <summary>Optional diagnostics sink (set by the app to the shared input log).</summary>
+    public static Action<string>? DiagLog { get; set; }
 
     /// <summary>Called by the viewport after Alt+drag changes the key light.</summary>
     public void NotifySettingsChangedFromRenderer() => SettingsChangedFromRenderer?.Invoke();
@@ -589,14 +596,113 @@ public sealed class Renderer : IDisposable
     }
 
     private Shader MakeShader(string shaderName, ShaderStages stage, string hlsl, string entry, params IReadOnlyList<ShaderLayoutBinding>[] layouts)
+        => MakeShader(shaderName, stage, hlsl, entry, null, layouts);
+
+    private Shader MakeShader(string shaderName, ShaderStages stage, string hlsl, string entry, byte[]? dxbc, IReadOnlyList<ShaderLayoutBinding>[] layouts)
     {
         string shaderId = $"{shaderName}.{entry}";
         var variant = ShaderRegistry.ValidateShader(
             shaderId, entry, stage == ShaderStages.Vertex ? "vertex" : "fragment", layouts);
         byte[] bytes = _backend == RenderBackend.Vulkan
             ? ShaderRegistry.LoadSpirv(variant)
-            : Encoding.UTF8.GetBytes(hlsl);
+            : dxbc ?? Encoding.UTF8.GetBytes(hlsl);
         return _factory.CreateShader(new ShaderDescription(stage, bytes, entry));
+    }
+
+    // D3DCompile entry from the Windows shader compiler DLL (the same compiler Veldrid uses for HLSL).
+    // It does not touch the device, so it can run on a worker thread.
+    [DllImport("d3dcompiler_47.dll", CallingConvention = CallingConvention.StdCall)]
+    private static extern int D3DCompile(
+        byte[] srcData, IntPtr srcDataSize, IntPtr sourceName, IntPtr defines, IntPtr include,
+        [MarshalAs(UnmanagedType.LPStr)] string entryPoint, [MarshalAs(UnmanagedType.LPStr)] string target,
+        uint flags1, uint flags2, out IntPtr code, out IntPtr errorMessages);
+
+    private const uint D3DCompileOptimizationLevel3 = 0x8000;
+
+    private static unsafe byte[]? CompilePixelShaderToDxbc(string hlsl, string entry)
+    {
+        byte[] source = Encoding.UTF8.GetBytes(hlsl);
+        int hr = D3DCompile(source, (IntPtr)source.Length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+            entry, "ps_5_0", D3DCompileOptimizationLevel3, 0, out IntPtr code, out IntPtr errors);
+        if (errors != IntPtr.Zero) Marshal.Release(errors);
+        if (hr < 0 || code == IntPtr.Zero)
+        {
+            if (code != IntPtr.Zero) Marshal.Release(code);
+            return null;
+        }
+        try
+        {
+            // ID3D10Blob: GetBufferPointer is vtable slot 3, GetBufferSize is slot 4.
+            IntPtr* vtbl = *(IntPtr**)code;
+            var getBufferPointer = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr>)vtbl[3];
+            var getBufferSize = (delegate* unmanaged[Stdcall]<IntPtr, nuint>)vtbl[4];
+            int size = (int)getBufferSize(code);
+            byte[] bytes = new byte[size];
+            Marshal.Copy(getBufferPointer(code), bytes, 0, size);
+            return bytes;
+        }
+        finally
+        {
+            Marshal.Release(code);
+        }
+    }
+
+    /// <summary>
+    /// Compiles the Toon and Anime pixel shaders to DXBC on a worker thread so the first switch to
+    /// those modes does not compile HLSL on the device thread. Direct3D 11 only: Vulkan uses SPIR-V
+    /// that is already compiled. Safe to call more than once.
+    /// </summary>
+    public void StartBackgroundShadingCompile()
+    {
+        if (_backend != RenderBackend.D3D11 || _shadingPrecompileStarted || _disposed) return;
+        _shadingPrecompileStarted = true;
+        Task.Run(() =>
+        {
+            long start = Stopwatch.GetTimestamp();
+            for (int mode = 1; mode <= 2; mode++)
+            {
+                if (_disposed) return;
+                try
+                {
+                    if (Volatile.Read(ref _shadingPS[mode]) != null || _opaqueSingle[mode] != null) continue;
+                    string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
+                    byte[]? dxbc = CompilePixelShaderToDxbc(hlsl, "PSMain");
+                    if (dxbc == null) return;
+                    Volatile.Write(ref _shadingDxbc[mode], dxbc);
+                    Interlocked.Or(ref _shadingCompiledMask, 1 << mode);
+                    DiagLog?.Invoke($"shading-precompile mode={mode} ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}");
+                }
+                catch
+                {
+                    return; // fall back to the synchronous compile on first use
+                }
+            }
+        });
+    }
+
+    // Creates the shader and pipeline objects of every variant whose DXBC the worker thread finished.
+    // Runs on the device thread (RenderFrame) so Veldrid is only touched from one thread.
+    private void ApplyPrecompiledShading()
+    {
+        int ready = Volatile.Read(ref _shadingCompiledMask);
+        if ((ready & ~_shadingAppliedMask) == 0) return;
+        long start = Stopwatch.GetTimestamp();
+        for (int mode = 1; mode <= 2; mode++)
+        {
+            int bit = 1 << mode;
+            if ((ready & bit) == 0 || (_shadingAppliedMask & bit) != 0) continue;
+            _shadingAppliedMask |= bit;
+            if (_opaqueSingle[mode] != null) continue;
+            try
+            {
+                EnsureShadingPipelines(mode);
+            }
+            catch (Exception ex)
+            {
+                DiagLog?.Invoke($"shading-preapply mode={mode} failed: {ex.Message}");
+            }
+        }
+        DiagLog?.Invoke($"shading-preapply total={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}");
     }
 
     private GraphicsPipelineDescription ShadingPipelineDesc(ShaderSetDescription shaderSet, RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
@@ -616,19 +722,30 @@ public sealed class Renderer : IDisposable
     {
         mode = Math.Clamp(mode, 0, 2);
         if (_opaqueSingle[mode] != null) return;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         Shader? ps = _shadingPS[mode];
+        double shaderMs = 0;
+        bool usedPrecompiled = false;
         if (ps == null)
         {
             string name = mode == 1 ? "toon" : "anime";
             string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
-            ps = MakeShader(name, ShaderStages.Fragment, hlsl, "PSMain", ShaderLayouts.Pbr);
+            byte[]? dxbc = _backend == RenderBackend.D3D11 ? Volatile.Read(ref _shadingDxbc[mode]) : null;
+            usedPrecompiled = dxbc != null;
+            ps = MakeShader(name, ShaderStages.Fragment, hlsl, "PSMain", dxbc, ShaderLayouts.Pbr);
             _shadingPS[mode] = ps;
+            shaderMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         }
+        bool precompiled = usedPrecompiled;
+        long pipelineStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var set = new ShaderSetDescription(new[] { _meshLayout }, new[] { _pbrVS!, ps });
         _opaqueSingle[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _singleSidedRaster, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
         _opaqueDouble[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _doubleSidedRaster, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
         _blendSingle[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _singleSidedRaster, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
         _blendDouble[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _doubleSidedRaster, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+        double pipelineMs = System.Diagnostics.Stopwatch.GetElapsedTime(pipelineStart).TotalMilliseconds;
+        double totalMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        DiagLog?.Invoke($"shading-build mode={mode} {(precompiled ? "precompiled" : "sync")} shader={shaderMs:0} pipelines={pipelineMs:0} total={totalMs:0}");
     }
 
     private void BuildPipelines(
@@ -2078,7 +2195,9 @@ public sealed class Renderer : IDisposable
 
     public void RenderFrame(double dt)
     {
-        if (_disposed || _scene == null || _isOffscreen) return;
+        if (_disposed || _isOffscreen) return;
+        if ((Volatile.Read(ref _shadingCompiledMask) & ~_shadingAppliedMask) != 0) ApplyPrecompiledShading();
+        if (_scene == null) return;
         if (!ReferenceEquals(_loadedEnvironment, _settings.Environment)) UpdateEnvironmentResources();
         AdvanceAnimation(dt);
 

@@ -228,6 +228,11 @@ public sealed class ViewportHost : HwndHost
     public event Action<ViewportHost>? CameraMoved;
     public event Action<ViewportHost, Key, ModifierKeys>? ShortcutPressed;
 
+    static ViewportHost()
+    {
+        Renderer.DiagLog = LogDiag;
+    }
+
     public ViewportHost(SceneSettings settings, RenderBackend backend = RenderBackend.D3D11)
     {
         _settings = settings;
@@ -239,7 +244,25 @@ public sealed class ViewportHost : HwndHost
         _cursorCross = LoadCursor(IntPtr.Zero, (IntPtr)IDC_CROSS);
         _cursorSizeAll = LoadCursor(IntPtr.Zero, (IntPtr)IDC_SIZEALL);
 
-        Loaded += (_, _) => { _cursorSet = false; };
+        Loaded += (_, _) =>
+        {
+            _cursorSet = false;
+            ScheduleShadingPrecompile();
+        };
+    }
+
+    // Warms up the Toon and Anime shaders shortly after the viewport appears, on a worker thread,
+    // so the first switch to those modes does not pause the window while HLSL compiles.
+    private void ScheduleShadingPrecompile()
+    {
+        if (_renderer == null) return;
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            try { _renderer?.StartBackgroundShadingCompile(); } catch { /* warm-up is optional */ }
+        };
+        timer.Start();
     }
 
     // ------------------------------------------------------------------ HwndHost
