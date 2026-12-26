@@ -464,6 +464,8 @@ public partial class MainWindow : Window
         _settings.OnionOffsetSeconds = Math.Clamp(_settings.OnionOffsetSeconds, 0.01, 5.0);
         _settings.OnionOffsetDistance = Math.Clamp(_settings.OnionOffsetDistance, 0.0, 1.5);
         _settings.OnionOpacity = Math.Clamp(_settings.OnionOpacity, 0.05, 1.0);
+        // Onion skin always starts off so ghosts do not appear unexpectedly; the user turns it on when needed.
+        _settings.OnionEnabled = false;
         _settings.CustomTessellation = Math.Clamp(_settings.CustomTessellation, 1, 6);
         _settings.Language = string.Equals(_settings.Language, Loc.English, StringComparison.OrdinalIgnoreCase) ? Loc.English : Loc.Spanish;
         _settings.CollapsedMaterials ??= new Dictionary<string, List<string>>();
@@ -1300,7 +1302,8 @@ public partial class MainWindow : Window
             if (!File.Exists(path)) return;
             var profile = JsonSerializer.Deserialize<UnixOnionProfile>(File.ReadAllText(path));
             if (profile == null) return;
-            _settings.OnionEnabled = profile.Enabled;
+            // Keep the saved look (colours, spacing) but onion skin starts off in every session.
+            _settings.OnionEnabled = false;
             _settings.OnionPastColor = string.IsNullOrWhiteSpace(profile.PastColor) ? "#FF525C" : profile.PastColor;
             _settings.OnionFutureColor = string.IsNullOrWhiteSpace(profile.FutureColor) ? "#52A6FF" : profile.FutureColor;
             _settings.OnionOpacity = Math.Clamp(profile.Opacity, 0.05, 1.0);

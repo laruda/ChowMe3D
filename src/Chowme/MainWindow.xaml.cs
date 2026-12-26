@@ -1250,6 +1250,8 @@ public partial class MainWindow : Window
         if (onionProfile != null)
         {
             ApplyOnionProfileToSettings(onionProfile);
+            // The saved profile keeps the look (colours, spacing) but onion skin starts off in every session.
+            _settings.OnionSkinEnabled = false;
             ApplyOnionSettings();
             if (OnionSkinCheck != null) OnionSkinCheck.IsChecked = _settings.OnionSkinEnabled;
         }

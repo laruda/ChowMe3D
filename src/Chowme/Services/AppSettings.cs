@@ -100,6 +100,8 @@ public sealed class AppSettings
                     loaded.EnvironmentPath ??= "";
                     loaded.Shading ??= "pbr";
                     if (loaded.Shading != "toon" && loaded.Shading != "anime") loaded.Shading = "pbr";
+                    // Onion skin always starts off so ghosts do not appear unexpectedly; the user turns it on when needed.
+                    loaded.OnionSkinEnabled = false;
                     loaded.RenderBackend ??= "d3d11";
                     if (loaded.RenderBackend != "vulkan" && loaded.RenderBackend != "d3d11") loaded.RenderBackend = "d3d11";
                     loaded.RulerStyle ??= "ticks";
