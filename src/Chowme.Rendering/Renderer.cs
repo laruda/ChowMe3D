@@ -241,6 +241,11 @@ public sealed class Renderer : IDisposable
     private readonly Pipeline[] _opaqueDouble = new Pipeline[3];
     private readonly Pipeline[] _blendSingle = new Pipeline[3];
     private readonly Pipeline[] _blendDouble = new Pipeline[3];
+    private readonly Shader?[] _shadingPS = new Shader?[3];
+    private Shader? _pbrVS;
+    private VertexLayoutDescription _meshLayout;
+    private RasterizerStateDescription _singleSidedRaster;
+    private RasterizerStateDescription _doubleSidedRaster;
     private readonly Pipeline _wirePipeline;
     private readonly Pipeline _wireLinePipeline;
     private readonly Pipeline _emissivePipeline;
@@ -583,12 +588,55 @@ public sealed class Renderer : IDisposable
         }
     }
 
+    private Shader MakeShader(string shaderName, ShaderStages stage, string hlsl, string entry, params IReadOnlyList<ShaderLayoutBinding>[] layouts)
+    {
+        string shaderId = $"{shaderName}.{entry}";
+        var variant = ShaderRegistry.ValidateShader(
+            shaderId, entry, stage == ShaderStages.Vertex ? "vertex" : "fragment", layouts);
+        byte[] bytes = _backend == RenderBackend.Vulkan
+            ? ShaderRegistry.LoadSpirv(variant)
+            : Encoding.UTF8.GetBytes(hlsl);
+        return _factory.CreateShader(new ShaderDescription(stage, bytes, entry));
+    }
+
+    private GraphicsPipelineDescription ShadingPipelineDesc(ShaderSetDescription shaderSet, RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
+    {
+        BlendState = blend,
+        DepthStencilState = depth,
+        RasterizerState = raster,
+        PrimitiveTopology = PrimitiveTopology.TriangleList,
+        ShaderSet = shaderSet,
+        ResourceLayouts = new[] { _sceneLayout, _materialLayout, _envLayout },
+        Outputs = _mainOutputs
+    };
+
+    // Builds the pipelines for one shading mode on first use: PBR at startup, Toon and Anime
+    // only when a mesh selects them. Their HLSL compilation is the slowest part of startup.
+    private void EnsureShadingPipelines(int mode)
+    {
+        mode = Math.Clamp(mode, 0, 2);
+        if (_opaqueSingle[mode] != null) return;
+        Shader? ps = _shadingPS[mode];
+        if (ps == null)
+        {
+            string name = mode == 1 ? "toon" : "anime";
+            string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
+            ps = MakeShader(name, ShaderStages.Fragment, hlsl, "PSMain", ShaderLayouts.Pbr);
+            _shadingPS[mode] = ps;
+        }
+        var set = new ShaderSetDescription(new[] { _meshLayout }, new[] { _pbrVS!, ps });
+        _opaqueSingle[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _singleSidedRaster, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
+        _opaqueDouble[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _doubleSidedRaster, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
+        _blendSingle[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _singleSidedRaster, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+        _blendDouble[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _doubleSidedRaster, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+    }
+
     private void BuildPipelines(
         out Pipeline wire, out Pipeline wireLine, out Pipeline emissive, out Pipeline faceOrientation, out Pipeline outline, out Pipeline shadow, out Pipeline background, out Pipeline grid,
         out Pipeline overlayLine, out Pipeline overlayTri, out Pipeline gizmoLine, out Pipeline gizmoTri, out Pipeline post, out Pipeline onion, out Pipeline onionXray)
     {
         // Vertex layouts
-        var meshLayout = new VertexLayoutDescription(
+        var meshLayout = _meshLayout = new VertexLayoutDescription(
             (uint)VertexStride,
             new VertexElementDescription("Position", VertexElementSemantic.Position, VertexElementFormat.Float3),
             new VertexElementDescription("Normal", VertexElementSemantic.Normal, VertexElementFormat.Float3),
@@ -600,26 +648,13 @@ public sealed class Renderer : IDisposable
             new VertexElementDescription("Position", VertexElementSemantic.Position, VertexElementFormat.Float3),
             new VertexElementDescription("Color", VertexElementSemantic.Color, VertexElementFormat.Float4));
 
-        // Valida el contrato (variante, bindings del pipeline y bytecode) antes de
-        // crear el shader. Cualquier desajuste lanza ShaderContractException con
-        // el nombre del shader y la diferencia concreta.
-        Shader MakeShader(string shaderName, ShaderStages stage, string hlsl, string entry, params IReadOnlyList<ShaderLayoutBinding>[] layouts)
-        {
-            string shaderId = $"{shaderName}.{entry}";
-            var variant = ShaderRegistry.ValidateShader(
-                shaderId, entry, stage == ShaderStages.Vertex ? "vertex" : "fragment", layouts);
-            byte[] bytes = _backend == RenderBackend.Vulkan
-                ? ShaderRegistry.LoadSpirv(variant)
-                : Encoding.UTF8.GetBytes(hlsl);
-            return _factory.CreateShader(new ShaderDescription(stage, bytes, entry));
-        }
-
         var pbrVS = MakeShader("pbr", ShaderStages.Vertex, Shaders.SharedPassesHlsl, "VSMain", ShaderLayouts.Pbr);
+        _pbrVS = pbrVS;
         // Separate compiled variants: each source includes the shared material common
         // code and a compile-time define keeps only that mode's fragment code.
+        // PBR is compiled now; Toon and Anime pipelines are built on first use.
         var pbrPS = MakeShader("pbr", ShaderStages.Fragment, Shaders.PbrVariantHlsl, "PSMain", ShaderLayouts.Pbr);
-        var toonPS = MakeShader("toon", ShaderStages.Fragment, Shaders.ToonVariantHlsl, "PSMain", ShaderLayouts.Pbr);
-        var animePS = MakeShader("anime", ShaderStages.Fragment, Shaders.AnimeVariantHlsl, "PSMain", ShaderLayouts.Pbr);
+        _shadingPS[0] = pbrPS;
         var wirePS = MakeShader("pbr", ShaderStages.Fragment, Shaders.SharedPassesHlsl, "WirePS", ShaderLayouts.Simple);
         var emissivePS = MakeShader("pbr", ShaderStages.Fragment, Shaders.SharedPassesHlsl, "EmissivePS", ShaderLayouts.SceneMaterial);
         var onionPS = MakeShader("pbr", ShaderStages.Fragment, Shaders.SharedPassesHlsl, "OnionPS", ShaderLayouts.SceneMaterial);
@@ -638,9 +673,6 @@ public sealed class Renderer : IDisposable
         var postVS = MakeShader("post", ShaderStages.Vertex, Shaders.PostHlsl, "VS", ShaderLayouts.Post);
         var postPS = MakeShader("post", ShaderStages.Fragment, Shaders.PostHlsl, "PS", ShaderLayouts.Post);
 
-        var pbrShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, pbrPS });
-        var toonShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, toonPS });
-        var animeShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, animePS });
         var wireShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, wirePS });
         var emissiveShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, emissivePS });
         var onionShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, onionPS });
@@ -660,26 +692,9 @@ public sealed class Renderer : IDisposable
         var frontCullRaster = new RasterizerStateDescription(FaceCullMode.Front, PolygonFillMode.Solid, frontFace, true, false);
         var noCull = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, frontFace, true, false);
 
-        GraphicsPipelineDescription PbrDesc(ShaderSetDescription shaderSet, RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
-        {
-            BlendState = blend,
-            DepthStencilState = depth,
-            RasterizerState = raster,
-            PrimitiveTopology = PrimitiveTopology.TriangleList,
-            ShaderSet = shaderSet,
-            ResourceLayouts = new[] { _sceneLayout, _materialLayout, _envLayout },
-            Outputs = _mainOutputs
-        };
-
-        var shadingShaderSets = new[] { pbrShaderSet, toonShaderSet, animeShaderSet };
-        for (int mode = 0; mode < shadingShaderSets.Length; mode++)
-        {
-            var set = shadingShaderSets[mode];
-            _opaqueSingle[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, singleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
-            _opaqueDouble[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, doubleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
-            _blendSingle[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, singleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
-            _blendDouble[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, doubleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
-        }
+        _singleSidedRaster = singleSided;
+        _doubleSidedRaster = doubleSided;
+        EnsureShadingPipelines(0);
 
         wire = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -2530,6 +2545,7 @@ public sealed class Renderer : IDisposable
             {
                 if (item.IsBlend || !item.Visible) continue;
                 int shadingMode = Math.Clamp(EffectiveShadingMode(item), 0, 2);
+                EnsureShadingPipelines(shadingMode);
                 var pipeline = item.DoubleSided ? _opaqueDouble[shadingMode] : _opaqueSingle[shadingMode];
                 if (!ReferenceEquals(pipeline, boundPipeline))
                 {
@@ -2621,6 +2637,7 @@ public sealed class Renderer : IDisposable
                 {
                     if (!item.Visible) continue;
                     int shadingMode = Math.Clamp(EffectiveShadingMode(item), 0, 2);
+                    EnsureShadingPipelines(shadingMode);
                     var pipeline = item.DoubleSided ? _blendDouble[shadingMode] : _blendSingle[shadingMode];
                     if (!ReferenceEquals(pipeline, boundPipeline))
                     {
@@ -3657,10 +3674,10 @@ public sealed class Renderer : IDisposable
             _defaultMatCapTexture.Dispose();
             _shadowFramebuffer.Dispose();
             _shadowTexture.Dispose();
-            foreach (var pipeline in _opaqueSingle) pipeline.Dispose();
-            foreach (var pipeline in _opaqueDouble) pipeline.Dispose();
-            foreach (var pipeline in _blendSingle) pipeline.Dispose();
-            foreach (var pipeline in _blendDouble) pipeline.Dispose();
+            foreach (var pipeline in _opaqueSingle) pipeline?.Dispose();
+            foreach (var pipeline in _opaqueDouble) pipeline?.Dispose();
+            foreach (var pipeline in _blendSingle) pipeline?.Dispose();
+            foreach (var pipeline in _blendDouble) pipeline?.Dispose();
             _wirePipeline.Dispose();
             _wireLinePipeline.Dispose();
             _emissivePipeline.Dispose();

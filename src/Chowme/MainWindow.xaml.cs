@@ -233,7 +233,10 @@ public partial class MainWindow : Window
         _viewportA = new ViewportHost(_sceneSettings, _renderBackend);
         _viewportB = new ViewportHost(_sceneSettings, _renderBackend);
         HostA.Children.Add(_viewportA);
-        HostB.Children.Add(_viewportB);
+        // Viewport B stays detached until compare mode: each viewport builds its own D3D11
+        // device and compiles its shaders, which doubles startup time when done eagerly.
+        // The UI smoke test drives both viewports from the start, so it attaches B immediately.
+        if (_uiTestMode) HostB.Children.Add(_viewportB);
         WireViewport(_viewportA, 0);
         WireViewport(_viewportB, 1);
         UpdatePerformanceOverlay();
@@ -1336,12 +1339,17 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Turns compare mode on or off without opening dialogs (used by Alt+drop and folder actions).</summary>
+    private void EnsureViewportBHost()
+    {
+        if (!HostB.Children.Contains(_viewportB)) HostB.Children.Add(_viewportB);
+    }
+
     private void SetCompareMode(bool enabled)
     {
         if (_compareMode == enabled) return;
         _compareMode = enabled;
         ViewportHost.LogDiag($"compare={(enabled ? "on" : "off")}");
-        if (enabled) _activeSlot = 0;
+        if (enabled) { _activeSlot = 0; EnsureViewportBHost(); }
         UpdateCompareUi();
         UpdateHeader(0);
         UpdateHeader(1);
@@ -1753,6 +1761,7 @@ public partial class MainWindow : Window
 
         _compareMode = true;
         _activeSlot = 0;
+        EnsureViewportBHost();
         UpdateCompareUi();
         UpdateHeader(0);
         UpdateHeader(1);
@@ -1853,6 +1862,7 @@ public partial class MainWindow : Window
     {
         _compareMode = true;
         _activeSlot = 0;
+        EnsureViewportBHost();
         UpdateCompareUi();
         UpdateHeader(0);
         UpdateHeader(1);
