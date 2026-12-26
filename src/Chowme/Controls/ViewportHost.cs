@@ -92,6 +92,22 @@ public sealed class ViewportHost : HwndHost
     private static extern IntPtr SetFocus(IntPtr hwnd);
 
     [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr obj);
+
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);
 
     // Optional diagnostic log (set CHOWME_INPUT_LOG=1) written to %TEMP%\chowme-input.log.
@@ -347,6 +363,34 @@ public sealed class ViewportHost : HwndHost
     {
         base.OnRenderSizeChanged(sizeInfo);
         ResizeFromClientRect();
+    }
+
+    /// <summary>Clips the native viewport window to its left strip (compare curtain). HwndHost ignores WPF Clip.</summary>
+    public void SetLeftClipDip(double dipWidth)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        if (!GetClientRect(_hwnd, out var rc)) return;
+        int w = Math.Max(1, rc.Right - rc.Left);
+        int h = Math.Max(1, rc.Bottom - rc.Top);
+        double scale = 1.0;
+        try { scale = VisualTreeHelper.GetDpi(this).DpiScaleX; } catch { /* fall back to 96 DPI */ }
+        if (double.IsNaN(dipWidth) || dipWidth < 0) dipWidth = 0;
+        int cut = Math.Clamp((int)Math.Round(dipWidth * scale), 0, w);
+        IntPtr rgn = CreateRectRgn(0, 0, cut, h);
+        if (rgn == IntPtr.Zero) return;
+        if (SetWindowRgn(_hwnd, rgn, true) == 0) DeleteObject(rgn);
+    }
+
+    /// <summary>Removes any native window region from the viewport.</summary>
+    public void ClearClip()
+    {
+        if (_hwnd != IntPtr.Zero) SetWindowRgn(_hwnd, IntPtr.Zero, true);
+    }
+
+    /// <summary>Raises this viewport above other sibling viewport windows of the same window.</summary>
+    public void PlaceOnTopOfSiblings()
+    {
+        if (_hwnd != IntPtr.Zero) SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     private void ResizeFromClientRect()

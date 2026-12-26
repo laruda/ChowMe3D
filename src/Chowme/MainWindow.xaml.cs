@@ -257,9 +257,16 @@ public partial class MainWindow : Window
         BuildSwatches();
         ApplyInterfaceBackground();
         StageGrid.SizeChanged += (_, _) => UpdateCurtainLayout();
+        HostB.SizeChanged += (_, _) => UpdateCurtainViewportClip();
+        _viewportB.SizeChanged += (_, _) => UpdateCurtainViewportClip();
 
         Loc.LanguageChanged += OnLanguageChanged;
-        StateChanged += (_, _) => UpdateMaxGlyph();
+        StateChanged += (_, _) =>
+        {
+            UpdateMaxGlyph();
+            if (WindowState == WindowState.Minimized) CloseCurtainPopup();
+            else if (CompareCurtainActive) UpdateCurtainLayout();
+        };
         DragOver += OnWindowDragOver;
         Drop += OnWindowDrop;
         PreviewMouseWheel += OnWindowPreviewMouseWheel;
@@ -267,11 +274,14 @@ public partial class MainWindow : Window
         {
             _viewportA.OnWindowActivated();
             _viewportB.OnWindowActivated();
+            if (CompareCurtainActive) UpdateCurtainLayout();
         };
         Deactivated += (_, _) =>
         {
             _viewportA.ResetInputState();
             _viewportB.ResetInputState();
+            // The popup divider is a topmost window: hide it while Chowme is in the background.
+            CloseCurtainPopup();
         };
         PreviewKeyDown += OnWindowPreviewKeyDown;
         Closed += OnWindowClosed;
@@ -798,8 +808,10 @@ public partial class MainWindow : Window
             Grid.SetColumnSpan(PanelB, 2);
             PanelB.HorizontalAlignment = HorizontalAlignment.Left;
             PanelB.VerticalAlignment = VerticalAlignment.Stretch;
-            HeaderRowB.Height = new GridLength(0);
+            // Keep the 30 px header row so B's viewport lines up with A's viewport.
+            HeaderRowB.Height = new GridLength(30);
             HeaderB.Visibility = Visibility.Collapsed;
+            HostBorderB.BorderThickness = new Thickness(0);
             PanelB.ClipToBounds = true;
             Panel.SetZIndex(PanelB, 10);
             UpdateCurtainLayout();
@@ -812,10 +824,12 @@ public partial class MainWindow : Window
             PanelB.VerticalAlignment = VerticalAlignment.Stretch;
             HeaderRowB.Height = new GridLength(30);
             HeaderB.Visibility = Visibility.Visible;
+            HostBorderB.BorderThickness = new Thickness(1, 0, 0, 0);
             PanelB.Width = double.NaN;
             PanelB.Clip = null;
             PanelB.ClipToBounds = false;
             Panel.SetZIndex(PanelB, 0);
+            _viewportB.ClearClip();
             CloseCurtainPopup();
         }
     }
@@ -828,6 +842,8 @@ public partial class MainWindow : Window
         PanelB.Width = w;
         double cut = Math.Clamp(_curtainFraction, 0, 1) * w;
         PanelB.Clip = new RectangleGeometry(new Rect(0, 0, cut, h));
+        UpdateCurtainViewportClip();
+        if (!IsActive || WindowState == WindowState.Minimized) { CloseCurtainPopup(); return; }
         EnsureCurtainPopup();
         if (_curtainPopup != null && _curtainHandle != null)
         {
@@ -836,6 +852,16 @@ public partial class MainWindow : Window
             _curtainHandle.Height = Math.Max(1, h - 30);
             _curtainPopup.IsOpen = true;
         }
+    }
+
+    /// <summary>HwndHost ignores WPF clipping, so B's native window is clipped to the curtain split.</summary>
+    private void UpdateCurtainViewportClip()
+    {
+        if (!CompareCurtainActive || StageGrid == null || _viewportB == null) { _viewportB?.ClearClip(); return; }
+        double w = Math.Max(1, StageGrid.ActualWidth);
+        double cut = Math.Clamp(_curtainFraction, 0, 1) * w;
+        _viewportB.SetLeftClipDip(cut);
+        _viewportB.PlaceOnTopOfSiblings();
     }
 
     private void EnsureCurtainPopup()
