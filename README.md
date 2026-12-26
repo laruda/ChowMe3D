@@ -41,6 +41,14 @@ Many tools either did not guarantee how my models would look, buried everything 
 
 ## What Chowme 3D offers
 
+### Onion skin for animation
+
+<p align="center">
+  <img src="docs/assets/onion-skin.webp" width="900" alt="Chowme 3D showing previous and next animation frames as coloured onion-skin ghosts">
+</p>
+
+<p align="center"><em>Onion skin in action: the current animation frame stays solid while previous and next frames appear as coloured ghost silhouettes.</em></p>
+
 ### Open and inspect
 
 - **21 model formats** in one viewer: `.fbx`, `.glb`, `.gltf`, `.vrm`, `.pmx`, `.obj`, `.stl`, `.ply`, `.dae`, `.3ds`, `.3mf`, `.usd`, `.usda`, `.usdc`, `.usdz`, `.md2`, `.md3`, `.md5mesh`, `.wrl`, `.vrml` and `.x`.
