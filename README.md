@@ -15,8 +15,6 @@ A fast, native, offline 3D model viewer for Windows and Linux — built for anim
 
 ---
 
-![Chowme 3D showing a Fox model with the native interface](tests/captures/readme-hero.png)
-
 ## What is Chowme 3D?
 
 Chowme 3D is a lightweight, native desktop application that opens 3D models and shows them the way they were meant to look — without game engines, browser tabs, project setup or shader compilation.
