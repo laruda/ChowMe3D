@@ -87,6 +87,8 @@ public sealed class SceneSettings
     public bool AnimeRimUseLightColor { get; set; }
     public float AnimeAlphaValue { get; set; } = 1.0f;
     public bool MatCapEnabled { get; set; }
+    /// <summary>Built-in MatCap look used when no custom MatCap map is set: "neutral", "warm", "metal" or "toon".</summary>
+    public string MatCapPreset { get; set; } = "neutral";
     public float MatCapIntensity { get; set; } = 1.0f;
     public float MatCapHue { get; set; }
     public float MatCapRotationDeg { get; set; }
@@ -109,11 +111,6 @@ public sealed class SceneSettings
     public float PatternSoftness { get; set; }
     public Vector3 PatternColor { get; set; } = new(0.05f, 0.04f, 0.06f);
     public float PatternStrength { get; set; } = 1f;
-    public float DissolveValue { get; set; }
-    public float StartDissolve { get; set; }
-    public float EndDissolve { get; set; } = 0.5f;
-    public float DissolveGlowSize { get; set; } = 0.05f;
-    public Vector3 DissolveColor { get; set; } = Vector3.One;
     public bool FaceMode { get; set; }
     public float FaceShadowUVScale { get; set; } = 1f;
     public float FaceShadowUVOffsetX { get; set; }
@@ -123,10 +120,6 @@ public sealed class SceneSettings
     public float IndicatorStrength { get; set; }
     public Vector3 IndicatorColor { get; set; } = Vector3.One;
     public float IndicatorFresnelPower { get; set; } = 1f;
-    public bool GetHit { get; set; }
-    public float GetHitStrength { get; set; }
-    public Vector3 GetHitColor { get; set; } = Vector3.One;
-    public float GetHitFresnelPower { get; set; } = 1f;
     public bool Upgrade { get; set; }
     public float UpgradeActive { get; set; }
     public Vector3 UpgradeColor { get; set; } = new(1f, 0.75f, 0.5f);
@@ -152,9 +145,6 @@ public sealed class SceneSettings
     public float ChromaticAberration { get; set; }
     public float Grain { get; set; }
     public float Sharpen { get; set; }
-    public float LensFlareIntensity { get; set; } = 0.5f;
-    public float LensFlareThreshold { get; set; } = 0.55f;
-    public float LensFlareSize { get; set; } = 1.0f;
 
     public void ResetShaderTweaks()
     {
@@ -209,6 +199,7 @@ public sealed class SceneSettings
         AnimeRimUseLightColor = false;
         AnimeAlphaValue = 1.0f;
         MatCapEnabled = false;
+        MatCapPreset = "neutral";
         MatCapIntensity = 1.0f;
         MatCapHue = 0f;
         MatCapRotationDeg = 0f;
@@ -231,11 +222,6 @@ public sealed class SceneSettings
         PatternSoftness = 0f;
         PatternColor = new Vector3(0.05f, 0.04f, 0.06f);
         PatternStrength = 1f;
-        DissolveValue = 0f;
-        StartDissolve = 0f;
-        EndDissolve = 0.5f;
-        DissolveGlowSize = 0.05f;
-        DissolveColor = Vector3.One;
         FaceMode = false;
         FaceShadowUVScale = 1f;
         FaceShadowUVOffsetX = 0f;
@@ -245,10 +231,6 @@ public sealed class SceneSettings
         IndicatorStrength = 0f;
         IndicatorColor = Vector3.One;
         IndicatorFresnelPower = 1f;
-        GetHit = false;
-        GetHitStrength = 0f;
-        GetHitColor = Vector3.One;
-        GetHitFresnelPower = 1f;
         Upgrade = false;
         UpgradeActive = 0f;
         UpgradeColor = new Vector3(1f, 0.75f, 0.5f);
@@ -303,9 +285,6 @@ public sealed class SceneSettings
         ChromaticAberration = 0f;
         Grain = 0f;
         Sharpen = 0f;
-        LensFlareIntensity = 0.5f;
-        LensFlareThreshold = 0.55f;
-        LensFlareSize = 1.0f;
     }
 
     // Measurement ruler style
@@ -345,6 +324,16 @@ public sealed class SceneSettings
     public string OnionSkinOffsetUnit { get; set; } = "frames";
     /// <summary>Ghost spacing in seconds when OnionSkinOffsetUnit is "seconds".</summary>
     public float OnionSkinOffsetSeconds { get; set; } = 0.1f;
+    /// <summary>Depth spacing between ghost layers as a fraction of the model radius (0 = off).</summary>
+    public float OnionSkinOffsetDistance { get; set; } = 0f;
+    /// <summary>Draws a pinned reference pose ghost in addition to the previous/next ghosts.</summary>
+    public bool OnionSkinReferenceEnabled { get; set; }
+    /// <summary>Animation time (seconds) of the pinned reference pose.</summary>
+    public double OnionSkinReferenceTime { get; set; }
+    /// <summary>Colour of the pinned reference pose ghost.</summary>
+    public Vector3 OnionSkinReferenceColor { get; set; } = new(0.55f, 0.95f, 0.55f);
+    /// <summary>Draws only the ghost silhouette outline instead of a filled shape.</summary>
+    public bool OnionSkinSilhouette { get; set; }
     /// <summary>Hides the ghosts while the animation plays in a loop.</summary>
     public bool OnionSkinHideWhenLooping { get; set; }
     /// <summary>Hides the ghosts while the animation plays; they show only when paused or stepping.</summary>

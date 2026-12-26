@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Numerics;
 using System.Reflection;
@@ -54,46 +54,11 @@ public sealed class Renderer : IDisposable
         public Vector4 CameraForward;
         public Vector4 EnvironmentParams;
         public Vector4 ShadingParams;
-        public Vector4 ToonTweaks;
-        public Vector4 OutlineColor;
-        public Vector4 ShaderTweaks2;
-        public Vector4 ToonShadeColor;
         public Vector4 PostParams;
         public Vector4 PostParams2;
-        public Vector4 ToonTweaks2;
-        public Vector4 ToonRimColor;
-        public Vector4 ToonHighlightColor;
-        public Vector4 ToonTweaks3;
         public Vector4 WireColor;
         public Vector4 BackgroundImageParams;
-        public Vector4 AnimeToggles;   // x shadowEdge, y threeShade, z softGradient, w halftone
-        public Vector4 AnimeToggles2;  // x rimLight, y matCap, z metalRamp, w softLight
-        public Vector4 AnimeToggles3;  // x faceMode, y indicator, z getHit, w upgrade
-        public Vector4 AnimeParams1;   // x ramp smoothness, y texture brightness, z receiveShadow, w alphaValue
-        public Vector4 AnimeParams2;   // x second threshold, y second smooth, z soft gradient intensity, w soft gradient range
-        public Vector4 AnimeParams3;   // x metal intensity, y hair highlight value, z soft light highlight, w rim use light color
-        public Vector4 AnimeParams4;   // x matCap intensity, y matCap hue, z matCap shadow fade, w matCap multiply
-        public Vector4 AnimeParams5;   // x pattern density, y pattern angle, z pattern strength, w pattern softness
-        public Vector4 AnimeParams6;   // x pattern type, y pattern apply, z pattern source, w pattern space
-        public Vector4 AnimeParams7;   // x pattern min px, y pattern screen cells, z pattern ref distance, w pattern distance scale
-        public Vector4 AnimeParams8;   // x pattern range start, y pattern range end, z dissolve value, w start dissolve
-        public Vector4 AnimeParams9;   // x end dissolve, y glow size, z face UV scale, w flip UV face
-        public Vector4 AnimeParams10;  // x face UV offset x, y face UV offset y, z indicator strength, w indicator fresnel power
-        public Vector4 AnimeParams11;  // x getHit strength, y getHit fresnel power, z upgrade active, w upgrade intensity
-        public Vector4 AnimeParams12;  // x upgrade min brightness, y shadow edge intensity, z shadow edge width, w emissive intensity
-        public Vector4 AnimeShadowEdgeColor;
-        public Vector4 AnimeSecondShadeColor;
-        public Vector4 AnimeSoftGradientColor;
-        public Vector4 AnimeHairColor;
-        public Vector4 AnimeEmissiveColor;
-        public Vector4 AnimeMatCapColor;
-        public Vector4 AnimeDissolveColor;
-        public Vector4 AnimePatternColor;
-        public Vector4 AnimeIndicatorColor;
-        public Vector4 AnimeGetHitColor;
-        public Vector4 AnimeUpgradeColor;
-        public Vector4 PostParams3;      // x lens flare intensity, y flare threshold, z flare size
-        public Vector4 PbrParams;        // x parallax enabled, y parallax depth, z min layers, w max layers
+        public Vector4 OnionParams;      // x silhouette-only ghosts
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -111,42 +76,41 @@ public sealed class Renderer : IDisposable
         public Vector4 MapParams;       // x AO scale, y metallic scale, z roughness scale, w custom map flags (1 AO, 2 metallic, 4 roughness, 8 base color, 16 normal)
         public Vector4 MapParams2;      // x base color scale, y normal scale, z normal Y sign (+1 OpenGL, -1 DirectX)
         public Vector4 BaseColorTint;   // rgb custom base color tint
-        public Vector4 ObjTweaks1;      // x toon cutoff, y softness, z shadow, w rim
-        public Vector4 ObjTweaks2;      // x anime highlight, y rim power, z rim lighting mix, w light color mix
-        public Vector4 ObjTweaks3;      // x outline width, y emissive boost, z shadow strength, w normal strength
-        public Vector4 ObjTweaks4;      // x specular scale, y highlight size, z highlight sharpness, w 1 when override active
-        public Vector4 ObjRimColor;     // rgb stylized rim color
-        public Vector4 ObjShadeColor;   // rgb shade tint
-        public Vector4 ObjHighlightColor; // rgb anime highlight color
-        public Vector4 ObjOutlineColor; // rgb outline color
+        // Effective values resolved on the CPU (global settings or the enabled object override).
+        public Vector4 EffTweaks1;      // x toon cutoff, y softness, z shadow, w rim
+        public Vector4 EffTweaks2;      // x anime highlight, y rim power, z rim lighting mix, w light color mix
+        public Vector4 EffTweaks3;      // x outline width, y emissive boost, z shadow strength, w normal strength
+        public Vector4 EffTweaks4;      // x specular scale, y highlight size, z highlight sharpness
+        public Vector4 MatRimColor;     // rgb stylized rim color
+        public Vector4 MatShadeColor;   // rgb shade tint
+        public Vector4 MatHighlightColor; // rgb anime highlight color
+        public Vector4 MatOutlineColor; // rgb outline color
         public Vector4 MapParams3;      // x matCap scale
-        public Vector4 ObjAnimeToggles;
-        public Vector4 ObjAnimeToggles2;
-        public Vector4 ObjAnimeToggles3;
-        public Vector4 ObjAnimeParams1;
-        public Vector4 ObjAnimeParams2;
-        public Vector4 ObjAnimeParams3;
-        public Vector4 ObjAnimeParams4;
-        public Vector4 ObjAnimeParams5;
-        public Vector4 ObjAnimeParams6;
-        public Vector4 ObjAnimeParams7;
-        public Vector4 ObjAnimeParams8;
-        public Vector4 ObjAnimeParams9;
-        public Vector4 ObjAnimeParams10;
-        public Vector4 ObjAnimeParams11;
-        public Vector4 ObjAnimeParams12;
-        public Vector4 ObjAnimeShadowEdgeColor;
-        public Vector4 ObjAnimeSecondShadeColor;
-        public Vector4 ObjAnimeSoftGradientColor;
-        public Vector4 ObjAnimeHairColor;
-        public Vector4 ObjAnimeEmissiveColor;
-        public Vector4 ObjAnimeMatCapColor;
-        public Vector4 ObjAnimeDissolveColor;
-        public Vector4 ObjAnimePatternColor;
-        public Vector4 ObjAnimeIndicatorColor;
-        public Vector4 ObjAnimeGetHitColor;
-        public Vector4 ObjAnimeUpgradeColor;
-        public Vector4 ObjPbrParams;     // x parallax enabled, y parallax depth, z min layers, w max layers
+        public Vector4 MatAnimeToggles;
+        public Vector4 MatAnimeToggles2;
+        public Vector4 MatAnimeToggles3;
+        public Vector4 MatAnimeParams1;
+        public Vector4 MatAnimeParams2;
+        public Vector4 MatAnimeParams3;
+        public Vector4 MatAnimeParams4;
+        public Vector4 MatAnimeParams5;
+        public Vector4 MatAnimeParams6;
+        public Vector4 MatAnimeParams7;
+        public Vector4 MatAnimeParams8;
+        public Vector4 MatAnimeParams9;
+        public Vector4 MatAnimeParams10;
+        public Vector4 MatAnimeParams11;
+        public Vector4 MatAnimeParams12;
+        public Vector4 MatAnimeShadowEdgeColor;
+        public Vector4 MatAnimeSecondShadeColor;
+        public Vector4 MatAnimeSoftGradientColor;
+        public Vector4 MatAnimeHairColor;
+        public Vector4 MatAnimeEmissiveColor;
+        public Vector4 MatAnimeMatCapColor;
+        public Vector4 MatAnimePatternColor;
+        public Vector4 MatAnimeIndicatorColor;
+        public Vector4 MatAnimeUpgradeColor;
+        public Vector4 MatPbrParams;     // x parallax enabled, y parallax depth, z min layers, w max layers
     }
 
     /// <summary>GPU textures for one per-object custom map configuration.</summary>
@@ -209,6 +173,8 @@ public sealed class Renderer : IDisposable
         public List<GhostLayer> OnionPast = new();
         public List<GhostLayer> OnionFuture = new();
         public int OnionVertexCount;
+        public VertexData[]? OnionScratch;
+        public GhostLayer? OnionReference;
     }
 
     private sealed class GhostLayer
@@ -253,6 +219,9 @@ public sealed class Renderer : IDisposable
     private readonly Sampler _materialSampler;
     private readonly Sampler _shadowSampler;
     private readonly Texture _whiteTexture;
+    private readonly Texture _defaultMatCapTexture;
+    private readonly TextureView _defaultMatCapView;
+    private string _matCapPresetBuilt = "";
     private readonly Texture _flatNormalTexture;
     private readonly TextureView _whiteView;
     private readonly TextureView _flatNormalView;
@@ -265,21 +234,27 @@ public sealed class Renderer : IDisposable
     private readonly PixelFormat _colorFormat;
     private readonly PixelFormat _depthFormat;
 
-    private readonly Pipeline _pbrOpaqueSingle;
-    private readonly Pipeline _pbrOpaqueDouble;
-    private readonly Pipeline _pbrBlendSingle;
-    private readonly Pipeline _pbrBlendDouble;
+    // One pipeline per shading variant (0 PBR, 1 Toon, 2 Anime) and surface kind.
+    // The mesh's effective mode picks the pipeline on the CPU; the pixel shaders
+    // no longer contain branches for the other modes.
+    private readonly Pipeline[] _opaqueSingle = new Pipeline[3];
+    private readonly Pipeline[] _opaqueDouble = new Pipeline[3];
+    private readonly Pipeline[] _blendSingle = new Pipeline[3];
+    private readonly Pipeline[] _blendDouble = new Pipeline[3];
     private readonly Pipeline _wirePipeline;
     private readonly Pipeline _wireLinePipeline;
     private readonly Pipeline _emissivePipeline;
     private readonly Pipeline _faceOrientationPipeline;
     private readonly Pipeline _outlinePipeline;
     private readonly Pipeline _onionPipeline;
+    private readonly Pipeline _onionXrayPipeline;
     private readonly Pipeline _shadowPipeline;
     private readonly Pipeline _backgroundPipeline;
     private readonly Pipeline _gridPipeline;
     private readonly Pipeline _overlayLinePipeline;
     private readonly Pipeline _overlayTriPipeline;
+    private readonly Pipeline _gizmoLinePipeline;
+    private readonly Pipeline _gizmoTriPipeline;
     private readonly Pipeline _postPipeline;
     private readonly ResourceLayout _postLayout;
     private readonly Sampler _postSampler;
@@ -329,6 +304,10 @@ public sealed class Renderer : IDisposable
     private uint _width;
     private uint _height;
     private bool _dirty = true;
+    // Hash of the global shader-tweak settings that are baked into each material UBO.
+    // When it changes, RenderScene rebuilds every material so sliders affect all objects
+    // that do not have an enabled object override.
+    private int _globalShaderSignature = int.MinValue;
     private bool _visibilityDirty = true;
     private bool _disposed;
 
@@ -465,10 +444,10 @@ public sealed class Renderer : IDisposable
 
             // Layout 0: scene constants. Layout 1: material constants + textures + samplers.
             _sceneLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
-                new ResourceLayoutElementDescription("Scene", ResourceKind.UniformBuffer, ShaderStages.Vertex | ShaderStages.Fragment)));
+                new ResourceLayoutElementDescription("SceneCB", ResourceKind.UniformBuffer, ShaderStages.Vertex | ShaderStages.Fragment)));
 
             _materialLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
-                new ResourceLayoutElementDescription("Material", ResourceKind.UniformBuffer, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("MaterialCB", ResourceKind.UniformBuffer, ShaderStages.Vertex | ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("BaseColorTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("NormalTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("MetalRoughTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
@@ -477,11 +456,15 @@ public sealed class Renderer : IDisposable
                 new ResourceLayoutElementDescription("ShadowMap", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("MatCapTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("FaceTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
-                new ResourceLayoutElementDescription("DissolveTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("PatternTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("HeightTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
-                new ResourceLayoutElementDescription("MaterialSampler", ResourceKind.Sampler, ShaderStages.Fragment),
+                new ResourceLayoutElementDescription("MatSampler", ResourceKind.Sampler, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("ShadowSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+
+            // Contrato CPU/GPU: si alguien añade un campo al struct C# sin añadirlo al
+            // cbuffer HLSL (o al contrario), el arranque falla aquí con el nombre del buffer.
+            ShaderRegistry.ValidateBuffer("SceneCB", Marshal.SizeOf<SceneUniform>());
+            ShaderRegistry.ValidateBuffer("MaterialCB", Marshal.SizeOf<MaterialUniform>());
 
             _sceneBuffer = _factory.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<SceneUniform>(), BufferUsage.UniformBuffer | BufferUsage.Dynamic));
             _sceneSet = _factory.CreateResourceSet(new ResourceSetDescription(_sceneLayout, _sceneBuffer));
@@ -555,6 +538,12 @@ public sealed class Renderer : IDisposable
             _whiteTexture = _factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
             _device.UpdateTexture(_whiteTexture, new byte[] { 255, 255, 255, 255 }, 0, 0, 0, 1, 1, 1, 0, 0);
             _whiteView = _factory.CreateTextureView(_whiteTexture);
+            // Neutral MatCap sphere used whenever MatCap is enabled without a custom MatCap map.
+            const int matCapSize = 128;
+            _defaultMatCapTexture = _factory.CreateTexture(TextureDescription.Texture2D(matCapSize, matCapSize, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
+            _device.UpdateTexture(_defaultMatCapTexture, BuildDefaultMatCapPixels(matCapSize, "neutral"), 0, 0, 0, matCapSize, matCapSize, 1, 0, 0);
+            _defaultMatCapView = _factory.CreateTextureView(_defaultMatCapTexture);
+            _matCapPresetBuilt = "neutral";
             _bgImageSet = _factory.CreateResourceSet(new ResourceSetDescription(_bgImageLayout, _whiteView, _bgImageSampler));
 
             _flatNormalTexture = _factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled));
@@ -565,7 +554,7 @@ public sealed class Renderer : IDisposable
             _shadowView = _factory.CreateTextureView(_shadowTexture);
             _shadowFramebuffer = _factory.CreateFramebuffer(new FramebufferDescription(null!, _shadowTexture));
 
-            // Layout for the post-processing pass (scene texture, sampler and background flare source).
+            // Layout for the post-processing pass (scene texture, sampler and emissive bloom source).
             _postLayout = _factory.CreateResourceLayout(new ResourceLayoutDescription(
                 new ResourceLayoutElementDescription("PostTex", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
                 new ResourceLayoutElementDescription("PostSampler", ResourceKind.Sampler, ShaderStages.Fragment),
@@ -581,9 +570,9 @@ public sealed class Renderer : IDisposable
                 LodBias = 0
             });
 
-            BuildPipelines(out _pbrOpaqueSingle, out _pbrOpaqueDouble, out _pbrBlendSingle, out _pbrBlendDouble,
+            BuildPipelines(
                 out _wirePipeline, out _wireLinePipeline, out _emissivePipeline, out _faceOrientationPipeline, out _outlinePipeline, out _shadowPipeline, out _backgroundPipeline, out _gridPipeline,
-                out _overlayLinePipeline, out _overlayTriPipeline, out _postPipeline, out _onionPipeline);
+                out _overlayLinePipeline, out _overlayTriPipeline, out _gizmoLinePipeline, out _gizmoTriPipeline, out _postPipeline, out _onionPipeline, out _onionXrayPipeline);
 
             _dirty = true;
         }
@@ -595,9 +584,8 @@ public sealed class Renderer : IDisposable
     }
 
     private void BuildPipelines(
-        out Pipeline pbrOpaqueSingle, out Pipeline pbrOpaqueDouble, out Pipeline pbrBlendSingle, out Pipeline pbrBlendDouble,
         out Pipeline wire, out Pipeline wireLine, out Pipeline emissive, out Pipeline faceOrientation, out Pipeline outline, out Pipeline shadow, out Pipeline background, out Pipeline grid,
-        out Pipeline overlayLine, out Pipeline overlayTri, out Pipeline post, out Pipeline onion)
+        out Pipeline overlayLine, out Pipeline overlayTri, out Pipeline gizmoLine, out Pipeline gizmoTri, out Pipeline post, out Pipeline onion, out Pipeline onionXray)
     {
         // Vertex layouts
         var meshLayout = new VertexLayoutDescription(
@@ -612,33 +600,47 @@ public sealed class Renderer : IDisposable
             new VertexElementDescription("Position", VertexElementSemantic.Position, VertexElementFormat.Float3),
             new VertexElementDescription("Color", VertexElementSemantic.Color, VertexElementFormat.Float4));
 
-        Shader MakeShader(string shaderName, ShaderStages stage, string hlsl, string entry)
+        // Valida el contrato (variante, bindings del pipeline y bytecode) antes de
+        // crear el shader. Cualquier desajuste lanza ShaderContractException con
+        // el nombre del shader y la diferencia concreta.
+        Shader MakeShader(string shaderName, ShaderStages stage, string hlsl, string entry, params IReadOnlyList<ShaderLayoutBinding>[] layouts)
         {
+            string shaderId = $"{shaderName}.{entry}";
+            var variant = ShaderRegistry.ValidateShader(
+                shaderId, entry, stage == ShaderStages.Vertex ? "vertex" : "fragment", layouts);
             byte[] bytes = _backend == RenderBackend.Vulkan
-                ? ShaderSpirv.Load(shaderName, entry)
+                ? ShaderRegistry.LoadSpirv(variant)
                 : Encoding.UTF8.GetBytes(hlsl);
             return _factory.CreateShader(new ShaderDescription(stage, bytes, entry));
         }
 
-        var pbrVS = MakeShader("pbr", ShaderStages.Vertex, Shaders.PbrHlsl, "VSMain");
-        var pbrPS = MakeShader("pbr", ShaderStages.Fragment, Shaders.PbrHlsl, "PSMain");
-        var wirePS = MakeShader("pbr", ShaderStages.Fragment, Shaders.PbrHlsl, "WirePS");
-        var emissivePS = MakeShader("pbr", ShaderStages.Fragment, Shaders.PbrHlsl, "EmissivePS");
-        var onionPS = MakeShader("pbr", ShaderStages.Fragment, Shaders.PbrHlsl, "OnionPS");
-        var faceVS = MakeShader("face", ShaderStages.Vertex, Shaders.FaceOrientationHlsl, "VS");
-        var facePS = MakeShader("face", ShaderStages.Fragment, Shaders.FaceOrientationHlsl, "PS");
-        var outlineVS = MakeShader("outline", ShaderStages.Vertex, Shaders.OutlineHlsl, "OutlineVS");
-        var outlinePS = MakeShader("outline", ShaderStages.Fragment, Shaders.OutlineHlsl, "OutlinePS");
-        var shadowVS = MakeShader("shadow", ShaderStages.Vertex, Shaders.ShadowHlsl, "ShadowVS");
-        var shadowPS = MakeShader("shadow", ShaderStages.Fragment, Shaders.ShadowHlsl, "ShadowPS");
-        var bgVS = MakeShader("background", ShaderStages.Vertex, Shaders.BackgroundHlsl, "VS");
-        var bgPS = MakeShader("background", ShaderStages.Fragment, Shaders.BackgroundHlsl, "PS");
-        var overlayVS = MakeShader("overlay", ShaderStages.Vertex, Shaders.OverlayHlsl, "VS");
-        var overlayPS = MakeShader("overlay", ShaderStages.Fragment, Shaders.OverlayHlsl, "PS");
-        var postVS = MakeShader("post", ShaderStages.Vertex, Shaders.PostHlsl, "VS");
-        var postPS = MakeShader("post", ShaderStages.Fragment, Shaders.PostHlsl, "PS");
+        var pbrVS = MakeShader("pbr", ShaderStages.Vertex, Shaders.SharedPassesHlsl, "VSMain", ShaderLayouts.Pbr);
+        // Separate compiled variants: each source includes the shared material common
+        // code and a compile-time define keeps only that mode's fragment code.
+        var pbrPS = MakeShader("pbr", ShaderStages.Fragment, Shaders.PbrVariantHlsl, "PSMain", ShaderLayouts.Pbr);
+        var toonPS = MakeShader("toon", ShaderStages.Fragment, Shaders.ToonVariantHlsl, "PSMain", ShaderLayouts.Pbr);
+        var animePS = MakeShader("anime", ShaderStages.Fragment, Shaders.AnimeVariantHlsl, "PSMain", ShaderLayouts.Pbr);
+        var wirePS = MakeShader("pbr", ShaderStages.Fragment, Shaders.SharedPassesHlsl, "WirePS", ShaderLayouts.Simple);
+        var emissivePS = MakeShader("pbr", ShaderStages.Fragment, Shaders.SharedPassesHlsl, "EmissivePS", ShaderLayouts.SceneMaterial);
+        var onionPS = MakeShader("pbr", ShaderStages.Fragment, Shaders.SharedPassesHlsl, "OnionPS", ShaderLayouts.SceneMaterial);
+        var faceVS = MakeShader("face", ShaderStages.Vertex, Shaders.FaceOrientationHlsl, "VS", ShaderLayouts.Simple);
+        var facePS = MakeShader("face", ShaderStages.Fragment, Shaders.FaceOrientationHlsl, "PS", ShaderLayouts.Simple);
+        var outlineVS = MakeShader("outline", ShaderStages.Vertex, Shaders.OutlineHlsl, "OutlineVS", ShaderLayouts.SceneMaterial);
+        var outlinePS = MakeShader("outline", ShaderStages.Fragment, Shaders.OutlineHlsl, "OutlinePS", ShaderLayouts.SceneMaterial);
+        var shadowVS = MakeShader("shadow", ShaderStages.Vertex, Shaders.ShadowHlsl, "ShadowVS", ShaderLayouts.Simple);
+        var shadowPS = MakeShader("shadow", ShaderStages.Fragment, Shaders.ShadowHlsl, "ShadowPS", ShaderLayouts.Simple);
+        var bgVS = MakeShader("background", ShaderStages.Vertex, Shaders.BackgroundHlsl, "VS", ShaderLayouts.Background);
+        var bgPS = MakeShader("background", ShaderStages.Fragment, Shaders.BackgroundHlsl, "PS", ShaderLayouts.Background);
+        var overlayVS = MakeShader("overlay", ShaderStages.Vertex, Shaders.OverlayHlsl, "VS", ShaderLayouts.Simple);
+        var overlayPS = MakeShader("overlay", ShaderStages.Fragment, Shaders.OverlayHlsl, "PS", ShaderLayouts.Simple);
+        // Vulkan gizmo VS carries the screen-Y flip expected by the view indicator; grid and ruler use the unflipped overlay VS.
+        var overlayFlipVS = MakeShader("overlay_flip", ShaderStages.Vertex, Shaders.OverlayHlsl, "VS", ShaderLayouts.Simple);
+        var postVS = MakeShader("post", ShaderStages.Vertex, Shaders.PostHlsl, "VS", ShaderLayouts.Post);
+        var postPS = MakeShader("post", ShaderStages.Fragment, Shaders.PostHlsl, "PS", ShaderLayouts.Post);
 
         var pbrShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, pbrPS });
+        var toonShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, toonPS });
+        var animeShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, animePS });
         var wireShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, wirePS });
         var emissiveShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, emissivePS });
         var onionShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { pbrVS, onionPS });
@@ -647,29 +649,37 @@ public sealed class Renderer : IDisposable
         var shadowShaderSet = new ShaderSetDescription(new[] { meshLayout }, new[] { shadowVS, shadowPS });
         var bgShaderSet = new ShaderSetDescription(Array.Empty<VertexLayoutDescription>(), new[] { bgVS, bgPS });
         var overlayShaderSet = new ShaderSetDescription(new[] { overlayLayout }, new[] { overlayVS, overlayPS });
+        var overlayFlipShaderSet = new ShaderSetDescription(new[] { overlayLayout }, new[] { overlayFlipVS, overlayPS });
         var postShaderSet = new ShaderSetDescription(Array.Empty<VertexLayoutDescription>(), new[] { postVS, postPS });
 
-        var singleSided = new RasterizerStateDescription(FaceCullMode.Back, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
-        var doubleSided = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
-        var wireRaster = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Wireframe, FrontFace.CounterClockwise, true, false);
-        var frontCullRaster = new RasterizerStateDescription(FaceCullMode.Front, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
-        var noCull = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.CounterClockwise, true, false);
+        // Vulkan's Y-down clip space reverses the screen winding relative to Direct3D.
+        var frontFace = _backend == RenderBackend.Vulkan ? FrontFace.Clockwise : FrontFace.CounterClockwise;
+        var singleSided = new RasterizerStateDescription(FaceCullMode.Back, PolygonFillMode.Solid, frontFace, true, false);
+        var doubleSided = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, frontFace, true, false);
+        var wireRaster = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Wireframe, frontFace, true, false);
+        var frontCullRaster = new RasterizerStateDescription(FaceCullMode.Front, PolygonFillMode.Solid, frontFace, true, false);
+        var noCull = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, frontFace, true, false);
 
-        GraphicsPipelineDescription PbrDesc(RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
+        GraphicsPipelineDescription PbrDesc(ShaderSetDescription shaderSet, RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
         {
             BlendState = blend,
             DepthStencilState = depth,
             RasterizerState = raster,
             PrimitiveTopology = PrimitiveTopology.TriangleList,
-            ShaderSet = pbrShaderSet,
+            ShaderSet = shaderSet,
             ResourceLayouts = new[] { _sceneLayout, _materialLayout, _envLayout },
             Outputs = _mainOutputs
         };
 
-        pbrOpaqueSingle = _factory.CreateGraphicsPipeline(PbrDesc(singleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
-        pbrOpaqueDouble = _factory.CreateGraphicsPipeline(PbrDesc(doubleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
-        pbrBlendSingle = _factory.CreateGraphicsPipeline(PbrDesc(singleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
-        pbrBlendDouble = _factory.CreateGraphicsPipeline(PbrDesc(doubleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+        var shadingShaderSets = new[] { pbrShaderSet, toonShaderSet, animeShaderSet };
+        for (int mode = 0; mode < shadingShaderSets.Length; mode++)
+        {
+            var set = shadingShaderSets[mode];
+            _opaqueSingle[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, singleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
+            _opaqueDouble[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, doubleSided, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
+            _blendSingle[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, singleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+            _blendDouble[mode] = _factory.CreateGraphicsPipeline(PbrDesc(set, doubleSided, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
+        }
 
         wire = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -694,7 +704,7 @@ public sealed class Renderer : IDisposable
             Outputs = _mainOutputs
         });
 
-        // Emissive-only pass drawn into the lens-flare source target: mesh lights and emissive
+        // Emissive-only pass drawn into the bloom source target: mesh lights and emissive
         // materials feed the flare without copying the whole mesh silhouette.
         emissive = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -722,7 +732,7 @@ public sealed class Renderer : IDisposable
         {
             BlendState = BlendStateDescription.SingleDisabled,
             DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqual,
-            RasterizerState = frontCullRaster,
+            RasterizerState = noCull,
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ShaderSet = outlineShaderSet,
             ResourceLayouts = new[] { _sceneLayout, _materialLayout },
@@ -734,6 +744,18 @@ public sealed class Renderer : IDisposable
         {
             BlendState = BlendStateDescription.SingleAlphaBlend,
             DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqualRead,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = onionShaderSet,
+            ResourceLayouts = new[] { _sceneLayout, _materialLayout },
+            Outputs = _mainOutputs
+        });
+        // Same ghosts without depth test: used when depth spacing moves them through the model,
+        // so past and future layers stay visible instead of being hidden by the main mesh.
+        onionXray = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
             RasterizerState = noCull,
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ShaderSet = onionShaderSet,
@@ -796,6 +818,28 @@ public sealed class Renderer : IDisposable
             Outputs = _mainOutputs
         });
 
+        gizmoLine = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.LineList,
+            ShaderSet = overlayFlipShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        gizmoTri = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = overlayFlipShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
         post = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             BlendState = BlendStateDescription.SingleDisabled,
@@ -829,14 +873,50 @@ public sealed class Renderer : IDisposable
     private void UpdateShadingOverrides()
     {
         if (_scene == null) return;
+        int globalSignature = ComputeGlobalShaderSignature();
+        bool globalChanged = globalSignature != _globalShaderSignature;
+        if (globalChanged) _globalShaderSignature = globalSignature;
         foreach (var item in _meshes)
         {
             int ov = EffectiveOverrideMode(item);
             // Map configuration stays valid here; map changes are applied through RefreshCustomMaps.
-            if (ov == item.ShadingOverride) continue;
+            if (!globalChanged && ov == item.ShadingOverride) continue;
             item.ShadingOverride = ov;
             _device.UpdateBuffer(item.Material.Buffer, 0, BuildMaterialUniform(item.Material.Data, ov, MapConfigFor(item), ShaderConfigFor(item)));
         }
+    }
+
+    /// <summary>Signature of every global setting resolved into MaterialUniform when no object override is enabled.</summary>
+    private int ComputeGlobalShaderSignature()
+    {
+        var s = _settings;
+        var h = new HashCode();
+        void F(float v) => h.Add(v);
+        void B(bool v) => h.Add(v);
+        void V(Vector3 v) => h.Add(v);
+        F(s.ToonCutoff); F(s.ToonSoftness); F(s.ToonShadow); F(s.ToonRim);
+        F(s.ToonHighlight); F(s.ToonRimPower); F(s.ToonRimLightingMix); F(s.ToonLightMix);
+        F(s.OutlineWidth); F(s.EmissiveBoost); F(s.ShadowStrength); F(s.NormalStrength); F(s.SpecularScale);
+        F(s.ToonHighlightSize); F(s.ToonHighlightSharpness);
+        V(s.ToonRimColor); V(s.ToonShadeColor); V(s.ToonHighlightColor); V(s.OutlineColor);
+        B(s.ShadowEdge); B(s.ThreeShade); B(s.SoftGradient); B(s.Halftone);
+        B(s.MatCapEnabled); F(s.MatCapRotationDeg); B(s.SoftLight);
+        B(s.FaceMode); B(s.Indicator); B(s.Upgrade);
+        F(s.AnimeShadowSoftness); F(s.AnimeTextureBrightness); B(s.AnimeReceiveShadow); F(s.AnimeAlphaValue);
+        F(s.SecondShadeThreshold); F(s.SecondShadeSmooth); F(s.SoftGradientIntensity); F(s.SoftGradientRange);
+        F(s.MetalIntensity); F(s.HairHighlightValue); F(s.SoftLightHighlight); B(s.AnimeRimUseLightColor);
+        F(s.MatCapIntensity); F(s.MatCapHue); F(s.MatCapShadowFade); B(s.MatCapMultiply);
+        F(s.PatternDensity); F(s.PatternAngle); F(s.PatternStrength); F(s.PatternSoftness);
+        h.Add(s.PatternType); h.Add(s.PatternApply); h.Add(s.PatternSource); h.Add(s.PatternSpace);
+        F(s.PatternMinPx); F(s.PatternScreenCells); F(s.PatternRefDistance); F(s.PatternDistanceScale);
+        F(s.PatternRangeStart); F(s.PatternRangeEnd); F(s.FaceShadowUVScale); B(s.FlipUvFace);
+        F(s.FaceShadowUVOffsetX); F(s.FaceShadowUVOffsetY); F(s.IndicatorStrength); F(s.IndicatorFresnelPower);
+        F(s.UpgradeActive); F(s.UpgradeIntensity); F(s.UpgradeMinBrightness);
+        F(s.ShadowEdgeIntensity); F(s.ShadowEdgeWidth); F(s.AnimeEmissiveIntensity);
+        V(s.ShadowEdgeColor); V(s.SecondShadeColor); V(s.SoftGradientColor); V(s.HairColor); V(s.AnimeEmissiveColor);
+        V(s.MatCapColor); V(s.PatternColor); V(s.IndicatorColor); V(s.UpgradeColor);
+        B(s.ParallaxEnabled); F(s.ParallaxDepth); F(s.ParallaxMinLayers); F(s.ParallaxMaxLayers);
+        return h.ToHashCode();
     }
 
     private int EffectiveOverrideMode(MeshGpu item)
@@ -907,6 +987,56 @@ public sealed class Renderer : IDisposable
             SelectAnimation(anim);
             SetAnimationTime(time);
             if (playing) PlayAnimation();
+        }
+        _dirty = true;
+    }
+
+    /// <summary>Rebuilds only textures, custom maps and material bindings, keeping mesh buffers, camera, animation and selection.</summary>
+    public void ReloadTexturesAndMaterials()
+    {
+        if (_disposed || _scene == null) return;
+        var scene = _scene;
+        foreach (var item in _meshes)
+        {
+            item.Material.Set.Dispose();
+            item.Material.Buffer.Dispose();
+        }
+        foreach (var m in _materials)
+        {
+            m.Set.Dispose();
+            m.Buffer.Dispose();
+        }
+        _materials.Clear();
+        _blendMeshes.Clear();
+        DisposeMapOverrides();
+        foreach (var view in _textureViews.Values) view.Dispose();
+        _textureViews.Clear();
+        foreach (var tex in _textures.Values) tex.Dispose();
+        _textures.Clear();
+
+        foreach (var td in scene.Textures)
+        {
+            if (td.Width <= 0 || td.Height <= 0 || td.Rgba.Length < td.Width * td.Height * 4) continue;
+            var (tex, texView) = CreateTextureFromData(td);
+            _textures[td] = tex;
+            _textureViews[td] = texView;
+        }
+        PrepareMapOverrides(scene);
+
+        var fallbackMat = new MaterialData { Name = "Fallback", BaseColor = new Vector4(0.78f, 0.8f, 0.84f, 1), Roughness = 0.65f };
+        foreach (var item in _meshes)
+        {
+            int matIndex = Math.Clamp(item.Mesh.MaterialIndex, 0, Math.Max(scene.Materials.Count - 1, 0));
+            var md = scene.Materials.Count > 0 ? scene.Materials[matIndex] : fallbackMat;
+            var shaderCfg = ShaderConfigFor(item);
+            int overrideMode = shaderCfg?.ShadingMode ?? (scene.ResolveShadingOverride(item.MeshIndex, item.Mesh.NodeIndex) ?? -1);
+            var mapCfg = MapConfigFor(item);
+            var mat = CreateMeshMaterial(md, overrideMode, mapCfg, shaderCfg);
+            item.Material = mat;
+            item.ShadingOverride = overrideMode;
+            item.IsBlend = md.AlphaMode == AlphaMode.Blend;
+            item.IsMask = md.AlphaMode == AlphaMode.Mask;
+            if (item.IsBlend) _blendMeshes.Add(item);
         }
         _dirty = true;
     }
@@ -1057,9 +1187,8 @@ public sealed class Renderer : IDisposable
             aoView ?? ViewFor(md.OcclusionTexture, _whiteView),
             emissiveView ?? ViewFor(md.EmissiveTexture, _whiteView),
             _shadowView,
-            matCapView ?? _whiteView,
+            matCapView ?? _defaultMatCapView,
             faceView ?? _whiteView,
-            _whiteView,
             patternView ?? _whiteView,
             heightView ?? _whiteView,
             _materialSampler,
@@ -1072,6 +1201,7 @@ public sealed class Renderer : IDisposable
     private MaterialUniform BuildMaterialUniform(MaterialData md, int overrideMode, MapOverrideConfig? mapCfg, ObjectShaderOverride? shaderCfg = null)
     {
         var sc = shaderCfg != null && shaderCfg.Enabled ? shaderCfg : null;
+        var g = _settings;
         bool customBase = mapCfg?.BaseColorMap != null;
         bool customNormal = mapCfg?.NormalMap != null;
         bool customAo = mapCfg?.AoMap != null;
@@ -1128,76 +1258,76 @@ public sealed class Renderer : IDisposable
             MapParams = new Vector4(mapCfg?.AoScale ?? 1f, mapCfg?.MetallicScale ?? 1f, mapCfg?.RoughnessScale ?? 1f, mapFlags),
             MapParams2 = new Vector4(mapCfg?.BaseColorScale ?? 1f, mapCfg?.NormalScale ?? 1f, normalYSign, Math.Max(mapCfg?.OutlineScale ?? 1f, 0f)),
             BaseColorTint = new Vector4(mapCfg != null && mapCfg.BaseColorTintEnabled ? mapCfg.BaseColorTint : Vector3.One, 1f),
-            ObjTweaks1 = new Vector4(sc?.ToonCutoff ?? 0f, sc?.ToonSoftness ?? 0.5f, sc?.ToonShadow ?? 1f, sc?.ToonRim ?? 0.2f),
-            ObjTweaks2 = new Vector4(sc?.ToonHighlight ?? 0f, sc?.ToonRimPower ?? 4f, sc?.ToonRimLightingMix ?? 1f, sc?.ToonLightMix ?? 1f),
-            ObjTweaks3 = new Vector4(sc?.OutlineWidth ?? 0.08f, sc?.EmissiveBoost ?? 1f, sc?.ShadowStrength ?? 0.86f, sc?.NormalStrength ?? 1f),
-            ObjTweaks4 = new Vector4(sc?.SpecularScale ?? 1f, sc?.ToonHighlightSize ?? 0.5f, sc?.ToonHighlightSharpness ?? 48f, sc != null ? 1f : 0f),
-            ObjRimColor = new Vector4(sc?.ToonRimColor ?? Vector3.One, 1f),
-            ObjShadeColor = new Vector4(sc?.ToonShadeColor ?? new Vector3(0.52f, 0.56f, 0.70f), 1f),
-            ObjHighlightColor = new Vector4(sc?.ToonHighlightColor ?? Vector3.One, 1f),
-            ObjOutlineColor = new Vector4(sc?.OutlineColor ?? new Vector3(0.025f, 0.025f, 0.035f), 1f),
+            // Resolve once per material: an enabled object override wins, otherwise the
+            // current global shader settings are copied in. The shader has no fallback logic.
+            EffTweaks1 = new Vector4(sc?.ToonCutoff ?? g.ToonCutoff, sc?.ToonSoftness ?? g.ToonSoftness, sc?.ToonShadow ?? g.ToonShadow, sc?.ToonRim ?? g.ToonRim),
+            EffTweaks2 = new Vector4(sc?.ToonHighlight ?? g.ToonHighlight, sc?.ToonRimPower ?? g.ToonRimPower, sc?.ToonRimLightingMix ?? g.ToonRimLightingMix, sc?.ToonLightMix ?? g.ToonLightMix),
+            EffTweaks3 = new Vector4(sc?.OutlineWidth ?? g.OutlineWidth, sc?.EmissiveBoost ?? g.EmissiveBoost, sc?.ShadowStrength ?? g.ShadowStrength, sc?.NormalStrength ?? g.NormalStrength),
+            EffTweaks4 = new Vector4(sc?.SpecularScale ?? g.SpecularScale, sc?.ToonHighlightSize ?? g.ToonHighlightSize, sc?.ToonHighlightSharpness ?? g.ToonHighlightSharpness, 0f),
+            MatRimColor = new Vector4(sc?.ToonRimColor ?? g.ToonRimColor, 1f),
+            MatShadeColor = new Vector4(sc?.ToonShadeColor ?? g.ToonShadeColor, 1f),
+            MatHighlightColor = new Vector4(sc?.ToonHighlightColor ?? g.ToonHighlightColor, 1f),
+            MatOutlineColor = new Vector4(sc?.OutlineColor ?? g.OutlineColor, 1f),
             MapParams3 = new Vector4(mapCfg?.MatCapScale ?? 1f, mapCfg?.HeightScale ?? 1f, 0f, 0f),
-            ObjAnimeToggles = new Vector4(
-                sc != null && sc.ShadowEdge ? 1f : 0f, sc != null && sc.ThreeShade ? 1f : 0f,
-                sc != null && sc.SoftGradient ? 1f : 0f, sc != null && sc.Halftone ? 1f : 0f),
-            ObjAnimeToggles2 = new Vector4(1f,
-                sc == null || sc.MatCapEnabled ? 1f : 0f,
-                (sc?.MatCapRotationDeg ?? 0f) / 360f,
-                sc == null || sc.SoftLight ? 1f : 0f),
-            ObjAnimeToggles3 = new Vector4(
-                sc != null && sc.FaceMode ? 1f : 0f, sc != null && sc.Indicator ? 1f : 0f,
-                sc != null && sc.GetHit ? 1f : 0f, sc != null && sc.Upgrade ? 1f : 0f),
-            ObjAnimeParams1 = new Vector4(
-                Math.Clamp(sc?.AnimeShadowSoftness ?? 0.5f, 0f, 1f),
-                Math.Max(sc?.AnimeTextureBrightness ?? 0f, 0f),
-                sc == null || sc.AnimeReceiveShadow ? 1f : 0f,
-                Math.Clamp(sc?.AnimeAlphaValue ?? 0f, 0f, 1f)),
-            ObjAnimeParams2 = new Vector4(
-                sc?.SecondShadeThreshold ?? 0f, Math.Max(sc?.SecondShadeSmooth ?? 0f, 1e-3f),
-                sc?.SoftGradientIntensity ?? 0f, sc?.SoftGradientRange ?? 0f),
-            ObjAnimeParams3 = new Vector4(
-                Math.Max(sc?.MetalIntensity ?? 0f, 0f), Math.Max(sc?.HairHighlightValue ?? 0f, 0f),
-                sc?.SoftLightHighlight ?? 0f, sc != null && sc.AnimeRimUseLightColor ? 1f : 0f),
-            ObjAnimeParams4 = new Vector4(
-                Math.Max(sc?.MatCapIntensity ?? 0f, 0f), sc?.MatCapHue ?? 0f,
-                Math.Clamp(sc?.MatCapShadowFade ?? 0f, 0f, 1f), sc != null && sc.MatCapMultiply ? 1f : 0f),
-            ObjAnimeParams5 = new Vector4(
-                Math.Max(sc?.PatternDensity ?? 0f, 1f), sc?.PatternAngle ?? 0f,
-                Math.Clamp(sc?.PatternStrength ?? 0f, 0f, 1f), Math.Clamp(sc?.PatternSoftness ?? 0f, 0f, 1f)),
-            ObjAnimeParams6 = new Vector4(
-                sc?.PatternType ?? 0, sc?.PatternApply ?? 0, sc?.PatternSource ?? 0, sc?.PatternSpace ?? 0),
-            ObjAnimeParams7 = new Vector4(
-                Math.Max(sc?.PatternMinPx ?? 0f, 0.1f), Math.Max(sc?.PatternScreenCells ?? 0f, 1f),
-                Math.Max(sc?.PatternRefDistance ?? 0f, 0.01f), sc?.PatternDistanceScale ?? 0f),
-            ObjAnimeParams8 = new Vector4(
-                sc?.PatternRangeStart ?? 0f, sc?.PatternRangeEnd ?? 0f,
-                Math.Clamp(sc?.DissolveValue ?? 0f, 0f, 1f), sc?.StartDissolve ?? 0f),
-            ObjAnimeParams9 = new Vector4(
-                sc?.EndDissolve ?? 0f, Math.Max(sc?.DissolveGlowSize ?? 0f, 0f),
-                Math.Max(sc?.FaceShadowUVScale ?? 0f, 0f), sc != null && sc.FlipUvFace ? 1f : 0f),
-            ObjAnimeParams10 = new Vector4(
-                sc?.FaceShadowUVOffsetX ?? 0f, sc?.FaceShadowUVOffsetY ?? 0f,
-                Math.Clamp(sc?.IndicatorStrength ?? 0f, 0f, 1f), Math.Max(sc?.IndicatorFresnelPower ?? 0f, 0.1f)),
-            ObjAnimeParams11 = new Vector4(
-                Math.Clamp(sc?.GetHitStrength ?? 0f, 0f, 1f), Math.Max(sc?.GetHitFresnelPower ?? 0f, 0.1f),
-                Math.Clamp(sc?.UpgradeActive ?? 0f, 0f, 1f), Math.Max(sc?.UpgradeIntensity ?? 0f, 0f)),
-            ObjAnimeParams12 = new Vector4(
-                sc?.UpgradeMinBrightness ?? 0f, Math.Clamp(sc?.ShadowEdgeIntensity ?? 0f, 0f, 1f),
-                Math.Clamp(sc?.ShadowEdgeWidth ?? 0f, 0f, 1f), Math.Max(sc?.AnimeEmissiveIntensity ?? 0f, 0f)),
-            ObjAnimeShadowEdgeColor = new Vector4(sc?.ShadowEdgeColor ?? new Vector3(1f, 0.7098f, 0.4941f), 1f),
-            ObjAnimeSecondShadeColor = new Vector4(sc?.SecondShadeColor ?? new Vector3(0.72f, 0.55f, 0.62f), 1f),
-            ObjAnimeSoftGradientColor = new Vector4(sc?.SoftGradientColor ?? new Vector3(0.75f, 0.70f, 0.85f), 1f),
-            ObjAnimeHairColor = new Vector4(sc?.HairColor ?? Vector3.One, 1f),
-            ObjAnimeEmissiveColor = new Vector4(sc?.AnimeEmissiveColor ?? Vector3.One, 1f),
-            ObjAnimeMatCapColor = new Vector4(sc?.MatCapColor ?? Vector3.One, 1f),
-            ObjAnimeDissolveColor = new Vector4(sc?.DissolveColor ?? Vector3.One, 1f),
-            ObjAnimePatternColor = new Vector4(sc?.PatternColor ?? new Vector3(0.05f, 0.04f, 0.06f), 1f),
-            ObjAnimeIndicatorColor = new Vector4(sc?.IndicatorColor ?? Vector3.One, 1f),
-            ObjAnimeGetHitColor = new Vector4(sc?.GetHitColor ?? Vector3.One, 1f),
-            ObjAnimeUpgradeColor = new Vector4(sc?.UpgradeColor ?? new Vector3(1f, 0.75f, 0.5f), 1f),
-            ObjPbrParams = new Vector4(
-                sc != null && sc.ParallaxEnabled ? 1f : 0f, sc?.ParallaxDepth ?? 0.05f,
-                Math.Max(sc?.ParallaxMinLayers ?? 8f, 1f), Math.Max(sc?.ParallaxMaxLayers ?? 64f, 1f))
+            MatAnimeToggles = new Vector4(
+                (sc?.ShadowEdge ?? g.ShadowEdge) ? 1f : 0f, (sc?.ThreeShade ?? g.ThreeShade) ? 1f : 0f,
+                (sc?.SoftGradient ?? g.SoftGradient) ? 1f : 0f, (sc?.Halftone ?? g.Halftone) ? 1f : 0f),
+            MatAnimeToggles2 = new Vector4(1f,
+                (sc?.MatCapEnabled ?? g.MatCapEnabled) ? 1f : 0f,
+                (sc?.MatCapRotationDeg ?? g.MatCapRotationDeg) / 360f,
+                (sc?.SoftLight ?? g.SoftLight) ? 1f : 0f),
+            MatAnimeToggles3 = new Vector4(
+                (sc?.FaceMode ?? g.FaceMode) ? 1f : 0f, (sc?.Indicator ?? g.Indicator) ? 1f : 0f,
+                0f, (sc?.Upgrade ?? g.Upgrade) ? 1f : 0f),
+            MatAnimeParams1 = new Vector4(
+                Math.Clamp(sc?.AnimeShadowSoftness ?? g.AnimeShadowSoftness, 0f, 1f),
+                Math.Max(sc?.AnimeTextureBrightness ?? g.AnimeTextureBrightness, 0f),
+                (sc?.AnimeReceiveShadow ?? g.AnimeReceiveShadow) ? 1f : 0f,
+                Math.Clamp(sc?.AnimeAlphaValue ?? g.AnimeAlphaValue, 0f, 1f)),
+            MatAnimeParams2 = new Vector4(
+                sc?.SecondShadeThreshold ?? g.SecondShadeThreshold, Math.Max(sc?.SecondShadeSmooth ?? g.SecondShadeSmooth, 1e-3f),
+                sc?.SoftGradientIntensity ?? g.SoftGradientIntensity, sc?.SoftGradientRange ?? g.SoftGradientRange),
+            MatAnimeParams3 = new Vector4(
+                Math.Max(sc?.MetalIntensity ?? g.MetalIntensity, 0f), Math.Max(sc?.HairHighlightValue ?? g.HairHighlightValue, 0f),
+                sc?.SoftLightHighlight ?? g.SoftLightHighlight, (sc?.AnimeRimUseLightColor ?? g.AnimeRimUseLightColor) ? 1f : 0f),
+            MatAnimeParams4 = new Vector4(
+                Math.Max(sc?.MatCapIntensity ?? g.MatCapIntensity, 0f), sc?.MatCapHue ?? g.MatCapHue,
+                Math.Clamp(sc?.MatCapShadowFade ?? g.MatCapShadowFade, 0f, 1f), (sc?.MatCapMultiply ?? g.MatCapMultiply) ? 1f : 0f),
+            MatAnimeParams5 = new Vector4(
+                Math.Max(sc?.PatternDensity ?? g.PatternDensity, 1f), sc?.PatternAngle ?? g.PatternAngle,
+                Math.Clamp(sc?.PatternStrength ?? g.PatternStrength, 0f, 1f), Math.Clamp(sc?.PatternSoftness ?? g.PatternSoftness, 0f, 1f)),
+            MatAnimeParams6 = new Vector4(
+                sc?.PatternType ?? g.PatternType, sc?.PatternApply ?? g.PatternApply, sc?.PatternSource ?? g.PatternSource, sc?.PatternSpace ?? g.PatternSpace),
+            MatAnimeParams7 = new Vector4(
+                Math.Max(sc?.PatternMinPx ?? g.PatternMinPx, 0.1f), Math.Max(sc?.PatternScreenCells ?? g.PatternScreenCells, 1f),
+                Math.Max(sc?.PatternRefDistance ?? g.PatternRefDistance, 0.01f), sc?.PatternDistanceScale ?? g.PatternDistanceScale),
+            MatAnimeParams8 = new Vector4(
+                sc?.PatternRangeStart ?? g.PatternRangeStart, sc?.PatternRangeEnd ?? g.PatternRangeEnd,
+                0f, 0f),
+            MatAnimeParams9 = new Vector4(
+                0f, 0f,
+                Math.Max(sc?.FaceShadowUVScale ?? g.FaceShadowUVScale, 0f), (sc?.FlipUvFace ?? g.FlipUvFace) ? 1f : 0f),
+            MatAnimeParams10 = new Vector4(
+                sc?.FaceShadowUVOffsetX ?? g.FaceShadowUVOffsetX, sc?.FaceShadowUVOffsetY ?? g.FaceShadowUVOffsetY,
+                Math.Clamp(sc?.IndicatorStrength ?? g.IndicatorStrength, 0f, 1f), Math.Max(sc?.IndicatorFresnelPower ?? g.IndicatorFresnelPower, 0.1f)),
+            MatAnimeParams11 = new Vector4(
+                0f, 0f,
+                Math.Clamp(sc?.UpgradeActive ?? g.UpgradeActive, 0f, 1f), Math.Max(sc?.UpgradeIntensity ?? g.UpgradeIntensity, 0f)),
+            MatAnimeParams12 = new Vector4(
+                sc?.UpgradeMinBrightness ?? g.UpgradeMinBrightness, Math.Clamp(sc?.ShadowEdgeIntensity ?? g.ShadowEdgeIntensity, 0f, 1f),
+                Math.Clamp(sc?.ShadowEdgeWidth ?? g.ShadowEdgeWidth, 0f, 1f), Math.Max(sc?.AnimeEmissiveIntensity ?? g.AnimeEmissiveIntensity, 0f)),
+            MatAnimeShadowEdgeColor = new Vector4(sc?.ShadowEdgeColor ?? g.ShadowEdgeColor, 1f),
+            MatAnimeSecondShadeColor = new Vector4(sc?.SecondShadeColor ?? g.SecondShadeColor, 1f),
+            MatAnimeSoftGradientColor = new Vector4(sc?.SoftGradientColor ?? g.SoftGradientColor, 1f),
+            MatAnimeHairColor = new Vector4(sc?.HairColor ?? g.HairColor, 1f),
+            MatAnimeEmissiveColor = new Vector4(sc?.AnimeEmissiveColor ?? g.AnimeEmissiveColor, 1f),
+            MatAnimeMatCapColor = new Vector4(sc?.MatCapColor ?? g.MatCapColor, 1f),
+            MatAnimePatternColor = new Vector4(sc?.PatternColor ?? g.PatternColor, 1f),
+            MatAnimeIndicatorColor = new Vector4(sc?.IndicatorColor ?? g.IndicatorColor, 1f),
+            MatAnimeUpgradeColor = new Vector4(sc?.UpgradeColor ?? g.UpgradeColor, 1f),
+            MatPbrParams = new Vector4(
+                (sc?.ParallaxEnabled ?? g.ParallaxEnabled) ? 1f : 0f, sc?.ParallaxDepth ?? g.ParallaxDepth,
+                Math.Max(sc?.ParallaxMinLayers ?? g.ParallaxMinLayers, 1f), Math.Max(sc?.ParallaxMaxLayers ?? g.ParallaxMaxLayers, 1f))
         };
     }
 
@@ -1340,32 +1470,22 @@ public sealed class Renderer : IDisposable
         bool refineBc7 = compression == "bc7hq";
         if (compression != "rgba" && td.Rgba.Length >= w * h * 4)
         {
+            string cacheKey = RenderCache.HashBytes("chowme-bc7-v1", new[] { td.Rgba }, w, h, refineBc7 ? "hq" : "std");
+            var cached = RenderCache.TryLoad("bc7", cacheKey);
+            var levelBlocks = cached != null ? UnpackBlocks(cached, levels) : null;
+            RenderCache.RecordBc7(levelBlocks != null);
+            if (levelBlocks == null)
+            {
+                levelBlocks = BuildBc7Blocks(td.Rgba, w, h, levels, refineBc7);
+                RenderCache.Save("bc7", cacheKey, PackBlocks(levelBlocks));
+            }
             var bcTex = _factory.CreateTexture(TextureDescription.Texture2D((uint)w, (uint)h, (uint)levels, 1,
                 PixelFormat.BC7_UNorm, TextureUsage.Sampled));
-            var bcCurrent = td.Rgba;
-            int bcW = w, bcH = h;
+            int uw = w, uh = h;
             for (int level = 0; level < levels; level++)
             {
-                byte[] blocks = Bc7Encoder.Encode(bcCurrent, bcW, bcH, refineBc7);
-                _device.UpdateTexture(bcTex, blocks, 0, 0, 0, (uint)bcW, (uint)bcH, 1, (uint)level, 0);
-                if (level + 1 >= levels) break;
-                int nw = Math.Max(1, bcW / 2), nh = Math.Max(1, bcH / 2);
-                var next = new byte[nw * nh * 4];
-                for (int y = 0; y < nh; y++)
-                {
-                    int y0 = Math.Min(bcH - 1, y * 2), y1 = Math.Min(bcH - 1, y * 2 + 1);
-                    for (int x = 0; x < nw; x++)
-                    {
-                        int x0 = Math.Min(bcW - 1, x * 2), x1 = Math.Min(bcW - 1, x * 2 + 1);
-                        int a = (y0 * bcW + x0) * 4, b = (y0 * bcW + x1) * 4, c = (y1 * bcW + x0) * 4, d = (y1 * bcW + x1) * 4;
-                        int di = (y * nw + x) * 4;
-                        next[di] = (byte)((bcCurrent[a] + bcCurrent[b] + bcCurrent[c] + bcCurrent[d] + 2) >> 2);
-                        next[di + 1] = (byte)((bcCurrent[a + 1] + bcCurrent[b + 1] + bcCurrent[c + 1] + bcCurrent[d + 1] + 2) >> 2);
-                        next[di + 2] = (byte)((bcCurrent[a + 2] + bcCurrent[b + 2] + bcCurrent[c + 2] + bcCurrent[d + 2] + 2) >> 2);
-                        next[di + 3] = (byte)((bcCurrent[a + 3] + bcCurrent[b + 3] + bcCurrent[c + 3] + bcCurrent[d + 3] + 2) >> 2);
-                    }
-                }
-                bcCurrent = next; bcW = nw; bcH = nh;
+                _device.UpdateTexture(bcTex, levelBlocks[level], 0, 0, 0, (uint)uw, (uint)uh, 1, (uint)level, 0);
+                uw = Math.Max(1, uw / 2); uh = Math.Max(1, uh / 2);
             }
             return (bcTex, _factory.CreateTextureView(bcTex));
         }
@@ -1400,6 +1520,73 @@ public sealed class Renderer : IDisposable
             }
         }
         return (tex, _factory.CreateTextureView(tex));
+    }
+
+    private static List<byte[]> BuildBc7Blocks(byte[] rgba, int w, int h, int levels, bool refineBc7)
+    {
+        var result = new List<byte[]>(levels);
+        var current = rgba;
+        int cw = w, ch = h;
+        for (int level = 0; level < levels; level++)
+        {
+            result.Add(Bc7Encoder.Encode(current, cw, ch, refineBc7));
+            if (level + 1 >= levels) break;
+            int nw = Math.Max(1, cw / 2), nh = Math.Max(1, ch / 2);
+            var next = new byte[nw * nh * 4];
+            for (int y = 0; y < nh; y++)
+            {
+                int y0 = Math.Min(ch - 1, y * 2), y1 = Math.Min(ch - 1, y * 2 + 1);
+                for (int x = 0; x < nw; x++)
+                {
+                    int x0 = Math.Min(cw - 1, x * 2), x1 = Math.Min(cw - 1, x * 2 + 1);
+                    int a = (y0 * cw + x0) * 4, b = (y0 * cw + x1) * 4, c = (y1 * cw + x0) * 4, d = (y1 * cw + x1) * 4;
+                    int di = (y * nw + x) * 4;
+                    next[di] = (byte)((current[a] + current[b] + current[c] + current[d] + 2) >> 2);
+                    next[di + 1] = (byte)((current[a + 1] + current[b + 1] + current[c + 1] + current[d + 1] + 2) >> 2);
+                    next[di + 2] = (byte)((current[a + 2] + current[b + 2] + current[c + 2] + current[d + 2] + 2) >> 2);
+                    next[di + 3] = (byte)((current[a + 3] + current[b + 3] + current[c + 3] + current[d + 3] + 2) >> 2);
+                }
+            }
+            current = next; cw = nw; ch = nh;
+        }
+        return result;
+    }
+
+    private static byte[] PackBlocks(List<byte[]> levels)
+    {
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms);
+        bw.Write(0x37434243); // "CBC7"
+        bw.Write(levels.Count);
+        foreach (var blocks in levels)
+        {
+            bw.Write(blocks.Length);
+            bw.Write(blocks);
+        }
+        return ms.ToArray();
+    }
+
+    private static List<byte[]>? UnpackBlocks(byte[] data, int expectedLevels)
+    {
+        try
+        {
+            using var ms = new MemoryStream(data);
+            using var br = new BinaryReader(ms);
+            if (br.ReadInt32() != 0x37434243) return null;
+            int count = br.ReadInt32();
+            if (count != expectedLevels) return null;
+            var list = new List<byte[]>(count);
+            for (int i = 0; i < count; i++)
+            {
+                int len = br.ReadInt32();
+                if (len < 0 || len > data.Length) return null;
+                var blocks = br.ReadBytes(len);
+                if (blocks.Length != len) return null;
+                list.Add(blocks);
+            }
+            return ms.Position == data.Length ? list : null;
+        }
+        catch { return null; }
     }
 
     // ------------------------------------------------------------------ PBR height-map tessellation (CPU)
@@ -1496,6 +1683,26 @@ public sealed class Renderer : IDisposable
         while (level > 1 && (long)triCount * (level + 1) * (level + 2) / 2 > 600_000L) level--;
         if (level <= 1) return;
 
+        // Disk cache: repeated loads with the same mesh, height map and settings skip the CPU subdivision.
+        string tessKey = RenderCache.HashBytes("chowme-tess-v1",
+            new[] { MemoryMarshal.AsBytes(srcVerts.AsSpan()).ToArray(), MemoryMarshal.AsBytes(srcIdx.AsSpan()).ToArray() },
+            level, heightAmt, mapScale, height.Width, height.Height,
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(MemoryMarshal.AsBytes(height.Rgba.AsSpan()))));
+        var cachedTess = RenderCache.TryLoad("tess", tessKey);
+        if (cachedTess != null && TryReadTessCache(cachedTess, out int cachedVerts, out int cachedIdx, out VertexData[] cachedVertData, out uint[] cachedIdxData))
+        {
+            RenderCache.RecordTess(true);
+            var cachedVb = _factory.CreateBuffer(new BufferDescription((uint)(cachedVerts * VertexStride), BufferUsage.VertexBuffer));
+            var cachedIb = _factory.CreateBuffer(new BufferDescription((uint)(cachedIdx * sizeof(uint)), BufferUsage.IndexBuffer));
+            _device.UpdateBuffer(cachedVb, 0, cachedVertData);
+            _device.UpdateBuffer(cachedIb, 0, cachedIdxData);
+            item.TessVertexBuffer = cachedVb;
+            item.TessIndexBuffer = cachedIb;
+            item.TessIndexCount = cachedIdx;
+            return;
+        }
+        RenderCache.RecordTess(false);
+
         int n = level;
         int gridCount = (n + 1) * (n + 2) / 2;
         long totalVertsL = (long)triCount * gridCount;
@@ -1582,6 +1789,17 @@ public sealed class Renderer : IDisposable
             }
         }
         if (iPos == 0 || vBase == 0) return;
+        // Store the displaced mesh in the disk cache for the next load.
+        {
+            int vertBytes = vBase * VertexStride;
+            int idxBytes = iPos * sizeof(uint);
+            var payload = new byte[8 + vertBytes + idxBytes];
+            BitConverter.GetBytes(vBase).CopyTo(payload, 0);
+            BitConverter.GetBytes(iPos).CopyTo(payload, 4);
+            MemoryMarshal.AsBytes(outVerts.AsSpan(0, vBase)).CopyTo(payload.AsSpan(8, vertBytes));
+            MemoryMarshal.AsBytes(outIdx.AsSpan(0, iPos)).CopyTo(payload.AsSpan(8 + vertBytes, idxBytes));
+            RenderCache.Save("tess", tessKey, payload);
+        }
         var tessVb = _factory.CreateBuffer(new BufferDescription((uint)(vBase * VertexStride), BufferUsage.VertexBuffer));
         var tessIb = _factory.CreateBuffer(new BufferDescription((uint)(iPos * sizeof(uint)), BufferUsage.IndexBuffer));
         _device.UpdateBuffer(tessVb, 0, outVerts.AsSpan(0, vBase));
@@ -1589,6 +1807,27 @@ public sealed class Renderer : IDisposable
         item.TessVertexBuffer = tessVb;
         item.TessIndexBuffer = tessIb;
         item.TessIndexCount = iPos;
+    }
+
+    private static bool TryReadTessCache(byte[] data, out int verts, out int indices, out VertexData[] vertData, out uint[] idxData)
+    {
+        verts = 0; indices = 0; vertData = Array.Empty<VertexData>(); idxData = Array.Empty<uint>();
+        try
+        {
+            if (data.Length < 8) return false;
+            verts = BitConverter.ToInt32(data, 0);
+            indices = BitConverter.ToInt32(data, 4);
+            if (verts <= 0 || indices <= 0 || verts > 2_000_000 || indices > 12_000_000) return false;
+            long vertBytes = (long)verts * VertexStride;
+            long idxBytes = (long)indices * sizeof(uint);
+            if (data.Length != 8 + vertBytes + idxBytes) return false;
+            vertData = new VertexData[verts];
+            idxData = new uint[indices];
+            data.AsSpan(8, (int)vertBytes).CopyTo(MemoryMarshal.AsBytes(vertData.AsSpan()));
+            data.AsSpan(8 + (int)vertBytes, (int)idxBytes).CopyTo(MemoryMarshal.AsBytes(idxData.AsSpan()));
+            return true;
+        }
+        catch { return false; }
     }
 
     private void DisposeSceneResources()
@@ -1912,6 +2151,10 @@ public sealed class Renderer : IDisposable
     private float _onionCacheOpacity;
     private bool _onionCachePlaying;
     private double _onionCacheStep;
+    private float _onionCacheDistance, _onionCacheRadius;
+    private bool _onionCacheRefEnabled, _onionCacheSilhouette;
+    private double _onionCacheRefTime;
+    private Vector3 _onionCacheRefColor;
 
     private static bool IsOnionMesh(MeshGpu item) => item.Mesh.IsSkinned || item.Mesh.Animated;
 
@@ -1930,7 +2173,122 @@ public sealed class Renderer : IDisposable
     {
         DisposeGhosts(item.OnionPast);
         DisposeGhosts(item.OnionFuture);
+        if (item.OnionReference != null)
+        {
+            item.OnionReference.Vb.Dispose();
+            item.OnionReference.Ub.Dispose();
+            item.OnionReference.Set.Dispose();
+            item.OnionReference = null;
+        }
         item.OnionVertexCount = 0;
+        item.OnionScratch = null;
+    }
+
+    /// <summary>Uploads the current posed vertices shifted along the view axis (depth spacing).</summary>
+    private void UploadGhostPose(DeviceBuffer vb, MeshGpu item, Vector3 offset)
+    {
+        var verts = item.Mesh.WorldVertices;
+        if (offset.LengthSquared() < 1e-12f)
+        {
+            _device.UpdateBuffer(vb, 0, verts);
+            return;
+        }
+        if (item.OnionScratch == null || item.OnionScratch.Length != verts.Length) item.OnionScratch = new VertexData[verts.Length];
+        for (int i = 0; i < verts.Length; i++)
+        {
+            var v = verts[i];
+            v.Position += offset;
+            item.OnionScratch[i] = v;
+        }
+        _device.UpdateBuffer(vb, 0, item.OnionScratch);
+    }
+
+    /// <summary>Procedural MatCap sphere (sRGB pixels, +Y up, key light top-left). Presets: neutral, warm, metal, toon.</summary>
+    private static byte[] BuildDefaultMatCapPixels(int size, string preset)
+    {
+        var px = new byte[size * size * 4];
+        var key = Vector3.Normalize(new Vector3(-0.45f, 0.62f, 0.64f));
+        var fill = Vector3.Normalize(new Vector3(0.55f, -0.35f, 0.76f));
+        var half = Vector3.Normalize(key + new Vector3(0f, 0f, 1f));
+        Vector3 shadowCol, litCol, specCol, rimCol, outside;
+        float keyMix, fillMix, specPow, specAmt, rimAmt;
+        bool toonBands = false;
+        switch (preset)
+        {
+            case "warm":
+                shadowCol = new Vector3(0.42f, 0.27f, 0.26f);
+                litCol = new Vector3(1.00f, 0.87f, 0.68f);
+                specCol = new Vector3(1.00f, 0.92f, 0.78f);
+                rimCol = new Vector3(1.00f, 0.55f, 0.34f);
+                outside = new Vector3(0.50f, 0.40f, 0.38f);
+                keyMix = 0.86f; fillMix = 0.20f; specPow = 40f; specAmt = 0.70f; rimAmt = 0.42f;
+                break;
+            case "metal":
+                shadowCol = new Vector3(0.10f, 0.12f, 0.17f);
+                litCol = new Vector3(0.86f, 0.91f, 1.00f);
+                specCol = new Vector3(1.00f, 1.00f, 1.00f);
+                rimCol = new Vector3(0.62f, 0.78f, 1.00f);
+                outside = new Vector3(0.28f, 0.31f, 0.38f);
+                keyMix = 0.95f; fillMix = 0.30f; specPow = 96f; specAmt = 1.25f; rimAmt = 0.50f;
+                break;
+            case "toon":
+                shadowCol = new Vector3(0.33f, 0.29f, 0.40f);
+                litCol = new Vector3(1.00f, 0.91f, 0.78f);
+                specCol = new Vector3(1.00f, 0.99f, 0.95f);
+                rimCol = new Vector3(0.48f, 0.76f, 1.00f);
+                outside = new Vector3(0.24f, 0.24f, 0.32f);
+                keyMix = 0.90f; fillMix = 0.12f; specPow = 64f; specAmt = 0.95f; rimAmt = 0.46f;
+                toonBands = true;
+                break;
+            default:
+                shadowCol = new Vector3(0.34f, 0.37f, 0.46f);
+                litCol = new Vector3(1.00f, 0.97f, 0.92f);
+                specCol = new Vector3(1.00f, 0.98f, 0.95f);
+                rimCol = new Vector3(0.50f, 0.66f, 1.00f);
+                outside = new Vector3(0.45f, 0.48f, 0.56f);
+                keyMix = 0.82f; fillMix = 0.22f; specPow = 56f; specAmt = 0.85f; rimAmt = 0.30f;
+                break;
+        }
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            float u = (x + 0.5f) / size * 2f - 1f;
+            float v = 1f - (y + 0.5f) / size * 2f;
+            float r2 = u * u + v * v;
+            float nz = MathF.Sqrt(MathF.Max(0f, 1f - MathF.Min(r2, 1f)));
+            var n = new Vector3(u, v, nz);
+            float shade = Math.Clamp(Vector3.Dot(n, key) * keyMix + MathF.Max(0f, Vector3.Dot(n, fill)) * fillMix + 0.16f, 0f, 1f);
+            if (toonBands)
+                shade = shade < 0.40f ? 0.12f : shade < 0.70f ? 0.58f : 1.0f;
+            var c = shadowCol + (litCol - shadowCol) * shade;
+            c += specCol * (MathF.Pow(MathF.Max(0f, Vector3.Dot(n, half)), specPow) * specAmt);
+            c += rimCol * (MathF.Pow(1f - nz, 3.5f) * rimAmt);
+            if (r2 > 1f) c = Vector3.Lerp(c, outside, Math.Clamp((r2 - 1f) * 4f, 0f, 1f));
+            c = Vector3.Clamp(c, Vector3.Zero, Vector3.One);
+            int i = (y * size + x) * 4;
+            px[i] = ToSrgbByte(c.X);
+            px[i + 1] = ToSrgbByte(c.Y);
+            px[i + 2] = ToSrgbByte(c.Z);
+            px[i + 3] = 255;
+        }
+        return px;
+    }
+
+    /// <summary>Rebuilds the built-in MatCap texture when the selected preset changes.</summary>
+    private void EnsureDefaultMatCap()
+    {
+        string preset = _settings.MatCapPreset is "warm" or "metal" or "toon" ? _settings.MatCapPreset : "neutral";
+        if (preset == _matCapPresetBuilt) return;
+        _matCapPresetBuilt = preset;
+        const int size = 128;
+        _device.UpdateTexture(_defaultMatCapTexture, BuildDefaultMatCapPixels(size, preset), 0, 0, 0, size, size, 1, 0, 0);
+    }
+
+    private static byte ToSrgbByte(float c)
+    {
+        c = Math.Clamp(c, 0f, 1f);
+        float s = c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow(c, 1f / 2.4f) - 0.055f;
+        return (byte)Math.Clamp((int)MathF.Round(s * 255f), 0, 255);
     }
 
     private ResourceSet CreateOnionMaterialSet(DeviceBuffer buffer) =>
@@ -1947,14 +2305,14 @@ public sealed class Renderer : IDisposable
             _whiteView,
             _whiteView,
             _whiteView,
-            _whiteView,
             _materialSampler,
             _shadowSampler));
 
-    private void EnsureOnionResources(MeshGpu item, int layerCount)
+    private void EnsureOnionResources(MeshGpu item, int layerCount, bool needsReference)
     {
         int count = item.Mesh.WorldVertices.Length;
-        if (item.OnionVertexCount == count && item.OnionPast.Count == layerCount && item.OnionFuture.Count == layerCount) return;
+        bool refOk = !needsReference || item.OnionReference != null;
+        if (item.OnionVertexCount == count && item.OnionPast.Count == layerCount && item.OnionFuture.Count == layerCount && refOk) return;
         DisposeOnion(item);
         uint vbSize = (uint)Math.Max(1, count * VertexStride);
         uint ubSize = (uint)Marshal.SizeOf<MaterialUniform>();
@@ -1975,6 +2333,16 @@ public sealed class Renderer : IDisposable
             future.Set = CreateOnionMaterialSet(future.Ub);
             item.OnionFuture.Add(future);
         }
+        if (needsReference)
+        {
+            var reference = new GhostLayer
+            {
+                Vb = _factory.CreateBuffer(new BufferDescription(vbSize, BufferUsage.VertexBuffer)),
+                Ub = _factory.CreateBuffer(new BufferDescription(ubSize, BufferUsage.UniformBuffer | BufferUsage.Dynamic))
+            };
+            reference.Set = CreateOnionMaterialSet(reference.Ub);
+            item.OnionReference = reference;
+        }
         item.OnionVertexCount = count;
     }
 
@@ -1994,25 +2362,42 @@ public sealed class Renderer : IDisposable
         double step = useSeconds ? Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.005f, 5f) : offsetFrames / ticks;
         Vector3 pastRgb = _settings.OnionSkinPastColor, futureRgb = _settings.OnionSkinFutureColor;
         float opacity = Math.Clamp(_settings.OnionSkinOpacity, 0.02f, 1f);
+        // Depth spacing: pushes each ghost layer towards or away from the camera along the view
+        // axis, proportional to the model radius, so 1-frame ghosts are clearly separated.
+        float distanceSpacing = Math.Clamp(_settings.OnionSkinOffsetDistance, 0f, 1.5f);
+        float modelRadius = MathF.Max(_scene.Bounds.Radius, 1e-4f);
+        float depthStep = distanceSpacing * modelRadius;
+        bool refEnabled = _settings.OnionSkinReferenceEnabled;
+        double refTime = Math.Clamp(_settings.OnionSkinReferenceTime, 0.0, anim.Duration);
+        Vector3 refRgb = _settings.OnionSkinReferenceColor;
+        bool silhouette = _settings.OnionSkinSilhouette;
+        Vector3 forward = _camera.Forward;
+        forward = forward.LengthSquared() < 1e-8f ? Vector3.UnitZ : Vector3.Normalize(forward);
         if (_onionCacheValid && _onionCacheIndex == _animationIndex && Math.Abs(_onionCacheTime - _animationTime) < 1e-7
             && _onionCacheLayers == layers && _onionCacheTicks == ticks && _onionCachePast == pastRgb
             && _onionCacheFuture == futureRgb && Math.Abs(_onionCacheOpacity - opacity) < 1e-6
             && _onionCacheMeshCount == _meshes.Count && _onionCachePlaying == _animationPlaying
-            && Math.Abs(_onionCacheStep - step) < 1e-7)
+            && Math.Abs(_onionCacheStep - step) < 1e-7
+            && Math.Abs(_onionCacheDistance - distanceSpacing) < 1e-7 && Math.Abs(_onionCacheRadius - modelRadius) < 1e-6
+            && _onionCacheRefEnabled == refEnabled && Math.Abs(_onionCacheRefTime - refTime) < 1e-7
+            && _onionCacheRefColor == refRgb && _onionCacheSilhouette == silhouette)
             return;
         for (int k = 1; k <= layers; k++)
         {
             float layerAlpha = opacity / (1f + 0.7f * (k - 1));
             double pastTime = Math.Clamp(_animationTime - k * step, 0.0, anim.Duration);
             double futureTime = Math.Clamp(_animationTime + k * step, 0.0, anim.Duration);
+            float depthOffset = k * depthStep;
+            Vector3 pastShift = forward * depthOffset;      // past ghosts recede from the camera
+            Vector3 futureShift = -forward * depthOffset;   // future ghosts move towards the camera
 
             _animator!.Apply(_animationIndex, pastTime);
             var pastMaterial = new MaterialUniform { BaseColorFactor = new Vector4(pastRgb, layerAlpha) };
             foreach (var item in _meshes)
             {
                 if (!IsOnionMesh(item)) continue;
-                EnsureOnionResources(item, layers);
-                _device.UpdateBuffer(item.OnionPast[k - 1].Vb, 0, item.Mesh.WorldVertices);
+                EnsureOnionResources(item, layers, refEnabled);
+                UploadGhostPose(item.OnionPast[k - 1].Vb, item, pastShift);
                 _device.UpdateBuffer(item.OnionPast[k - 1].Ub, 0, pastMaterial);
             }
 
@@ -2021,9 +2406,24 @@ public sealed class Renderer : IDisposable
             foreach (var item in _meshes)
             {
                 if (!IsOnionMesh(item)) continue;
-                EnsureOnionResources(item, layers);
-                _device.UpdateBuffer(item.OnionFuture[k - 1].Vb, 0, item.Mesh.WorldVertices);
+                EnsureOnionResources(item, layers, refEnabled);
+                UploadGhostPose(item.OnionFuture[k - 1].Vb, item, futureShift);
                 _device.UpdateBuffer(item.OnionFuture[k - 1].Ub, 0, futureMaterial);
+            }
+        }
+
+        // Pinned reference pose: a single extra ghost at a fixed animation time, without depth shift.
+        if (refEnabled)
+        {
+            _animator!.Apply(_animationIndex, refTime);
+            var refMaterial = new MaterialUniform { BaseColorFactor = new Vector4(refRgb, opacity) };
+            foreach (var item in _meshes)
+            {
+                if (!IsOnionMesh(item)) continue;
+                EnsureOnionResources(item, layers, true);
+                if (item.OnionReference == null) continue;
+                UploadGhostPose(item.OnionReference.Vb, item, Vector3.Zero);
+                _device.UpdateBuffer(item.OnionReference.Ub, 0, refMaterial);
             }
         }
 
@@ -2041,6 +2441,12 @@ public sealed class Renderer : IDisposable
         _onionCacheOpacity = opacity;
         _onionCacheMeshCount = _meshes.Count;
         _onionCachePlaying = _animationPlaying;
+        _onionCacheDistance = distanceSpacing;
+        _onionCacheRadius = modelRadius;
+        _onionCacheRefEnabled = refEnabled;
+        _onionCacheRefTime = refTime;
+        _onionCacheRefColor = refRgb;
+        _onionCacheSilhouette = silhouette;
     }
 
     private void RenderScene(Framebuffer framebuffer, uint width, uint height)
@@ -2048,6 +2454,7 @@ public sealed class Renderer : IDisposable
         if (_visibilityDirty) UpdateVisibility();
         UpdateShadingOverrides();
         UpdateLightViewProjection();
+        EnsureDefaultMatCap();
 
         // Ghost poses first: they restore the real pose so the dirty upload below sends the current one.
         PrepareOnionSkin();
@@ -2122,7 +2529,8 @@ public sealed class Renderer : IDisposable
             foreach (var item in _meshes)
             {
                 if (item.IsBlend || !item.Visible) continue;
-                var pipeline = item.DoubleSided ? _pbrOpaqueDouble : _pbrOpaqueSingle;
+                int shadingMode = Math.Clamp(EffectiveShadingMode(item), 0, 2);
+                var pipeline = item.DoubleSided ? _opaqueDouble[shadingMode] : _opaqueSingle[shadingMode];
                 if (!ReferenceEquals(pipeline, boundPipeline))
                 {
                     _cl.SetPipeline(pipeline);
@@ -2158,13 +2566,15 @@ public sealed class Renderer : IDisposable
                 boundMaterial = null;
             }
 
-            // Onion-skin ghosts: previous (past) and next (future) frame silhouettes, far layers first.
+            // Onion-skin ghosts: previous (past) and next (future) frame silhouettes, far layers first, then the pinned reference pose.
             if (OnionSkinActive)
             {
-                bool any = _meshes.Any(item => item.Visible && item.OnionPast.Count > 0);
+                bool refEnabled = _settings.OnionSkinReferenceEnabled;
+                bool any = _meshes.Any(item => item.Visible && (item.OnionPast.Count > 0 || (refEnabled && item.OnionReference != null)));
                 if (any)
                 {
-                    _cl.SetPipeline(_onionPipeline);
+                    bool depthSpaced = _settings.OnionSkinOffsetDistance > 0.0001f;
+                    _cl.SetPipeline(depthSpaced ? _onionXrayPipeline : _onionPipeline);
                     _cl.SetGraphicsResourceSet(0, _sceneSet);
                     foreach (bool past in new[] { true, false })
                     {
@@ -2183,6 +2593,17 @@ public sealed class Renderer : IDisposable
                             }
                         }
                     }
+                    if (refEnabled)
+                    {
+                        foreach (var item in _meshes)
+                        {
+                            if (!item.Visible || item.OnionReference == null) continue;
+                            _cl.SetGraphicsResourceSet(1, item.OnionReference.Set);
+                            _cl.SetVertexBuffer(0, item.OnionReference.Vb);
+                            _cl.SetIndexBuffer(item.IndexBuffer, IndexFormat.UInt32);
+                            _cl.DrawIndexed((uint)item.Mesh.Indices.Length);
+                        }
+                    }
                 }
                 boundPipeline = null;
                 boundMaterial = null;
@@ -2199,7 +2620,8 @@ public sealed class Renderer : IDisposable
                 foreach (var item in _blendMeshes)
                 {
                     if (!item.Visible) continue;
-                    var pipeline = item.DoubleSided ? _pbrBlendDouble : _pbrBlendSingle;
+                    int shadingMode = Math.Clamp(EffectiveShadingMode(item), 0, 2);
+                    var pipeline = item.DoubleSided ? _blendDouble[shadingMode] : _blendSingle[shadingMode];
                     if (!ReferenceEquals(pipeline, boundPipeline))
                     {
                         _cl.SetPipeline(pipeline);
@@ -2306,10 +2728,10 @@ public sealed class Renderer : IDisposable
         }
 
         // Post-processing pass: read the off-screen scene and write it to the visible target.
-        // When lens flare is on, render the background and the emissive meshes into a small target:
-        // only emitters (mesh lights, emissive materials) and the sky produce flare ghosts, so the
-        // mesh never adds artifacts unless its material emits light.
-        if ((_settings.LensFlareIntensity > 0.001f || _settings.BloomIntensity > 0.001f) && _flareTargetFb != null)
+        // When bloom is on, render the background and the emissive meshes into a small target:
+        // only emitters (mesh lights, emissive materials) and the sky feed the bloom source, so
+        // the mesh never adds artifacts unless its material emits light.
+        if (_settings.BloomIntensity > 0.001f && _flareTargetFb != null)
         {
             _cl.SetFramebuffer(_flareTargetFb);
             _cl.SetViewport(0, new Viewport(0, 0, _flareTargetW, _flareTargetH, 0, 1));
@@ -2350,7 +2772,7 @@ public sealed class Renderer : IDisposable
         if (BuildMeasurementOverlay())
             DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _overlayBuffer!);
         if (_settings.ShowViewGizmo && BuildGizmoOverlay())
-            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!);
+            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!, gizmo: true);
 
         _cl.End();
         _device.SubmitCommands(_cl);
@@ -2358,9 +2780,13 @@ public sealed class Renderer : IDisposable
 
     private bool PostActive()
     {
+        // Vulkan uses precompiled DXC SPIR-V without a clip-space Y flip, so the scene pass
+        // renders upside down on its own. The full-screen post pass (whose triangle flips Y)
+        // normalizes orientation, even when no post effect is enabled.
+        if (_backend == RenderBackend.Vulkan) return true;
         var s = _settings;
         return s.BloomIntensity > 0.001f || s.Vignette > 0.001f || s.ChromaticAberration > 0.0001f
-            || s.Grain > 0.001f || s.Sharpen > 0.001f || s.LensFlareIntensity > 0.001f;
+            || s.Grain > 0.001f || s.Sharpen > 0.001f;
     }
 
     private void EnsureSceneTarget(uint width, uint height)
@@ -2392,8 +2818,8 @@ public sealed class Renderer : IDisposable
         _flareTarget = _factory.CreateTexture(TextureDescription.Texture2D(_flareTargetW, _flareTargetH, 1, 1, _colorFormat,
             TextureUsage.RenderTarget | TextureUsage.Sampled));
         _flareTargetView = _factory.CreateTextureView(_flareTarget);
-        // The background pipeline has a depth attachment in its output description, so the flare
-        // target needs a matching (unused) depth buffer.
+        // The background pipeline has a depth attachment in its output description, so the bloom
+        // source target needs a matching (unused) depth buffer.
         _flareTargetDepth = _factory.CreateTexture(TextureDescription.Texture2D(_flareTargetW, _flareTargetH, 1, 1, _depthFormat,
             TextureUsage.DepthStencil));
         _flareTargetFb = _factory.CreateFramebuffer(new FramebufferDescription(_flareTargetDepth, _flareTarget));
@@ -2402,18 +2828,18 @@ public sealed class Renderer : IDisposable
         _sceneTargetH = height;
     }
 
-    private void DrawOverlayGeometry(uint lineCount, uint triCount, DeviceBuffer buffer)
+    private void DrawOverlayGeometry(uint lineCount, uint triCount, DeviceBuffer buffer, bool gizmo = false)
     {
         if (lineCount > 0)
         {
-            _cl.SetPipeline(_overlayLinePipeline);
+            _cl.SetPipeline(gizmo ? _gizmoLinePipeline : _overlayLinePipeline);
             _cl.SetGraphicsResourceSet(0, _sceneSet);
             _cl.SetVertexBuffer(0, buffer);
             _cl.Draw(lineCount);
         }
         if (triCount > 0)
         {
-            _cl.SetPipeline(_overlayTriPipeline);
+            _cl.SetPipeline(gizmo ? _gizmoTriPipeline : _overlayTriPipeline);
             _cl.SetGraphicsResourceSet(0, _sceneSet);
             _cl.SetVertexBuffer(0, buffer);
             _cl.Draw(triCount, 1, lineCount, 0);
@@ -2482,49 +2908,12 @@ public sealed class Renderer : IDisposable
                 MathF.Max(_scene?.Bounds.Radius ?? 0.1f, 1e-4f) * 0.175f,
                 MathF.Max(_envMipLevels - 1, 0),
                 MathF.Max(s.OutlineWidth, 0f)),
-            ToonTweaks = new Vector4(s.ToonCutoff, s.ToonSoftness, s.ToonShadow, s.ToonRim),
-            OutlineColor = new Vector4(s.OutlineColor, 1f),
-            ShaderTweaks2 = new Vector4(s.ToonHighlight, 0f, s.NormalStrength, s.SpecularScale),
-            ToonShadeColor = new Vector4(s.ToonShadeColor, 1f),
             PostParams = new Vector4(s.BloomIntensity, s.BloomThreshold, s.Vignette, s.ChromaticAberration),
             PostParams2 = new Vector4(s.Grain, s.Sharpen,
                 1f / MathF.Max(_width, 1), 1f / MathF.Max(_height, 1)),
-            ToonTweaks2 = new Vector4(s.ToonRimPower, s.ToonRimLightingMix, s.ToonHighlightSize, s.ToonHighlightSharpness),
-            ToonRimColor = new Vector4(s.ToonRimColor, 1f),
-            ToonHighlightColor = new Vector4(s.ToonHighlightColor, 1f),
-            ToonTweaks3 = new Vector4(s.ToonLightMix, s.EmissiveBoost, 0f, 0f),
             WireColor = new Vector4(s.WireColor, Math.Clamp(s.WireOpacity, 0f, 1f)),
             BackgroundImageParams = Vector4.Zero,
-            AnimeToggles = new Vector4(s.ShadowEdge ? 1f : 0f, s.ThreeShade ? 1f : 0f, s.SoftGradient ? 1f : 0f, s.Halftone ? 1f : 0f),
-            AnimeToggles2 = new Vector4(1f, s.MatCapEnabled ? 1f : 0f, s.MatCapRotationDeg / 360f, s.SoftLight ? 1f : 0f),
-            AnimeToggles3 = new Vector4(s.FaceMode ? 1f : 0f, s.Indicator ? 1f : 0f, s.GetHit ? 1f : 0f, s.Upgrade ? 1f : 0f),
-            AnimeParams1 = new Vector4(Math.Clamp(s.AnimeShadowSoftness, 0f, 1f), Math.Max(s.AnimeTextureBrightness, 0f), s.AnimeReceiveShadow ? 1f : 0f, Math.Clamp(s.AnimeAlphaValue, 0f, 1f)),
-            AnimeParams2 = new Vector4(s.SecondShadeThreshold, Math.Max(s.SecondShadeSmooth, 1e-3f), s.SoftGradientIntensity, s.SoftGradientRange),
-            AnimeParams3 = new Vector4(Math.Max(s.MetalIntensity, 0f), Math.Max(s.HairHighlightValue, 0f), s.SoftLightHighlight, s.AnimeRimUseLightColor ? 1f : 0f),
-            AnimeParams4 = new Vector4(Math.Max(s.MatCapIntensity, 0f), s.MatCapHue, Math.Clamp(s.MatCapShadowFade, 0f, 1f), s.MatCapMultiply ? 1f : 0f),
-            AnimeParams5 = new Vector4(Math.Max(s.PatternDensity, 1f), s.PatternAngle, Math.Clamp(s.PatternStrength, 0f, 1f), Math.Clamp(s.PatternSoftness, 0f, 1f)),
-            AnimeParams6 = new Vector4(s.PatternType, s.PatternApply, s.PatternSource, s.PatternSpace),
-            AnimeParams7 = new Vector4(Math.Max(s.PatternMinPx, 0.1f), Math.Max(s.PatternScreenCells, 1f), Math.Max(s.PatternRefDistance, 0.01f), s.PatternDistanceScale),
-            AnimeParams8 = new Vector4(s.PatternRangeStart, s.PatternRangeEnd, Math.Clamp(s.DissolveValue, 0f, 1f), s.StartDissolve),
-            AnimeParams9 = new Vector4(s.EndDissolve, Math.Max(s.DissolveGlowSize, 0f), Math.Max(s.FaceShadowUVScale, 0f), s.FlipUvFace ? 1f : 0f),
-            AnimeParams10 = new Vector4(s.FaceShadowUVOffsetX, s.FaceShadowUVOffsetY, Math.Clamp(s.IndicatorStrength, 0f, 1f), Math.Max(s.IndicatorFresnelPower, 0.1f)),
-            AnimeParams11 = new Vector4(Math.Clamp(s.GetHitStrength, 0f, 1f), Math.Max(s.GetHitFresnelPower, 0.1f), Math.Clamp(s.UpgradeActive, 0f, 1f), Math.Max(s.UpgradeIntensity, 0f)),
-            AnimeParams12 = new Vector4(s.UpgradeMinBrightness, Math.Clamp(s.ShadowEdgeIntensity, 0f, 1f), Math.Clamp(s.ShadowEdgeWidth, 0f, 1f), Math.Max(s.AnimeEmissiveIntensity, 0f)),
-            AnimeShadowEdgeColor = new Vector4(s.ShadowEdgeColor, 1f),
-            AnimeSecondShadeColor = new Vector4(s.SecondShadeColor, 1f),
-            AnimeSoftGradientColor = new Vector4(s.SoftGradientColor, 1f),
-            AnimeHairColor = new Vector4(s.HairColor, 1f),
-            AnimeEmissiveColor = new Vector4(s.AnimeEmissiveColor, 1f),
-            AnimeMatCapColor = new Vector4(s.MatCapColor, 1f),
-            AnimeDissolveColor = new Vector4(s.DissolveColor, 1f),
-            AnimePatternColor = new Vector4(s.PatternColor, 1f),
-            AnimeIndicatorColor = new Vector4(s.IndicatorColor, 1f),
-            AnimeGetHitColor = new Vector4(s.GetHitColor, 1f),
-            AnimeUpgradeColor = new Vector4(s.UpgradeColor, 1f),
-            PostParams3 = new Vector4(s.LensFlareIntensity, s.LensFlareThreshold, s.LensFlareSize, 1f),
-            PbrParams = new Vector4(
-                s.ParallaxEnabled ? 1f : 0f, s.ParallaxDepth,
-                Math.Max(s.ParallaxMinLayers, 1f), Math.Max(s.ParallaxMaxLayers, 1f))
+            OnionParams = new Vector4(s.OnionSkinSilhouette ? 1f : 0f, 0f, 0f, 0f)
         };
     }
 
@@ -3154,6 +3543,80 @@ public sealed class Renderer : IDisposable
         }
     }
 
+    /// <summary>Renders the current view into an RGBA byte buffer at the requested size. Works on windowed renderers.</summary>
+    public bool RenderToMemory(int width, int height, byte[] destination, int destinationStride)
+    {
+        if (_disposed || _scene == null || width < 1 || height < 1) return false;
+        if (!ReferenceEquals(_loadedEnvironment, _settings.Environment)) UpdateEnvironmentResources();
+        int rowBytes = width * 4;
+        if (destination.Length < destinationStride * height || destinationStride < rowBytes)
+            throw new ArgumentException("Destination buffer is too small.", nameof(destination));
+        uint w = (uint)width, h = (uint)height;
+        var color = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _colorFormat, TextureUsage.RenderTarget | TextureUsage.Sampled));
+        var depth = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _depthFormat, TextureUsage.DepthStencil));
+        var fb = _factory.CreateFramebuffer(new FramebufferDescription(depth, color));
+        var staging = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _colorFormat, TextureUsage.Staging));
+        try
+        {
+            uint prevW = _width, prevH = _height;
+            try
+            {
+                _width = w; _height = h;
+                _camera.Update(w / (float)h);
+                RenderScene(fb, w, h);
+            }
+            finally
+            {
+                _width = prevW; _height = prevH;
+                _camera.Update(_width / (float)Math.Max(1u, _height));
+            }
+
+            _cl.Begin();
+            _cl.CopyTexture(color, staging);
+            _cl.End();
+            _device.SubmitCommands(_cl);
+            _device.WaitForIdle();
+
+            var mapped = _device.Map(staging, MapMode.Read);
+            try
+            {
+                bool bgra = _colorFormat == PixelFormat.B8_G8_R8_A8_UNorm;
+                unsafe
+                {
+                    byte* srcBase = (byte*)mapped.Data;
+                    for (int y = 0; y < height; y++)
+                    {
+                        byte* row = srcBase + (uint)y * mapped.RowPitch;
+                        int dst = y * destinationStride;
+                        if (bgra)
+                        {
+                            for (int x = 0; x < width; x++)
+                            {
+                                destination[dst + x * 4 + 0] = row[x * 4 + 2];
+                                destination[dst + x * 4 + 1] = row[x * 4 + 1];
+                                destination[dst + x * 4 + 2] = row[x * 4 + 0];
+                                destination[dst + x * 4 + 3] = row[x * 4 + 3];
+                            }
+                        }
+                        else
+                        {
+                            Marshal.Copy((IntPtr)row, destination, dst, rowBytes);
+                        }
+                    }
+                }
+            }
+            finally { _device.Unmap(staging); }
+            return true;
+        }
+        finally
+        {
+            staging.Dispose();
+            fb.Dispose();
+            depth.Dispose();
+            color.Dispose();
+        }
+    }
+
     // ------------------------------------------------------------------ Disposal
 
     public void Dispose()
@@ -3190,23 +3653,28 @@ public sealed class Renderer : IDisposable
             _whiteTexture.Dispose();
             _flatNormalTexture.Dispose();
             _shadowView.Dispose();
+            _defaultMatCapView.Dispose();
+            _defaultMatCapTexture.Dispose();
             _shadowFramebuffer.Dispose();
             _shadowTexture.Dispose();
-            _pbrOpaqueSingle.Dispose();
-            _pbrOpaqueDouble.Dispose();
-            _pbrBlendSingle.Dispose();
-            _pbrBlendDouble.Dispose();
+            foreach (var pipeline in _opaqueSingle) pipeline.Dispose();
+            foreach (var pipeline in _opaqueDouble) pipeline.Dispose();
+            foreach (var pipeline in _blendSingle) pipeline.Dispose();
+            foreach (var pipeline in _blendDouble) pipeline.Dispose();
             _wirePipeline.Dispose();
             _wireLinePipeline.Dispose();
             _emissivePipeline.Dispose();
             _faceOrientationPipeline.Dispose();
             _outlinePipeline.Dispose();
             _onionPipeline.Dispose();
+            _onionXrayPipeline.Dispose();
             _shadowPipeline.Dispose();
             _backgroundPipeline.Dispose();
             _gridPipeline.Dispose();
             _overlayLinePipeline.Dispose();
             _overlayTriPipeline.Dispose();
+            _gizmoLinePipeline.Dispose();
+            _gizmoTriPipeline.Dispose();
             _postPipeline.Dispose();
             _postSet?.Dispose();
             _postLayout.Dispose();

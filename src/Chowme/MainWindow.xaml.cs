@@ -41,6 +41,18 @@ public partial class MainWindow : Window
 
     private int _activeSlot;
     private bool _compareMode;
+    private string _compareViewMode = "side";
+    private double _curtainFraction = 0.5;
+    private Popup? _curtainPopup;
+    private Border? _curtainHandle;
+    private bool _updatingCurtainSlider;
+    private WriteableBitmap? _compareDiffBitmap;
+    private byte[]? _diffPixelsA, _diffPixelsB, _diffOut;
+    private int _diffW, _diffH;
+    private long _lastDiffTicks;
+    private readonly FileSystemWatcher?[] _modelWatchers = new FileSystemWatcher?[2];
+    private readonly bool[] _suppressWatcher = new bool[2];
+    private readonly bool[] _reloadingSlot = new bool[2];
     private bool _presentation;
     private WindowState _prePresentationState = WindowState.Normal;
     private double _preLeft, _preTop, _preWidth, _preHeight;
@@ -238,6 +250,7 @@ public partial class MainWindow : Window
 
         BuildSwatches();
         ApplyInterfaceBackground();
+        StageGrid.SizeChanged += (_, _) => UpdateCurtainLayout();
 
         Loc.LanguageChanged += OnLanguageChanged;
         StateChanged += (_, _) => UpdateMaxGlyph();
@@ -392,6 +405,17 @@ public partial class MainWindow : Window
         ToolTipService.SetToolTip(FaceOrientationToggle, Loc.T("tb.face.tip"));
         ExportCompareText.Text = Loc.T("tb.exportab");
         ToolTipService.SetToolTip(ExportCompareButton, Loc.T("tb.exportab.tip"));
+        CompareSideText.Text = Loc.T("compare.side");
+        CompareCurtainText.Text = Loc.T("compare.curtain");
+        CompareDiffText.Text = Loc.T("compare.diff");
+        SetTip(CompareSideButton, "compare.side.tip");
+        SetTip(CompareCurtainButton, "compare.curtain.tip");
+        SetTip(CompareDiffButton, "compare.diff.tip");
+        OnionReferenceText.Text = Loc.T("insp.model.anim.onion.reference");
+        OnionPinText.Text = Loc.T("insp.model.anim.onion.pin");
+        OnionSilhouetteText.Text = Loc.T("insp.model.anim.onion.silhouette");
+        SetTip(OnionPinButton, "insp.model.anim.onion.pin.tip");
+        SetTip(OnionSilhouetteCheck, "insp.model.anim.onion.silhouette.tip");
         ScreenshotText.Text = Loc.T("tb.screenshot");
         PresentText.Text = Loc.T("tb.present");
         StatsButtonText.Text = Loc.T("tb.stats");
@@ -421,6 +445,7 @@ public partial class MainWindow : Window
         OnionUnitSecondsText.Text = Loc.T("settings.onion.unit.seconds");
         OnionSpacingFramesLabel.Text = Loc.T("settings.onion.offset");
         OnionSpacingSecondsLabel.Text = Loc.T("settings.onion.offsetSeconds");
+        OnionSpacingDistanceLabel.Text = Loc.T("settings.onion.offsetDistance");
         UpdateMeasureUnitUi();
         UpdateSyncCameraUi();
 
@@ -706,6 +731,225 @@ public partial class MainWindow : Window
         }
         if (ExportCompareButton != null)
             ExportCompareButton.Visibility = _compareMode && _scenes[0] != null && _scenes[1] != null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCompareViewUi();
+    }
+
+    private bool CompareDiffActive => _compareMode && _compareViewMode == "diff" && _scenes[0] != null && _scenes[1] != null;
+    private bool CompareCurtainActive => _compareMode && _compareViewMode == "curtain" && _scenes[0] != null && _scenes[1] != null;
+    private double _diffPercent;
+
+    private void UpdateCompareViewUi()
+    {
+        if (CompareViewTools == null) return;
+        CompareViewTools.Visibility = _compareMode ? Visibility.Visible : Visibility.Collapsed;
+        CompareSideButton.IsChecked = _compareViewMode == "side";
+        CompareCurtainButton.IsChecked = _compareViewMode == "curtain";
+        CompareDiffButton.IsChecked = _compareViewMode == "diff";
+        bool diff = CompareDiffActive;
+        bool curtain = CompareCurtainActive;
+        CompareCurtainSlider.Visibility = curtain ? Visibility.Visible : Visibility.Collapsed;
+        _updatingCurtainSlider = true;
+        try { CompareCurtainSlider.Value = Math.Clamp(_curtainFraction, 0, 1); } finally { _updatingCurtainSlider = false; }
+        CompareDiffPanel.Visibility = diff ? Visibility.Visible : Visibility.Collapsed;
+        PanelA.Visibility = diff ? Visibility.Collapsed : Visibility.Visible;
+        if (diff)
+        {
+            PanelB.Visibility = Visibility.Collapsed;
+            ColB.Width = new GridLength(0);
+            CloseCurtainPopup();
+            if (_uiTimer != null && !_uiTimer.IsEnabled) { _lastDiffTicks = 0; _uiTimer.Start(); }
+            _lastDiffTicks = 0;
+        }
+        else
+        {
+            _compareDiffBitmap = null;
+            if (CompareDiffImage != null) CompareDiffImage.Source = null;
+            PanelB.Visibility = _compareMode ? Visibility.Visible : Visibility.Collapsed;
+            ColB.Width = _compareMode && !curtain ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            ApplyCurtainLayout(curtain);
+            UpdateUiTimerState();
+        }
+        if (CompareDiffInfo != null)
+            CompareDiffInfo.Text = Loc.T("compare.diff.wait");
+        UpdateCompareDiffInfo();
+    }
+
+    private void UpdateCompareDiffInfo()
+    {
+        if (CompareDiffInfo == null) return;
+        if (CompareDiffActive && _diffPercent > 0)
+            CompareDiffInfo.Text = Loc.F("compare.diff.info", _diffPercent);
+    }
+
+    private void ApplyCurtainLayout(bool curtain)
+    {
+        if (PanelB == null) return;
+        if (curtain)
+        {
+            Grid.SetColumn(PanelB, 0);
+            Grid.SetColumnSpan(PanelB, 2);
+            PanelB.HorizontalAlignment = HorizontalAlignment.Left;
+            PanelB.VerticalAlignment = VerticalAlignment.Stretch;
+            HeaderRowB.Height = new GridLength(0);
+            HeaderB.Visibility = Visibility.Collapsed;
+            PanelB.ClipToBounds = true;
+            Panel.SetZIndex(PanelB, 10);
+            UpdateCurtainLayout();
+        }
+        else
+        {
+            Grid.SetColumn(PanelB, 1);
+            Grid.SetColumnSpan(PanelB, 1);
+            PanelB.HorizontalAlignment = HorizontalAlignment.Stretch;
+            PanelB.VerticalAlignment = VerticalAlignment.Stretch;
+            HeaderRowB.Height = new GridLength(30);
+            HeaderB.Visibility = Visibility.Visible;
+            PanelB.Width = double.NaN;
+            PanelB.Clip = null;
+            PanelB.ClipToBounds = false;
+            Panel.SetZIndex(PanelB, 0);
+            CloseCurtainPopup();
+        }
+    }
+
+    private void UpdateCurtainLayout()
+    {
+        if (!CompareCurtainActive || PanelB == null || StageGrid == null) return;
+        double w = Math.Max(1, StageGrid.ActualWidth);
+        double h = Math.Max(1, StageGrid.ActualHeight);
+        PanelB.Width = w;
+        double cut = Math.Clamp(_curtainFraction, 0, 1) * w;
+        PanelB.Clip = new RectangleGeometry(new Rect(0, 0, cut, h));
+        EnsureCurtainPopup();
+        if (_curtainPopup != null && _curtainHandle != null)
+        {
+            _curtainPopup.HorizontalOffset = cut - _curtainHandle.Width / 2;
+            _curtainPopup.VerticalOffset = 30;
+            _curtainHandle.Height = Math.Max(1, h - 30);
+            _curtainPopup.IsOpen = true;
+        }
+    }
+
+    private void EnsureCurtainPopup()
+    {
+        if (_curtainPopup != null) return;
+        var accent = TryFindResource("AccentBrush") as Brush ?? Brushes.White;
+        var line = new Border { Width = 2, Background = accent, HorizontalAlignment = HorizontalAlignment.Center };
+        var grip = new Border { Width = 10, Height = 44, CornerRadius = new CornerRadius(5), Background = accent, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var grid = new Grid();
+        grid.Children.Add(line);
+        grid.Children.Add(grip);
+        _curtainHandle = new Border
+        {
+            Width = 16, Background = Brushes.Transparent, Cursor = Cursors.SizeWE, Child = grid,
+            ToolTip = Loc.T("compare.curtain.handle.tip")
+        };
+        _curtainHandle.MouseLeftButtonDown += (_, e) => { _curtainHandle.CaptureMouse(); e.Handled = true; };
+        _curtainHandle.MouseMove += (_, e) =>
+        {
+            if (e.LeftButton != MouseButtonState.Pressed) return;
+            Point p = e.GetPosition(StageGrid);
+            SetCurtainFraction(p.X / Math.Max(1, StageGrid.ActualWidth));
+        };
+        _curtainHandle.MouseLeftButtonUp += (_, e) => { _curtainHandle.ReleaseMouseCapture(); e.Handled = true; };
+        _curtainPopup = new Popup
+        {
+            PlacementTarget = StageGrid, Placement = PlacementMode.Relative, StaysOpen = true,
+            AllowsTransparency = true, Child = _curtainHandle, IsHitTestVisible = true
+        };
+    }
+
+    private void CloseCurtainPopup()
+    {
+        if (_curtainPopup != null) _curtainPopup.IsOpen = false;
+    }
+
+    private void SetCurtainFraction(double value)
+    {
+        _curtainFraction = Math.Clamp(value, 0.0, 1.0);
+        bool prev = _updatingCurtainSlider;
+        _updatingCurtainSlider = true;
+        try { if (CompareCurtainSlider != null) CompareCurtainSlider.Value = _curtainFraction; } finally { _updatingCurtainSlider = prev; }
+        UpdateCurtainLayout();
+    }
+
+    private void OnCompareViewModeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string mode } && mode is "side" or "curtain" or "diff")
+        {
+            _compareViewMode = mode;
+            _lastDiffTicks = 0;
+            UpdateCompareViewUi();
+            MarkDirtyAll();
+            ViewportHost.LogDiag($"compare-view={mode}");
+        }
+    }
+
+    private void OnCompareCurtainSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingCurtainSlider || CompareCurtainSlider == null || StageGrid == null) return;
+        SetCurtainFraction(e.NewValue);
+    }
+
+    private void UpdateCompareDiff()
+    {
+        if (!CompareDiffActive || CompareDiffPanel == null || CompareDiffImage == null) return;
+        if (!_viewportA.HasScene || !_viewportB.HasScene) return;
+        double pw = CompareDiffPanel.ActualWidth > 8 ? CompareDiffPanel.ActualWidth : 640;
+        double ph = CompareDiffPanel.ActualHeight > 8 ? CompareDiffPanel.ActualHeight : 360;
+        double scale = Math.Min(1.0, 480.0 / Math.Max(1, Math.Max(pw, ph)));
+        int w = Math.Max(64, (int)Math.Round(pw * scale));
+        int h = Math.Max(36, (int)Math.Round(ph * scale));
+        if (_compareDiffBitmap == null || _diffW != w || _diffH != h)
+        {
+            _diffW = w; _diffH = h;
+            _diffPixelsA = new byte[w * h * 4];
+            _diffPixelsB = new byte[w * h * 4];
+            _diffOut = new byte[w * h * 4];
+            _compareDiffBitmap = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+            CompareDiffImage.Source = _compareDiffBitmap;
+        }
+        if (_syncCamera && _viewportA.HasScene && _viewportB.HasScene && !_syncingCamera)
+        {
+            _syncingCamera = true;
+            try { _viewportB.SyncCameraFrom(_viewportA); } finally { _syncingCamera = false; }
+        }
+        bool okA = _viewportA.RenderToMemory(w, h, _diffPixelsA!, w * 4);
+        bool okB = _viewportB.RenderToMemory(w, h, _diffPixelsB!, w * 4);
+        if (!okA || !okB) return;
+        var a = _diffPixelsA!; var b = _diffPixelsB!; var o = _diffOut!;
+        int changed = 0;
+        for (int i = 0; i < o.Length; i += 4)
+        {
+            int dr = Math.Abs(a[i] - b[i]);
+            int dg = Math.Abs(a[i + 1] - b[i + 1]);
+            int db = Math.Abs(a[i + 2] - b[i + 2]);
+            int d = dr + dg + db;
+            if (d > 30) changed++;
+            byte r, g, bl;
+            if (d < 18) { r = g = bl = 12; }
+            else
+            {
+                double t = Math.Min(1.0, d / 240.0);
+                r = (byte)Math.Clamp(60 + t * 195, 0, 255);
+                g = (byte)Math.Clamp(t * t * 220, 0, 255);
+                bl = (byte)Math.Clamp(40 + t * 40, 0, 255);
+            }
+            o[i] = bl; o[i + 1] = g; o[i + 2] = r; o[i + 3] = 255;
+        }
+        _diffPercent = changed * 100.0 / (w * h);
+        _compareDiffBitmap!.Lock();
+        try
+        {
+            var fb = _compareDiffBitmap.BackBuffer;
+            int backStride = _compareDiffBitmap.BackBufferStride;
+            for (int y = 0; y < h; y++)
+                Marshal.Copy(o, y * w * 4, IntPtr.Add(fb, y * backStride), w * 4);
+            _compareDiffBitmap.AddDirtyRect(new Int32Rect(0, 0, w, h));
+        }
+        finally { _compareDiffBitmap.Unlock(); }
+        CompareDiffImage.InvalidateVisual();
+        CompareDiffInfo.Text = Loc.F("compare.diff.info", _diffPercent);
     }
 
     private static bool ProfileShadows(AppSettings s) => s.QualityProfile switch { "fast" => false, "custom" => s.CustomShadows, _ => true };
@@ -991,11 +1235,14 @@ public partial class MainWindow : Window
         {
             ModelPresetStore.Save(_scenes[slot]);
             OnionProfileStore.Save(_scenes[slot], SnapshotOnionSettings());
+            MatCapProfileStore.Save(_scenes[slot], MatCapProfile.Capture(_sceneSettings));
         }
         _scenes[slot] = scene;
         _scenePaths[slot] = path;
         _error[slot] = null;
         bool presetLoaded = ModelPresetStore.Load(scene);
+        // Per-object shader overrides saved in the preset must follow the current global shading mode.
+        scene.SetGlobalShadingMode(_sceneSettings.ShadingMode);
         var onionProfile = OnionProfileStore.Load(scene);
         if (onionProfile != null)
         {
@@ -1003,6 +1250,9 @@ public partial class MainWindow : Window
             ApplyOnionSettings();
             if (OnionSkinCheck != null) OnionSkinCheck.IsChecked = _settings.OnionSkinEnabled;
         }
+        var matCapProfile = MatCapProfileStore.Load(scene);
+        if (matCapProfile != null) matCapProfile.ApplyTo(_sceneSettings);
+        StartModelWatcher(slot, path);
 
         var vp = slot == 0 ? _viewportA : _viewportB;
         vp.SetScene(scene);
@@ -1021,6 +1271,7 @@ public partial class MainWindow : Window
         vp.SelectAnimation(first);
 
         if (!_compareMode) _activeSlot = 0;
+        _suppressWatcher[slot] = false;
 
         _settings.AddRecent(path);
         string? dir = Path.GetDirectoryName(path);
@@ -1543,6 +1794,7 @@ public partial class MainWindow : Window
     private void ExitCompareMode()
     {
         _compareMode = false;
+        StopModelWatcher(1);
         _scenes[1] = null;
         _scenePaths[1] = null;
         _error[1] = null;
@@ -1566,6 +1818,7 @@ public partial class MainWindow : Window
     private void OnCloseAClick(object sender, RoutedEventArgs e)
     {
         if (!_compareMode) return;
+        StopModelWatcher(0);
         _scenes[0] = null;
         _scenePaths[0] = null;
         _error[0] = null;
@@ -2525,6 +2778,45 @@ public partial class MainWindow : Window
                     AddShaderCheck("faceflip", "fx.shaders.face.flip", s.FlipUvFace, v => s.FlipUvFace = v);
                 }
 
+                AddShaderSection("fx.shaders.section.halftone", true);
+                AddShaderCheck("halftone", "fx.shaders.halftone.enabled", s.Halftone, v => s.Halftone = v, true);
+                if (s.Halftone)
+                {
+                    AddShaderSegment("halftonetype", "fx.shaders.halftone.type", new[]
+                    {
+                        ("0", "fx.shaders.halftone.type.dots"),
+                        ("1", "fx.shaders.halftone.type.lines"),
+                        ("2", "fx.shaders.halftone.type.cross")
+                    }, () => s.PatternType.ToString(), v => s.PatternType = int.Parse(v));
+                    AddShaderSegment("halftoneapply", "fx.shaders.halftone.apply", new[]
+                    {
+                        ("0", "fx.shaders.halftone.apply.shadow"),
+                        ("1", "fx.shaders.halftone.apply.second"),
+                        ("2", "fx.shaders.halftone.apply.all")
+                    }, () => s.PatternApply.ToString(), v => s.PatternApply = int.Parse(v));
+                    AddShaderSegment("halftonesource", "fx.shaders.halftone.source", new[]
+                    {
+                        ("0", "fx.shaders.halftone.source.math"),
+                        ("1", "fx.shaders.halftone.source.texture")
+                    }, () => s.PatternSource.ToString(), v => s.PatternSource = int.Parse(v));
+                    AddShaderSegment("halftonespace", "fx.shaders.halftone.space", new[]
+                    {
+                        ("0", "fx.shaders.halftone.space.surface"),
+                        ("1", "fx.shaders.halftone.space.screen")
+                    }, () => s.PatternSpace.ToString(), v => s.PatternSpace = int.Parse(v));
+                    AddShaderSlider("halftonedensity", "fx.shaders.halftone.density", 4, 200, s.PatternDensity, "0", v => s.PatternDensity = (float)v);
+                    AddShaderSlider("halftoneminpx", "fx.shaders.halftone.minpx", 0.5, 16, s.PatternMinPx, "0.0", v => s.PatternMinPx = (float)v);
+                    AddShaderSlider("halftonescreencells", "fx.shaders.halftone.screencells", 4, 160, s.PatternScreenCells, "0", v => s.PatternScreenCells = (float)v);
+                    AddShaderSlider("halftonerefdistance", "fx.shaders.halftone.refdistance", 0.5, 10, s.PatternRefDistance, "0.0", v => s.PatternRefDistance = (float)v);
+                    AddShaderSlider("halftonedistancescale", "fx.shaders.halftone.distancescale", 0, 1, s.PatternDistanceScale, "0.00", v => s.PatternDistanceScale = (float)v);
+                    AddShaderSlider("halftoneangle", "fx.shaders.halftone.angle", 0, 180, s.PatternAngle, "0", v => s.PatternAngle = (float)v);
+                    AddShaderSlider("halftonerange", "fx.shaders.halftone.range", 0, 1, s.PatternRangeStart, "0.00", v => s.PatternRangeStart = (float)v);
+                    AddShaderSlider("halftonerangeend", "fx.shaders.halftone.rangeend", 0, 1, s.PatternRangeEnd, "0.00", v => s.PatternRangeEnd = (float)v);
+                    AddShaderSlider("halftonesoftness", "fx.shaders.halftone.softness", 0, 0.5, s.PatternSoftness, "0.00", v => s.PatternSoftness = (float)v);
+                    AddShaderSlider("halftonestrength", "fx.shaders.halftone.strength", 0, 1, s.PatternStrength, "0.00", v => s.PatternStrength = (float)v);
+                    AddShaderColorRow("halftonecolor", "fx.shaders.halftone.color", OutlinePalette, () => s.PatternColor, v => s.PatternColor = v);
+                }
+
             }
         }
 
@@ -2534,6 +2826,30 @@ public partial class MainWindow : Window
             AddShaderCheck("matcap", "fx.shaders.matcap.enabled", s.MatCapEnabled, v => s.MatCapEnabled = v, true);
             if (s.MatCapEnabled)
             {
+                var presetRow = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 7) };
+                foreach (string pid in new[] { "neutral", "warm", "metal", "toon" })
+                {
+                    string presetId = pid;
+                    var presetButton = new ToggleButton
+                    {
+                        Content = new TextBlock { Text = Loc.T("fx.shaders.matcap.preset." + presetId), FontSize = 11 },
+                        Style = (Style)FindResource("SegmentToggle"),
+                        IsChecked = s.MatCapPreset == presetId,
+                        Padding = new Thickness(3, 4, 3, 4),
+                        Margin = new Thickness(0, 0, 3, 0),
+                        Tag = presetId
+                    };
+                    presetButton.Click += (_, _) =>
+                    {
+                        s.MatCapPreset = presetId;
+                        foreach (var child in presetRow.Children)
+                            if (child is ToggleButton tb) tb.IsChecked = (string)tb.Tag == presetId;
+                        MarkDirtyAll();
+                        ViewportHost.LogDiag($"matcap-preset={presetId}");
+                    };
+                    presetRow.Children.Add(presetButton);
+                }
+                ShaderTargetPanel.Children.Add(presetRow);
                 AddShaderSlider("matcapintensity", "fx.shaders.matcap.intensity", 0, 3, s.MatCapIntensity, "0.00", v => s.MatCapIntensity = (float)v);
                 AddShaderSlider("matcaphue", "fx.shaders.matcap.hue", 0, 1, s.MatCapHue, "0.00", v => s.MatCapHue = (float)v);
                 AddShaderSlider("matcaprotation", "fx.shaders.matcap.rotation", 0, 360, s.MatCapRotationDeg, "0", v => s.MatCapRotationDeg = (float)v);
@@ -2694,6 +3010,53 @@ public partial class MainWindow : Window
         ShaderTargetPanel.Children.Add(check);
     }
 
+    private void AddShaderSegment(string id, string labelKey, (string Id, string LabelKey)[] options, Func<string> get, Action<string> apply)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        string tip = Loc.Tip(labelKey);
+        var label = new TextBlock
+        {
+            Text = Loc.T(labelKey),
+            Style = (Style)FindResource("SliderLabel"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 6, 0),
+            ToolTip = tip
+        };
+        grid.Children.Add(label);
+
+        var panel = new UniformGrid { Columns = options.Length };
+        Grid.SetColumn(panel, 1);
+        string current = get();
+        var toggles = new List<(ToggleButton Button, string Id)>();
+        for (int i = 0; i < options.Length; i++)
+        {
+            var opt = options[i];
+            var toggle = new ToggleButton
+            {
+                Content = new TextBlock { Text = Loc.T(opt.LabelKey), FontSize = 11 },
+                Style = (Style)FindResource("SegmentToggle"),
+                Padding = new Thickness(3, 4, 3, 4),
+                IsChecked = current == opt.Id,
+                Margin = new Thickness(i == 0 ? 0 : 3, 0, 0, 0),
+                ToolTip = Loc.Tip(opt.LabelKey)
+            };
+            toggle.Click += (_, _) =>
+            {
+                foreach (var t in toggles) t.Button.IsChecked = t.Id == opt.Id;
+                apply(opt.Id);
+                MarkDirtyAll();
+                ViewportHost.LogDiag($"shader-tweak {id}={opt.Id}");
+            };
+            toggles.Add((toggle, opt.Id));
+            panel.Children.Add(toggle);
+        }
+        grid.Children.Add(panel);
+        ShaderTargetPanel.Children.Add(grid);
+    }
+
     private void OnResetShaderTweaksClick(object sender, RoutedEventArgs e)
     {
         _sceneSettings.ResetShaderTweaks();
@@ -2785,9 +3148,10 @@ public partial class MainWindow : Window
 
         _sceneSettings.Shading = modeIndex == 1 ? "toon" : modeIndex == 2 ? "anime" : "pbr";
         _settings.Shading = _sceneSettings.Shading;
-        scene.NodeShading.Clear();
-        scene.MeshShading.Clear();
+        scene.SetGlobalShadingMode(modeIndex);
         _modelHistory.Observe(scene);
+        _viewportA.RefreshObjectShaders();
+        _viewportB.RefreshObjectShaders();
         _viewportA.InvalidateVisibility();
         _viewportB.InvalidateVisibility();
         MarkDirtyAll();
@@ -3515,8 +3879,13 @@ public partial class MainWindow : Window
         _sceneSettings.OnionSkinOffsetFrames = Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20);
         _sceneSettings.OnionSkinOffsetUnit = _settings.OnionSkinOffsetUnit == "seconds" ? "seconds" : "frames";
         _sceneSettings.OnionSkinOffsetSeconds = (float)Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0);
+        _sceneSettings.OnionSkinOffsetDistance = (float)Math.Clamp(_settings.OnionSkinOffsetDistance, 0.0, 1.5);
         _sceneSettings.OnionSkinHideWhenLooping = _settings.OnionSkinHideWhenLooping;
         _sceneSettings.OnionSkinOnlyWhenPaused = _settings.OnionSkinOnlyWhenPaused;
+        _sceneSettings.OnionSkinReferenceEnabled = _settings.OnionReferenceEnabled;
+        _sceneSettings.OnionSkinReferenceTime = Math.Max(0, _settings.OnionReferenceTime);
+        _sceneSettings.OnionSkinReferenceColor = ParseHexColor(_settings.OnionReferenceColor);
+        _sceneSettings.OnionSkinSilhouette = _settings.OnionSilhouette;
         var scene = CurrentScene;
         if (scene != null) OnionProfileStore.Save(scene, SnapshotOnionSettings());
         UpdateOnionInspectorUi();
@@ -3534,6 +3903,7 @@ public partial class MainWindow : Window
             int frames = Math.Clamp(_settings.OnionSkinFrames, 1, 5);
             int spacing = Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20);
             double seconds = Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0);
+            double distance = Math.Clamp(_settings.OnionSkinOffsetDistance, 0.0, 1.5);
             bool useSeconds = _settings.OnionSkinOffsetUnit == "seconds";
             OnionFramesSlider.Value = frames;
             OnionFramesValue.Text = frames.ToString();
@@ -3541,30 +3911,71 @@ public partial class MainWindow : Window
             OnionSpacingFramesValue.Text = spacing.ToString();
             OnionSpacingSecondsSlider.Value = seconds;
             OnionSpacingSecondsValue.Text = seconds.ToString("0.00", Loc.Culture) + " s";
+            OnionSpacingDistanceSlider.Value = distance;
+            OnionSpacingDistanceValue.Text = distance.ToString("0.00", Loc.Culture);
             OnionUnitFramesButton.IsChecked = !useSeconds;
             OnionUnitSecondsButton.IsChecked = useSeconds;
             OnionSpacingFramesSlider.IsEnabled = !useSeconds;
             OnionSpacingSecondsSlider.IsEnabled = useSeconds;
             OnionSpacingFramesSlider.Opacity = useSeconds ? 0.4 : 1.0;
             OnionSpacingSecondsSlider.Opacity = useSeconds ? 1.0 : 0.4;
+            if (OnionReferenceCheck != null)
+            {
+                OnionReferenceCheck.IsChecked = _settings.OnionReferenceEnabled;
+                OnionSilhouetteCheck.IsChecked = _settings.OnionSilhouette;
+                OnionPinButton.IsEnabled = CurrentScene != null;
+                OnionReferenceCheck.ToolTip = Loc.Tip("insp.model.anim.onion.reference");
+                OnionPinButton.ToolTip = Loc.T("insp.model.anim.onion.pin.tip");
+                OnionSilhouetteCheck.ToolTip = Loc.T("insp.model.anim.onion.silhouette.tip");
+            }
         }
         finally { _updatingOnionInspector = false; }
+    }
+
+    private void OnOnionReferenceClick(object sender, RoutedEventArgs e)
+    {
+        if (_settings == null || OnionReferenceCheck == null || OnionSilhouetteCheck == null) return;
+        _settings.OnionReferenceEnabled = OnionReferenceCheck.IsChecked == true;
+        _settings.OnionSilhouette = OnionSilhouetteCheck.IsChecked == true;
+        ApplyOnionSettings();
+        _settings.Save();
+        MarkDirtyAll();
+    }
+
+    private void OnPinOnionReferenceClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewportA == null) return;
+        var vp = _compareMode ? CurrentViewport : _viewportA;
+        double t = vp.AnimationTime;
+        _settings.OnionReferenceTime = Math.Max(0, t);
+        _settings.OnionReferenceEnabled = true;
+        _settings.OnionSkinEnabled = true;
+        if (OnionSkinCheck != null) OnionSkinCheck.IsChecked = true;
+        ApplyOnionSettings();
+        UpdateOnionInspectorUi();
+        _settings.Save();
+        MarkDirtyAll();
+        ShowToast(Loc.F("toast.onion.pinned", FormatTime(t)));
+        ViewportHost.LogDiag($"onion-reference-pinned t={t:0.000}");
     }
 
     private void OnOnionInspectorSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_updatingOnionInspector || _settings == null || _viewportA == null || _viewportB == null
             || OnionFramesSlider == null || OnionSpacingFramesSlider == null
-            || OnionSpacingSecondsSlider == null || OnionFramesValue == null || OnionSpacingFramesValue == null || OnionSpacingSecondsValue == null) return;
+            || OnionSpacingSecondsSlider == null || OnionSpacingDistanceSlider == null || OnionFramesValue == null || OnionSpacingFramesValue == null || OnionSpacingSecondsValue == null || OnionSpacingDistanceValue == null) return;
         int frames = Math.Clamp((int)Math.Round(OnionFramesSlider.Value), 1, 5);
         int spacing = Math.Clamp((int)Math.Round(OnionSpacingFramesSlider.Value), 1, 20);
         double seconds = Math.Clamp(OnionSpacingSecondsSlider.Value, 0.01, 5.0);
+        double distance = Math.Clamp(OnionSpacingDistanceSlider.Value, 0.0, 1.5);
         _settings.OnionSkinFrames = frames;
         _settings.OnionSkinOffsetFrames = spacing;
         _settings.OnionSkinOffsetSeconds = seconds;
+        _settings.OnionSkinOffsetDistance = distance;
         OnionFramesValue.Text = frames.ToString();
         OnionSpacingFramesValue.Text = spacing.ToString();
         OnionSpacingSecondsValue.Text = seconds.ToString("0.00", Loc.Culture) + " s";
+        OnionSpacingDistanceValue.Text = distance.ToString("0.00", Loc.Culture);
         ApplyOnionSettings();
         MarkDirtyAll();
     }
@@ -3572,7 +3983,11 @@ public partial class MainWindow : Window
     private void OnOnionUnitClick(object sender, RoutedEventArgs e)
     {
         if (_settings == null || _viewportA == null || _viewportB == null || OnionUnitSecondsButton == null) return;
-        _settings.OnionSkinOffsetUnit = OnionUnitSecondsButton.IsChecked == true ? "seconds" : "frames";
+        if (_updatingOnionInspector) return;
+        // Use the clicked button: the two toggle buttons are independent, so reading the other
+        // button's IsChecked after the click gave the wrong unit.
+        _settings.OnionSkinOffsetUnit = ReferenceEquals(sender, OnionUnitSecondsButton) ? "seconds" : "frames";
+        _settings.Save();
         ApplyOnionSettings();
         MarkDirtyAll();
         UpdateOnionInspectorUi();
@@ -3588,8 +4003,13 @@ public partial class MainWindow : Window
         OffsetFrames = Math.Clamp(_settings.OnionSkinOffsetFrames, 1, 20),
         OffsetUnit = _settings.OnionSkinOffsetUnit == "seconds" ? "seconds" : "frames",
         OffsetSeconds = Math.Clamp(_settings.OnionSkinOffsetSeconds, 0.01, 5.0),
+        OffsetDistance = Math.Clamp(_settings.OnionSkinOffsetDistance, 0.0, 1.5),
         OnlyWhenPaused = _settings.OnionSkinOnlyWhenPaused,
-        HideWhenLooping = _settings.OnionSkinHideWhenLooping
+        HideWhenLooping = _settings.OnionSkinHideWhenLooping,
+        ReferenceEnabled = _settings.OnionReferenceEnabled,
+        ReferenceTime = _settings.OnionReferenceTime,
+        ReferenceColor = _settings.OnionReferenceColor,
+        Silhouette = _settings.OnionSilhouette
     };
 
     private void ApplyOnionProfileToSettings(OnionSettingsSnapshot p)
@@ -3602,8 +4022,13 @@ public partial class MainWindow : Window
         _settings.OnionSkinOffsetFrames = Math.Clamp(p.OffsetFrames, 1, 20);
         _settings.OnionSkinOffsetUnit = p.OffsetUnit == "seconds" ? "seconds" : "frames";
         _settings.OnionSkinOffsetSeconds = Math.Clamp(p.OffsetSeconds, 0.01, 5.0);
+        _settings.OnionSkinOffsetDistance = Math.Clamp(p.OffsetDistance, 0.0, 1.5);
         _settings.OnionSkinOnlyWhenPaused = p.OnlyWhenPaused;
         _settings.OnionSkinHideWhenLooping = p.HideWhenLooping;
+        _settings.OnionReferenceEnabled = p.ReferenceEnabled;
+        _settings.OnionReferenceTime = Math.Max(0, p.ReferenceTime);
+        if (!string.IsNullOrWhiteSpace(p.ReferenceColor)) _settings.OnionReferenceColor = p.ReferenceColor;
+        _settings.OnionSilhouette = p.Silhouette;
     }
 
     private void UndoModelEdit()
@@ -3946,17 +4371,27 @@ public partial class MainWindow : Window
     private void UpdateUiTimerState()
     {
         if (_uiTimer == null) return;
-        if (CurrentViewport.IsAnimationPlaying) _uiTimer.Start();
+        if (CompareDiffActive || CurrentViewport.IsAnimationPlaying) _uiTimer.Start();
         else _uiTimer.Stop();
     }
 
     private void OnUiTimerTick(object? sender, EventArgs e)
     {
         var vp = CurrentViewport;
+        bool diffRefresh = CompareDiffActive;
+        if (diffRefresh)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (_lastDiffTicks == 0 || (now - _lastDiffTicks) * 1000.0 / Stopwatch.Frequency >= 250.0)
+            {
+                _lastDiffTicks = now;
+                UpdateCompareDiff();
+            }
+        }
         if (!vp.IsAnimationPlaying)
         {
             UpdatePlaybackUi();
-            _uiTimer.Stop();
+            if (!diffRefresh) _uiTimer.Stop();
             return;
         }
         if (_compareMode && _syncAnim && _settings.SyncAnimCamera && _viewportA.HasScene && _viewportB.HasScene && !_syncingCamera)
@@ -4259,6 +4694,15 @@ public partial class MainWindow : Window
             SyncModelShadingUi();
             RefreshScaleUi(CurrentScene);
             MarkDirtyAll();
+        }, modeIndex =>
+        {
+            var scene = CurrentScene;
+            if (scene == null) return;
+            scene.SetGlobalShadingMode(modeIndex);
+            _modelHistory.Observe(scene);
+            _viewportA.RefreshObjectShaders();
+            _viewportB.RefreshObjectShaders();
+            BuildTree(scene);
         }) { Owner = this };
         window.Closed += (_, _) =>
         {
@@ -4344,6 +4788,7 @@ public partial class MainWindow : Window
         _sceneSettings.FlySmoothing = _settings.FlySmoothing;
         ApplyOnionSettings();
         if (OnionSkinCheck != null) OnionSkinCheck.IsChecked = _settings.OnionSkinEnabled;
+        RefreshModelWatchers();
         UpdatePerformanceOverlay();
         _measureUnit = _settings.MeasureUnit == "ft" ? "ft" : "cm";
         _settings.Save();
@@ -4459,12 +4904,125 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    // ------------------------------------------------------------------ Auto reload of the model file
+
+    private void StartModelWatcher(int slot, string path)
+    {
+        StopModelWatcher(slot);
+        if (!_settings.AutoReloadModels || _uiTestMode || string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            string file = Path.GetFileName(path);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            var watcher = new FileSystemWatcher(dir, file)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime | NotifyFilters.FileName,
+                IncludeSubdirectories = false,
+                EnableRaisingEvents = true
+            };
+            watcher.Changed += (_, _) => QueueModelReload(slot);
+            watcher.Created += (_, _) => QueueModelReload(slot);
+            watcher.Renamed += (_, _) => QueueModelReload(slot);
+            _modelWatchers[slot] = watcher;
+            ViewportHost.LogDiag($"watch-start slot={slot} file={file}");
+        }
+        catch { /* watching is optional */ }
+    }
+
+    private void StopModelWatcher(int slot)
+    {
+        var watcher = _modelWatchers[slot];
+        _modelWatchers[slot] = null;
+        if (watcher == null) return;
+        try { watcher.EnableRaisingEvents = false; watcher.Dispose(); } catch { /* best effort */ }
+    }
+
+    private void RefreshModelWatchers()
+    {
+        for (int slot = 0; slot < 2; slot++)
+        {
+            StopModelWatcher(slot);
+            string? path = _scenePaths[slot];
+            if (_settings.AutoReloadModels && _scenes[slot] != null && !string.IsNullOrWhiteSpace(path))
+                StartModelWatcher(slot, path!);
+        }
+    }
+
+    private void QueueModelReload(int slot)
+    {
+        if (_uiTestMode || _suppressWatcher[slot] || _reloadingSlot[slot]) return;
+        Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            await Task.Delay(400);
+            if (_uiTestMode || _reloadingSlot[slot] || !_settings.AutoReloadModels) return;
+            string? path = _scenePaths[slot];
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+            _reloadingSlot[slot] = true;
+            try { await ReloadModelSlotAsync(slot, path!); }
+            finally { _reloadingSlot[slot] = false; }
+        }));
+    }
+
+    private async Task ReloadModelSlotAsync(int slot, string path)
+    {
+        var vp = slot == 0 ? _viewportA : _viewportB;
+        var cam = vp.GetCameraState();
+        int anim = _selectedAnim[slot];
+        double time = vp.AnimationTime;
+        bool playing = vp.IsAnimationPlaying;
+        try
+        {
+            var scene = await Task.Run(() => ModelLoader.Load(path));
+            if (_scenePaths[slot] == null) return;
+            _suppressWatcher[slot] = true;
+            try { AssignScene(slot, scene, path); }
+            finally { _suppressWatcher[slot] = false; }
+            vp.SetCameraState(cam);
+            if (anim >= 0 && anim < scene.Animations.Count)
+            {
+                _selectedAnim[slot] = anim;
+                vp.SelectAnimation(anim);
+                vp.SetAnimationTime(Math.Max(0, time));
+                if (playing) vp.PlayAnimation(); else vp.PauseAnimation();
+            }
+            vp.MarkDirty();
+            UpdateHeader(slot);
+            RefreshInspector();
+            UpdatePlaybackUi();
+            UpdateUiTimerState();
+            ShowToast(Loc.T("toast.reloaded"));
+            ViewportHost.LogDiag($"auto-reload slot={slot} file={scene.FileName}");
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write($"Auto reload failed '{path}'", ex);
+            ShowToast(Loc.F("toast.reloaded.fail", ex.Message));
+        }
+    }
+
     // ------------------------------------------------------------------ Window lifetime
+
+    /// <summary>Deletes old session files and custom light profiles left by older versions.</summary>
+    private static void ClearLegacyData()
+    {
+        try
+        {
+            string sessionFile = Path.Combine(ChowmePaths.AppDataRoot, "session.json");
+            if (File.Exists(sessionFile)) File.Delete(sessionFile);
+            string lookDir = Path.Combine(ChowmePaths.AppDataRoot, "look-presets");
+            if (Directory.Exists(lookDir)) Directory.Delete(lookDir, true);
+        }
+        catch { /* best effort */ }
+    }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
+        // Sessions and custom light profiles are not kept between runs.
+        ClearLegacyData();
         var args = Environment.GetCommandLineArgs().Skip(1).Where(a => !a.StartsWith("--")).ToArray();
         var files = args.Where(File.Exists).ToArray();
+        bool envHandled = false;
 
         if (files.Length >= 2)
             await EnterCompareWithFilesAsync(files[0], files[1]);
@@ -4473,18 +5031,22 @@ public partial class MainWindow : Window
         else if (args.Length > 0)
             ShowToast(Loc.T("toast.missing"));
 
-        if (!string.IsNullOrEmpty(_settings.EnvironmentPath) && File.Exists(_settings.EnvironmentPath))
+        if (!envHandled && !string.IsNullOrEmpty(_settings.EnvironmentPath) && File.Exists(_settings.EnvironmentPath))
             await LoadEnvironmentAsync(_settings.EnvironmentPath, persist: false);
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         Loc.LanguageChanged -= OnLanguageChanged;
+        ClearLegacyData();
+        for (int slot = 0; slot < 2; slot++) StopModelWatcher(slot);
+        CloseCurtainPopup();
         try { _effectsWindow?.Close(); } catch { /* ignore */ }
         CloseMeshTexturesWindow();
         foreach (var scene in _scenes)
             if (scene != null) ModelPresetStore.Save(scene);
         if (CurrentScene is { } onionScene) OnionProfileStore.Save(onionScene, SnapshotOnionSettings());
+        if (CurrentScene is { } matCapScene) MatCapProfileStore.Save(matCapScene, MatCapProfile.Capture(_sceneSettings));
         CancelFolderDrag();
         _toastTimer.Stop();
         _uiTimer.Stop();

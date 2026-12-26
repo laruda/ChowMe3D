@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Chowme.Rendering\Chowme.Rendering.csproj" />
+    <Compile Include="..\Chowme\Services\Loc.cs" Link="Services\Loc.cs" />
   </ItemGroup>
 
   <ItemGroup>

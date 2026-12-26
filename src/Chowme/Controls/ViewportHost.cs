@@ -987,6 +987,40 @@ public sealed class ViewportHost : HwndHost
         _renderer?.MarkDirty();
     }
 
+    public double AnimationDuration => (_renderer?.SelectedAnimationDurationMs ?? 0) / 1000.0;
+
+    /// <summary>Current camera state for session restore and compare snapshots.</summary>
+    public CameraState GetCameraState()
+    {
+        var c = _renderer?.Camera;
+        if (c == null) return new CameraState();
+        return new CameraState
+        {
+            Target = c.Target, Distance = c.Distance, Yaw = c.Yaw, Pitch = c.Pitch,
+            FieldOfViewDeg = c.FieldOfViewDeg, Orthographic = c.Orthographic,
+            FlyMode = c.FlyMode, FlyPosition = c.FlyPosition
+        };
+    }
+
+    /// <summary>Restores a camera state captured with <see cref="GetCameraState"/>.</summary>
+    public void SetCameraState(CameraState s)
+    {
+        var c = _renderer?.Camera;
+        if (c == null || s == null) return;
+        c.Target = s.Target;
+        c.Distance = MathF.Max(s.Distance, 1e-4f);
+        c.SetAngles(s.Yaw, s.Pitch);
+        c.FieldOfViewDeg = Math.Clamp(s.FieldOfViewDeg, 14f, 80f);
+        c.Orthographic = s.Orthographic;
+        if (c.FlyMode != s.FlyMode) c.SetFlyMode(s.FlyMode);
+        if (s.FlyMode) c.CopyFlyState(s.FlyPosition, s.Target);
+        _renderer!.MarkDirty();
+    }
+
+    /// <summary>Renders this viewport into an RGBA memory buffer at a custom size (used by difference view).</summary>
+    public bool RenderToMemory(int width, int height, byte[] destination, int stride)
+        => _renderer?.RenderToMemory(width, height, destination, stride) ?? false;
+
     private static float WrapDegrees(float deg)
     {
         while (deg > 180f) deg -= 360f;

@@ -305,7 +305,7 @@
           <h3><span class="idx">02</span><span data-i18n="feat.b.title">Look and render</span></h3>
           <ul>
             <li data-i18n="feat.b.1"><strong>PBR, Toon and Anime</strong> shading with outlines, plus VRM MToon support and double-sided rendering for flipped normals.</li>
-            <li data-i18n="feat.b.2"><strong>Shader tweaks:</strong> toon cutoff, softness, shadow multiplier, rim light, highlight band, outline width, shade tint and emissive boost.</li>
+            <li data-i18n="feat.b.2"><strong>Shader tweaks (Model tab):</strong> group controls for Common, Toon/Anime, Anime details, Halftone, Face shadow, MatCap and PBR, with one-click reset.</li>
             <li data-i18n="feat.b.3"><strong>Lighting presets</strong> (Studio, Sunset, Ocean, Night; Unity, Unreal, Godot looks) and editable key, fill and rim lights.</li>
             <li data-i18n="feat.b.4"><strong>HDR / EXR environments</strong>, ACES / Reinhard / Khronos Neutral / AgX tone mapping, bloom, vignette, chromatic aberration, grain and sharpening.</li>
           </ul>
@@ -335,16 +335,16 @@
   <section id="details">
     <div class="wrap">
       <p class="kicker" data-i18n="det.kicker">Under the hood</p>
-      <h2 data-i18n="det.title">Native Windows, no wrappers.</h2>
+      <h2 data-i18n="det.title">Native app, no wrappers.</h2>
       <table>
         <tbody>
-          <tr><th data-i18n="det.t1">Application</th><td data-i18n="det.d1"><strong>C# / .NET 10 / WPF</strong> on Windows x64</td></tr>
-          <tr><th data-i18n="det.t2">Graphics</th><td data-i18n="det.d2"><strong>Direct3D 11</strong> through Veldrid 4.9, created directly on the native viewport window</td></tr>
+          <tr><th data-i18n="det.t1">Application</th><td data-i18n="det.d1"><strong>C# / .NET 10 / WPF</strong> on Windows x64; <strong>Avalonia 11.3</strong> on Linux x64</td></tr>
+          <tr><th data-i18n="det.t2">Graphics</th><td data-i18n="det.d2"><strong>Direct3D 11</strong> (default) or <strong>Vulkan</strong> through Veldrid 4.9 on Windows; Vulkan on Linux</td></tr>
           <tr><th data-i18n="det.t3">Shaders</th><td data-i18n="det.d3">Custom <strong>HLSL</strong> compiled at runtime: PBR metallic-roughness, toon/anime with outlines, shadow maps, HDR lighting, post-processing and overlays</td></tr>
           <tr><th data-i18n="det.t4">Loaders</th><td data-i18n="det.d4">AssimpNetter 6.0.6 plus custom loaders for <strong>VRM, PMX, VRML, OpenUSD</strong> and glTF content</td></tr>
-          <tr><th data-i18n="det.t5">Install</th><td data-i18n="det.d5">Self-contained publish + Inno Setup. Per-user, <strong>no administrator rights</strong>, no runtime to install</td></tr>
-          <tr><th data-i18n="det.t6">Minimum</th><td data-i18n="det.d6">Windows 10 1809+ or 11 x64, dual-core CPU, 4 GB RAM, DX11 Shader Model 5.0 GPU, ~200 MB free</td></tr>
-          <tr><th data-i18n="det.t7">Note</th><td data-i18n="det.d7">No native Linux or macOS build yet. It is an ambition for later, not a 1.0.0 feature.</td></tr>
+          <tr><th data-i18n="det.t5">Install</th><td data-i18n="det.d5">Self-contained publish + Inno Setup on Windows (per-user, <strong>no administrator rights</strong>); Linux x64 folder + per-user install script</td></tr>
+          <tr><th data-i18n="det.t6">Minimum</th><td data-i18n="det.d6">Windows 10 1809+ or 11 x64, or Linux x64 with Vulkan; dual-core CPU, 4 GB RAM, ~200 MB free</td></tr>
+          <tr><th data-i18n="det.t7">Note</th><td data-i18n="det.d7">Windows 10/11 x64 and Linux x64 (preview, with Vulkan). macOS is not supported.</td></tr>
         </tbody>
       </table>
 
@@ -408,7 +408,7 @@ const I18N = {
     "feat.a.4":"<strong>Face orientation</strong> overlay (blue front, red back), wireframe, ruler in cm or ft, and side-by-side compare mode with synced cameras.",
     "feat.b.title":"Look and render",
     "feat.b.1":"<strong>PBR, Toon and Anime</strong> shading with outlines, plus VRM MToon support and double-sided rendering for flipped normals.",
-    "feat.b.2":"<strong>Shader tweaks:</strong> toon cutoff, softness, shadow multiplier, rim light, highlight band, outline width, shade tint and emissive boost.",
+    "feat.b.2":"<strong>Shader tweaks (Model tab):</strong> group controls for Common, Toon/Anime, Anime details, Halftone, Face shadow, MatCap and PBR, with one-click reset.",
     "feat.b.3":"<strong>Lighting presets</strong> (Studio, Sunset, Ocean, Night; Unity, Unreal, Godot looks) and editable key, fill and rim lights.",
     "feat.b.4":"<strong>HDR / EXR environments</strong>, ACES / Reinhard / Khronos Neutral / AgX tone mapping, bloom, vignette, chromatic aberration, grain and sharpening.",
     "feat.c.title":"Make it yours",
@@ -419,14 +419,14 @@ const I18N = {
     "why.kicker":"Why it exists",
     "why.quote":"I searched the internet for a 3D viewer that could do what I actually wanted and needed — and I never found one. I wanted to open anime models without jumping through hoops, preview animations from assets I had bought without importing them into Unity and waiting for shaders to compile. So I built the tool I always needed.",
     "why.after":"You bought a 3D asset, downloaded a VRM avatar, or exported a character from Blender. You just want to see it — properly, quickly, now. That is what Chowme 3D is for. Version 1.0.0 is the starting point, not the finish line.",
-    "det.kicker":"Under the hood","det.title":"Native Windows, no wrappers.",
-    "det.t1":"Application","det.d1":"<strong>C# / .NET 10 / WPF</strong> on Windows x64",
-    "det.t2":"Graphics","det.d2":"<strong>Direct3D 11</strong> through Veldrid 4.9, created directly on the native viewport window",
+    "det.kicker":"Under the hood","det.title":"Native app, no wrappers.",
+    "det.t1":"Application","det.d1":"<strong>C# / .NET 10 / WPF</strong> on Windows x64; <strong>Avalonia 11.3</strong> on Linux x64",
+    "det.t2":"Graphics","det.d2":"<strong>Direct3D 11</strong> (default) or <strong>Vulkan</strong> through Veldrid 4.9 on Windows; Vulkan on Linux",
     "det.t3":"Shaders","det.d3":"Custom <strong>HLSL</strong> compiled at runtime: PBR metallic-roughness, toon/anime with outlines, shadow maps, HDR lighting, post-processing and overlays",
     "det.t4":"Loaders","det.d4":"AssimpNetter 6.0.6 plus custom loaders for <strong>VRM, PMX, VRML, OpenUSD</strong> and glTF content",
-    "det.t5":"Install","det.d5":"Self-contained publish + Inno Setup. Per-user, <strong>no administrator rights</strong>, no runtime to install",
-    "det.t6":"Minimum","det.d6":"Windows 10 1809+ or 11 x64, dual-core CPU, 4 GB RAM, DX11 Shader Model 5.0 GPU, ~200 MB free",
-    "det.t7":"Note","det.d7":"No native Linux or macOS build yet. It is an ambition for later, not a 1.0.0 feature.",
+    "det.t5":"Install","det.d5":"Self-contained publish + Inno Setup on Windows (per-user, <strong>no administrator rights</strong>); Linux x64 folder + per-user install script",
+    "det.t6":"Minimum","det.d6":"Windows 10 1809+ or 11 x64, or Linux x64 with Vulkan; dual-core CPU, 4 GB RAM, ~200 MB free",
+    "det.t7":"Note","det.d7":"Windows 10/11 x64 and Linux x64 (preview, with Vulkan). macOS is not supported.",
     "cmp.blender":"Full DCC. Chowme 3D opens the file instantly, with no project setup.",
     "cmp.meshlab":"Geometry and cleanup. Chowme 3D focuses on how the model looks.",
     "cmp.web":"Browser and often uploads. Chowme 3D is native, offline and private.",
@@ -458,7 +458,7 @@ const I18N = {
     "feat.a.4":"<strong>Orientación de caras</strong> (azul delantera, rojo trasera), wireframe, regla en cm o pies y modo comparar lado a lado con cámaras sincronizadas.",
     "feat.b.title":"Ver y renderizar",
     "feat.b.1":"<strong>PBR, Toon y Anime</strong> con contornos, soporte de MToon para VRM y renderizado de doble cara para normales invertidas.",
-    "feat.b.2":"<strong>Ajustes de shader:</strong> corte toon, suavidad, multiplicador de sombra, luz de borde, banda de brillo, grosor del contorno, tinte de sombra y emisivo.",
+    "feat.b.2":"<strong>Ajustes de shader (pestaña Modelo):</strong> grupos Common, Toon/Anime, Anime details, Halftone, Face shadow, MatCap y PBR, con un clic para restablecer.",
     "feat.b.3":"<strong>Preajustes de luz</strong> (Studio, Sunset, Ocean, Night; looks de Unity, Unreal y Godot) y luces key, fill y rim editables.",
     "feat.b.4":"<strong>Entornos HDR / EXR</strong>, tone mapping ACES / Reinhard / Khronos Neutral / AgX, bloom, viñeta, aberración cromática, grano y nitidez.",
     "feat.c.title":"A tu manera",
@@ -469,14 +469,14 @@ const I18N = {
     "why.kicker":"Por qué existe",
     "why.quote":"Busqué en internet un visor 3D que hiciera lo que yo realmente quería y necesitaba, y nunca lo encontré. Quería abrir modelos de anime sin dar rodeos, previsualizar animaciones de assets que había comprado sin importarlos a Unity ni esperar a que compilaran los shaders. Así que hice la herramienta que siempre me faltó.",
     "why.after":"Compraste un asset 3D, descargaste un avatar VRM o exportaste un personaje desde Blender. Solo quieres verlo — bien, rápido y ya. Para eso está Chowme 3D. La versión 1.0.0 es el punto de partida, no la meta.",
-    "det.kicker":"Por dentro","det.title":"Windows nativo, sin envoltorios.",
-    "det.t1":"Aplicación","det.d1":"<strong>C# / .NET 10 / WPF</strong> en Windows x64",
-    "det.t2":"Gráficos","det.d2":"<strong>Direct3D 11</strong> a través de Veldrid 4.9, creado directamente sobre la ventana nativa del viewport",
+    "det.kicker":"Por dentro","det.title":"App nativa, sin envoltorios.",
+    "det.t1":"Aplicación","det.d1":"<strong>C# / .NET 10 / WPF</strong> en Windows x64; <strong>Avalonia 11.3</strong> en Linux x64",
+    "det.t2":"Gráficos","det.d2":"<strong>Direct3D 11</strong> (por defecto) o <strong>Vulkan</strong> a través de Veldrid 4.9 en Windows; Vulkan en Linux",
     "det.t3":"Shaders","det.d3":"<strong>HLSL</strong> propios compilados en tiempo de ejecución: PBR metallic-roughness, toon/anime con contornos, mapas de sombra, luz HDR, post-procesado y overlays",
     "det.t4":"Cargadores","det.d4":"AssimpNetter 6.0.6 más cargadores propios para <strong>VRM, PMX, VRML, OpenUSD</strong> y contenido glTF",
-    "det.t5":"Instalación","det.d5":"Publicación autocontenida + Inno Setup. Por usuario, <strong>sin permisos de administrador</strong> y sin instalar runtime",
-    "det.t6":"Mínimo","det.d6":"Windows 10 1809+ u 11 x64, CPU dual-core, 4 GB RAM, GPU DX11 Shader Model 5.0, ~200 MB libres",
-    "det.t7":"Nota","det.d7":"Todavía no hay versión nativa para Linux ni macOS. Es una ambición para más adelante, no una función de la 1.0.0.",
+    "det.t5":"Instalación","det.d5":"Publicación autocontenida + Inno Setup en Windows (por usuario, <strong>sin permisos de administrador</strong>); carpeta Linux x64 + script de instalación por usuario",
+    "det.t6":"Mínimo","det.d6":"Windows 10 1809+ u 11 x64, o Linux x64 con Vulkan; CPU dual-core, 4 GB RAM, ~200 MB libres",
+    "det.t7":"Nota","det.d7":"Windows 10/11 x64 y Linux x64 (vista previa, con Vulkan). macOS no tiene soporte.",
     "cmp.blender":"Suite completa. Chowme 3D abre el archivo al instante, sin configurar proyecto.",
     "cmp.meshlab":"Geometría y limpieza. Chowme 3D se centra en cómo se ve el modelo.",
     "cmp.web":"Navegador y, a menudo, subir archivos. Chowme 3D es nativo, offline y privado.",

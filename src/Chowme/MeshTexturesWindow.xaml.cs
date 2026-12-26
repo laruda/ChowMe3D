@@ -71,6 +71,10 @@ public partial class MeshTexturesWindow : Window
             _ => null, c => c?.FaceMap, (c, m) => c.FaceMap = m,
             _ => false, (_, _) => { }, "", 1,
             c => 1f, (_, _) => { }, false, false),
+        new("meshTex.pattern", "pattern", false,
+            _ => null, c => c?.PatternMap, (c, m) => c.PatternMap = m,
+            _ => false, (_, _) => { }, "", 1,
+            c => 1f, (_, _) => { }, false, false),
     };
 
     private static bool IsSlotCleared(MapOverrideConfig? cfg, string logName) => cfg != null && logName switch
@@ -140,6 +144,10 @@ public partial class MeshTexturesWindow : Window
     private bool _ready;
     private string _activeTab = "maps";
     private readonly Dictionary<string, bool> _collapsedShaderGroups = new();
+    // Checked material groups in the Maps tab (keyed by material index, or -1 - meshIndex when shared).
+    private readonly HashSet<int> _checkedMaterials = new();
+    private static MapOverrideConfig? _clipboardMaps;
+    private static ObjectShaderOverride? _clipboardShader;
     private CollapsibleSection? _activeShaderGroup;
     private string? _autoFindMessage;
     private bool _autoFindError;
@@ -164,6 +172,7 @@ public partial class MeshTexturesWindow : Window
         ShowFor(scene, node, meshIndices);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Loaded += (_, _) => Activate();
+        Closed += (_, _) => { if (Scene != null) ModelPresetStore.Save(Scene); };
     }
 
     /// <summary>Switches the window to another object of the same scene (or reopens it).</summary>
@@ -242,9 +251,84 @@ public partial class MeshTexturesWindow : Window
             };
             AutomationProperties.SetAutomationId(applyAll, "MeshTexApplyAllButton");
             applyAll.Click += OnApplyAllClick;
+            var checkAll = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.selectAll"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            AutomationProperties.SetAutomationId(checkAll, "MeshTexCheckAllButton");
+            checkAll.Click += (_, _) =>
+            {
+                var scene = Scene;
+                if (scene == null) return;
+                var keys = _groups.Where(g => g.Count > 0).Select(g => MaterialKey(scene, g[0])).ToList();
+                bool allChecked = keys.Count > 0 && keys.All(k => _checkedMaterials.Contains(k));
+                if (allChecked)
+                {
+                    foreach (int k in keys) _checkedMaterials.Remove(k);
+                    _checkedMaterials.Clear();
+                }
+                else
+                {
+                    foreach (int k in keys) _checkedMaterials.Add(k);
+                }
+                BuildRows();
+            };
+            var copyMaterial = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.copy"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = Loc.T("meshTex.copy.tip")
+            };
+            AutomationProperties.SetAutomationId(copyMaterial, "MeshTexCopyMaterialButton");
+            copyMaterial.Click += OnCopyMaterialClick;
+            var pasteMaterial = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.paste"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = Loc.T("meshTex.paste.tip")
+            };
+            AutomationProperties.SetAutomationId(pasteMaterial, "MeshTexPasteMaterialButton");
+            pasteMaterial.Click += OnPasteMaterialClick;
+            var collapseAll = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.collapseAll"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = Loc.T("meshTex.collapseAll.tip")
+            };
+            AutomationProperties.SetAutomationId(collapseAll, "MeshTexCollapseAllButton");
+            collapseAll.Click += (_, _) => SetAllMaterialsCollapsed(true);
+            var expandAll = new Button
+            {
+                Content = new TextBlock { Text = Loc.T("meshTex.expandAll"), FontSize = 11.5 },
+                Style = (Style)FindResource("ActionButton"),
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = Loc.T("meshTex.expandAll.tip")
+            };
+            AutomationProperties.SetAutomationId(expandAll, "MeshTexExpandAllButton");
+            expandAll.Click += (_, _) => SetAllMaterialsCollapsed(false);
             var headButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             headButtons.Children.Add(autoFind);
             headButtons.Children.Add(applyAll);
+            headButtons.Children.Add(checkAll);
+            headButtons.Children.Add(copyMaterial);
+            headButtons.Children.Add(pasteMaterial);
+            headButtons.Children.Add(collapseAll);
+            headButtons.Children.Add(expandAll);
             Grid.SetColumn(headButtons, 1);
             headGrid.Children.Add(headButtons);
         }
@@ -403,6 +487,91 @@ public partial class MeshTexturesWindow : Window
         return cfg;
     }
 
+    private int MaterialKey(ModelScene scene, int meshIndex)
+    {
+        if (meshIndex < 0 || meshIndex >= scene.Meshes.Count) return -1;
+        int mat = scene.Meshes[meshIndex].MaterialIndex;
+        return mat >= 0 ? mat : -1 - meshIndex;
+    }
+
+    private static string MaterialPersistKey(ModelScene scene, int meshIndex, MaterialData? md)
+    {
+        if (!string.IsNullOrWhiteSpace(md?.Name)) return md!.Name;
+        if (meshIndex >= 0 && meshIndex < scene.Meshes.Count && !string.IsNullOrWhiteSpace(scene.Meshes[meshIndex].Name))
+            return scene.Meshes[meshIndex].Name;
+        return "material_" + (meshIndex >= 0 && meshIndex < scene.Meshes.Count ? scene.Meshes[meshIndex].MaterialIndex : meshIndex);
+    }
+
+    private void SetAllMaterialsCollapsed(bool collapsed)
+    {
+        var scene = Scene;
+        if (scene == null) return;
+        scene.CollapsedMaterials.Clear();
+        if (!collapsed) { BuildRows(); return; }
+        foreach (var group in _groups)
+        {
+            if (group.Count == 0) continue;
+            int mi = group[0];
+            if (mi < 0 || mi >= scene.Meshes.Count) continue;
+            var md = scene.Materials.Count > 0 ? scene.GetMaterial(scene.Meshes[mi].MaterialIndex) : null;
+            scene.CollapsedMaterials.Add(MaterialPersistKey(scene, mi, md));
+        }
+        BuildRows();
+    }
+
+    private void OnCopyMaterialClick(object sender, RoutedEventArgs e)
+    {
+        var scene = Scene;
+        if (scene == null || _groups.Count == 0) return;
+        int? targetKey = _checkedMaterials.Count > 0 ? _checkedMaterials.First() : null;
+        int meshIndex = -1;
+        foreach (var g in _groups)
+        {
+            if (g.Count == 0) continue;
+            if (targetKey == null || MaterialKey(scene, g[0]) == targetKey.Value) { meshIndex = g[0]; break; }
+        }
+        if (meshIndex < 0) return;
+        var cfg = GetConfig(meshIndex, false);
+        var shader = GetObjectShader(scene, meshIndex, false);
+        _clipboardMaps = cfg?.Clone() ?? new MapOverrideConfig();
+        _clipboardShader = shader != null ? ObjectClone.Clone(shader) : null;
+        ShowAutoFindStatus(Loc.T("meshTex.copy.done"), false);
+        ViewportHost.LogDiag($"mesh-tex-copy-material mesh={meshIndex} hasMaps={cfg != null} hasShader={shader != null}");
+    }
+
+    private void OnPasteMaterialClick(object sender, RoutedEventArgs e)
+    {
+        var scene = Scene;
+        if (scene == null || _clipboardMaps == null) return;
+        var keys = _groups.Where(g => g.Count > 0).Select(g => MaterialKey(scene, g[0])).ToList();
+        if (_checkedMaterials.Count == 0)
+        {
+            ShowAutoFindStatus(Loc.T("meshTex.applyAll.none"), true);
+            return;
+        }
+        int pasted = 0;
+        foreach (var g in _groups)
+        {
+            if (g.Count == 0) continue;
+            int key = MaterialKey(scene, g[0]);
+            if (!_checkedMaterials.Contains(key)) continue;
+            foreach (int mi in g)
+            {
+                scene.MeshMaps[mi] = _clipboardMaps.Clone();
+                if (_clipboardShader != null) scene.MeshShaderOverrides[mi] = ObjectClone.Clone(_clipboardShader);
+            }
+            pasted++;
+        }
+        if (pasted > 0)
+        {
+            _onMapsChanged();
+            _onObjectShaderChanged();
+            ShowAutoFindStatus(Loc.F("meshTex.paste.done", pasted), false);
+            ViewportHost.LogDiag($"mesh-tex-paste-material groups={pasted} hasShader={_clipboardShader != null}");
+            BuildRows();
+        }
+    }
+
     private void BuildRows()
     {
         RowsPanel.Children.Clear();
@@ -425,27 +594,78 @@ public partial class MeshTexturesWindow : Window
                 && !(md?.Name?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false))
                 continue;
 
+            int materialKey = MaterialKey(scene, meshIndex);
+            string persistKey = MaterialPersistKey(scene, meshIndex, md);
+            bool collapsed = multi && scene.CollapsedMaterials.Contains(persistKey);
             if (multi)
             {
-                var matHeader = new Border
+                string headerText = md != null ? Loc.F("meshTex.materialN", materialNo, md.Name) : Loc.F("meshTex.materialN", materialNo, mesh.Name);
+                var chevron = new TextBlock
+                {
+                    Text = collapsed ? "\uE76C" : "\uE70D",
+                    FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                    FontSize = 9,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 7, 0),
+                    Foreground = (Brush)FindResource("TextDimBrush")
+                };
+                var matHeader = new Button
                 {
                     Background = (Brush)FindResource("PanelAltBrush"),
                     BorderBrush = (Brush)FindResource("AccentSoftBrush"),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(10, 7, 10, 7),
-                    Margin = new Thickness(0, materialNo == 1 ? 0 : 14, 0, 10)
-                };
-                matHeader.Child = new TextBlock
-                {
-                    Text = md != null ? Loc.F("meshTex.materialN", materialNo, md.Name) : Loc.F("meshTex.materialN", materialNo, mesh.Name),
-                    FontSize = 13,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = (Brush)FindResource("TextBrush"),
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    Margin = new Thickness(0, materialNo == 1 ? 0 : 14, 0, collapsed ? 4 : 10),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = Loc.T("meshTex.collapse.tip"),
+                    Content = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Children =
+                        {
+                            chevron,
+                            new TextBlock
+                            {
+                                Text = headerText,
+                                FontSize = 13,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = (Brush)FindResource("TextBrush"),
+                                TextTrimming = TextTrimming.CharacterEllipsis,
+                                VerticalAlignment = VerticalAlignment.Center
+                            }
+                        }
+                    }
                 };
                 AutomationProperties.SetAutomationId(matHeader, "MeshTexMaterial_" + materialNo);
-                RowsPanel.Children.Add(matHeader);
+                matHeader.Margin = new Thickness(0);
+                matHeader.Click += (_, _) =>
+                {
+                    if (!scene.CollapsedMaterials.Remove(persistKey)) scene.CollapsedMaterials.Add(persistKey);
+                    BuildRows();
+                };
+                var check = new CheckBox
+                {
+                    Style = (Style)FindResource("DarkCheckBox"),
+                    IsChecked = _checkedMaterials.Contains(materialKey),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(10, 0, 6, 0),
+                    ToolTip = Loc.T("meshTex.copy.tip")
+                };
+                AutomationProperties.SetAutomationId(check, "MeshTexMaterialCheck_" + materialNo);
+                check.Click += (_, _) =>
+                {
+                    if (check.IsChecked == true) _checkedMaterials.Add(materialKey);
+                    else _checkedMaterials.Remove(materialKey);
+                };
+                var headerRow = new Grid { Margin = new Thickness(0, materialNo == 1 ? 0 : 14, 0, collapsed ? 4 : 10) };
+                headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                headerRow.Children.Add(check);
+                Grid.SetColumn(matHeader, 1);
+                headerRow.Children.Add(matHeader);
+                RowsPanel.Children.Add(headerRow);
             }
             else
             {
@@ -460,6 +680,8 @@ public partial class MeshTexturesWindow : Window
                 });
             }
 
+            if (collapsed) continue;
+
             RowsPanel.Children.Add(new TextBlock
             {
                 Text = Loc.T("meshTex.section").ToUpper(Loc.Culture),
@@ -468,11 +690,11 @@ public partial class MeshTexturesWindow : Window
                 Foreground = (Brush)FindResource("TextFaintBrush"),
                 Margin = new Thickness(0, 2, 0, 8)
             });
-            // Face-shadow maps only make sense with the Anime shader; hide them otherwise.
+            // Face-shadow and halftone texture maps only make sense with the Anime shader; hide them otherwise.
             bool animeMode = EffectiveShadingMode(scene, meshIndex) == 2;
             foreach (var slot in Slots)
             {
-                if (!animeMode && slot.LogName == "face") continue;
+                if (!animeMode && (slot.LogName == "face" || slot.LogName == "pattern")) continue;
                 AddSlotCard(slot, md, cfg, meshIndex);
             }
         }
@@ -1051,11 +1273,6 @@ public partial class MeshTexturesWindow : Window
         o.PatternSoftness = s.PatternSoftness;
         o.PatternColor = s.PatternColor;
         o.PatternStrength = s.PatternStrength;
-        o.DissolveValue = s.DissolveValue;
-        o.StartDissolve = s.StartDissolve;
-        o.EndDissolve = s.EndDissolve;
-        o.DissolveGlowSize = s.DissolveGlowSize;
-        o.DissolveColor = s.DissolveColor;
         o.FaceMode = s.FaceMode;
         o.FaceShadowUVScale = s.FaceShadowUVScale;
         o.FaceShadowUVOffsetX = s.FaceShadowUVOffsetX;
@@ -1065,10 +1282,6 @@ public partial class MeshTexturesWindow : Window
         o.IndicatorStrength = s.IndicatorStrength;
         o.IndicatorColor = s.IndicatorColor;
         o.IndicatorFresnelPower = s.IndicatorFresnelPower;
-        o.GetHit = s.GetHit;
-        o.GetHitStrength = s.GetHitStrength;
-        o.GetHitColor = s.GetHitColor;
-        o.GetHitFresnelPower = s.GetHitFresnelPower;
         o.Upgrade = s.Upgrade;
         o.UpgradeActive = s.UpgradeActive;
         o.UpgradeColor = s.UpgradeColor;

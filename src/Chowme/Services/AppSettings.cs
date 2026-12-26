@@ -49,6 +49,7 @@ public sealed class AppSettings
     public int OnionSkinOffsetFrames { get; set; } = 2;
     public string OnionSkinOffsetUnit { get; set; } = "frames";
     public double OnionSkinOffsetSeconds { get; set; } = 0.1;
+    public double OnionSkinOffsetDistance { get; set; } = 0.0;
     public bool OnionSkinHideWhenLooping { get; set; }
     public bool OnionSkinOnlyWhenPaused { get; set; }
     public string Shading { get; set; } = "pbr";
@@ -58,7 +59,13 @@ public sealed class AppSettings
     public string Theme { get; set; } = "default";
     public string BackgroundImagePath { get; set; } = "";
     public bool SyncCamera { get; set; }
+    public bool AutoReloadModels { get; set; } = true;
+    public bool OnionReferenceEnabled { get; set; }
+    public double OnionReferenceTime { get; set; }
+    public bool OnionSilhouette { get; set; }
+    public string OnionReferenceColor { get; set; } = "#8CF28C";
     public Dictionary<string, string> Shortcuts { get; set; } = new();
+    public Dictionary<string, string> LinuxShortcuts { get; set; } = new();
 
     private static string SettingsDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Chowme");
@@ -120,6 +127,7 @@ public sealed class AppSettings
                     loaded.OnionSkinOffsetFrames = Math.Clamp(loaded.OnionSkinOffsetFrames <= 0 ? 2 : loaded.OnionSkinOffsetFrames, 1, 20);
                     if (loaded.OnionSkinOffsetUnit != "frames" && loaded.OnionSkinOffsetUnit != "seconds") loaded.OnionSkinOffsetUnit = "frames";
                     loaded.OnionSkinOffsetSeconds = double.IsFinite(loaded.OnionSkinOffsetSeconds) && loaded.OnionSkinOffsetSeconds > 0 ? Math.Clamp(loaded.OnionSkinOffsetSeconds, 0.01, 5.0) : 0.1;
+                    loaded.OnionSkinOffsetDistance = double.IsFinite(loaded.OnionSkinOffsetDistance) ? Math.Clamp(loaded.OnionSkinOffsetDistance, 0.0, 1.5) : 0.0;
                     loaded.FlySpeed = double.IsFinite(loaded.FlySpeed) && loaded.FlySpeed > 0 ? Math.Clamp(loaded.FlySpeed, 0.1, 5.0) : 1.0;
                     loaded.FlyFastMultiplier = double.IsFinite(loaded.FlyFastMultiplier) && loaded.FlyFastMultiplier >= 1 ? Math.Clamp(loaded.FlyFastMultiplier, 1.0, 10.0) : 3.0;
                     loaded.FlyLookSensitivity = double.IsFinite(loaded.FlyLookSensitivity) && loaded.FlyLookSensitivity > 0 ? Math.Clamp(loaded.FlyLookSensitivity, 0.1, 2.0) : 0.5;

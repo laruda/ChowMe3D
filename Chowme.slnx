@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Chowme.Core/Chowme.Core.csproj" />
+    <Project Path="src/Chowme.Rendering/Chowme.Rendering.csproj" />
     <Project Path="src/Chowme/Chowme.csproj" />
+    <Project Path="src/Chowme.Linux/Chowme.Linux.csproj" />
   </Folder>
 </Solution>

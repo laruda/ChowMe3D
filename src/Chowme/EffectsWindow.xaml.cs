@@ -38,14 +38,16 @@ public partial class EffectsWindow : Window
 
     private readonly SceneSettings _settings;
     private readonly Action _onChanged;
+    private readonly Action<int>? _onGlobalShadingChanged;
     private string _currentTab = "post";
     private readonly Dictionary<string, bool> _collapsedGroups = new();
     private CollapsibleSection? _activeGroup;
 
-    public EffectsWindow(SceneSettings settings, Action onChanged)
+    public EffectsWindow(SceneSettings settings, Action onChanged, Action<int>? onGlobalShadingChanged = null)
     {
         _settings = settings;
         _onChanged = onChanged;
+        _onGlobalShadingChanged = onGlobalShadingChanged;
         InitializeComponent();
         Title = Loc.T("fx.title") + " — Chowme 3D";
         TitleText.Text = Loc.T("fx.title");
@@ -141,9 +143,6 @@ public partial class EffectsWindow : Window
         AddSlider("fx.post.ca", 0, 0.03, _settings.ChromaticAberration, "0.000", v => _settings.ChromaticAberration = (float)v);
         AddSlider("fx.post.grain", 0, 0.5, _settings.Grain, "0.00", v => _settings.Grain = (float)v);
         AddSlider("fx.post.sharpen", 0, 1.5, _settings.Sharpen, "0.00", v => _settings.Sharpen = (float)v);
-        AddSlider("fx.post.lensflare", 0, 1, _settings.LensFlareIntensity, "0.00", v => _settings.LensFlareIntensity = (float)v);
-        AddSlider("fx.post.lensflare.threshold", 0.2, 1.5, _settings.LensFlareThreshold, "0.00", v => _settings.LensFlareThreshold = (float)v);
-        AddSlider("fx.post.lensflare.size", 0.2, 3, _settings.LensFlareSize, "0.00", v => _settings.LensFlareSize = (float)v);
 
         AddButton("fx.post.reset", () =>
         {
@@ -169,6 +168,7 @@ public partial class EffectsWindow : Window
         }, () => _settings.Shading, v =>
         {
             _settings.Shading = v;
+            _onGlobalShadingChanged?.Invoke(_settings.ShadingMode);
             // Rebuild the tab so only the options that apply to the chosen shader stay visible.
             ShowTab("shaders");
         });
@@ -294,6 +294,13 @@ public partial class EffectsWindow : Window
             AddCheck("fx.shaders.matcap.enabled", _settings.MatCapEnabled, v => _settings.MatCapEnabled = v, true);
             if (_settings.MatCapEnabled)
             {
+                AddSegment("fx.shaders.matcap.preset", new[]
+                {
+                    ("neutral", "fx.shaders.matcap.preset.neutral"),
+                    ("warm", "fx.shaders.matcap.preset.warm"),
+                    ("metal", "fx.shaders.matcap.preset.metal"),
+                    ("toon", "fx.shaders.matcap.preset.toon")
+                }, () => _settings.MatCapPreset, v => _settings.MatCapPreset = v);
                 AddSlider("fx.shaders.matcap.intensity", 0, 3, _settings.MatCapIntensity, "0.00", v => _settings.MatCapIntensity = (float)v);
                 AddSlider("fx.shaders.matcap.hue", 0, 1, _settings.MatCapHue, "0.00", v => _settings.MatCapHue = (float)v);
                 AddSlider("fx.shaders.matcap.rotation", 0, 360, _settings.MatCapRotationDeg, "0", v => _settings.MatCapRotationDeg = (float)v);

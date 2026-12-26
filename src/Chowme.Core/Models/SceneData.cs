@@ -314,6 +314,20 @@ public sealed class MapOverrideConfig
         || RoughnessScale != 1f || EmissiveScale != 1f || HeightScale != 1f || MatCapScale != 1f || OutlineScale != 1f
         || AoInvert || MetallicInvert || RoughnessInvert || !NormalOpenGL
         || (BaseColorTintEnabled && BaseColorTint != Vector3.One);
+
+    /// <summary>Deep copy of the map settings. Texture references are shared (textures are immutable).</summary>
+    public MapOverrideConfig Clone() => new()
+    {
+        BaseColorMap = BaseColorMap, BaseColorCleared = BaseColorCleared, BaseColorScale = BaseColorScale,
+        BaseColorTint = BaseColorTint, BaseColorTintEnabled = BaseColorTintEnabled,
+        NormalMap = NormalMap, NormalCleared = NormalCleared, NormalScale = NormalScale, NormalOpenGL = NormalOpenGL,
+        AoMap = AoMap, AoCleared = AoCleared, AoInvert = AoInvert, AoScale = AoScale,
+        MetallicMap = MetallicMap, MetallicCleared = MetallicCleared, MetallicInvert = MetallicInvert, MetallicScale = MetallicScale,
+        RoughnessMap = RoughnessMap, RoughnessCleared = RoughnessCleared, RoughnessInvert = RoughnessInvert, RoughnessScale = RoughnessScale,
+        EmissiveMap = EmissiveMap, EmissiveCleared = EmissiveCleared, EmissiveScale = EmissiveScale,
+        HeightMap = HeightMap, HeightScale = HeightScale, MatCapMap = MatCapMap, MatCapScale = MatCapScale,
+        OutlineScale = OutlineScale, FaceMap = FaceMap, PatternMap = PatternMap
+    };
 }
 
 /// <summary>Per-object shader settings that replace the global shader values while enabled.</summary>
@@ -397,11 +411,6 @@ public sealed class ObjectShaderOverride
     public float PatternSoftness { get; set; }
     public Vector3 PatternColor { get; set; } = new(0.05f, 0.04f, 0.06f);
     public float PatternStrength { get; set; } = 1f;
-    public float DissolveValue { get; set; }
-    public float StartDissolve { get; set; }
-    public float EndDissolve { get; set; } = 0.5f;
-    public float DissolveGlowSize { get; set; } = 0.05f;
-    public Vector3 DissolveColor { get; set; } = Vector3.One;
     public bool FaceMode { get; set; }
     public float FaceShadowUVScale { get; set; } = 1f;
     public float FaceShadowUVOffsetX { get; set; }
@@ -411,10 +420,6 @@ public sealed class ObjectShaderOverride
     public float IndicatorStrength { get; set; }
     public Vector3 IndicatorColor { get; set; } = Vector3.One;
     public float IndicatorFresnelPower { get; set; } = 1f;
-    public bool GetHit { get; set; }
-    public float GetHitStrength { get; set; }
-    public Vector3 GetHitColor { get; set; } = Vector3.One;
-    public float GetHitFresnelPower { get; set; } = 1f;
     public bool Upgrade { get; set; }
     public float UpgradeActive { get; set; }
     public Vector3 UpgradeColor { get; set; } = new(1f, 0.75f, 0.5f);
@@ -430,6 +435,8 @@ public sealed class ModelScene
     public List<MeshData> Meshes { get; } = new();
     public List<MaterialData> Materials { get; } = new();
     public List<TextureData> Textures { get; } = new();
+    /// <summary>Material headers collapsed in the maps window, keyed by material name.</summary>
+    public HashSet<string> CollapsedMaterials { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<AnimationData> Animations { get; } = new();
     public List<NodeData> Nodes { get; } = new();
     public List<SceneTreeNode> Tree { get; } = new();
@@ -462,6 +469,23 @@ public sealed class ModelScene
     /// <summary>Per-object shader overrides from the Object textures window. Keyed by node or mesh index.</summary>
     public Dictionary<int, ObjectShaderOverride> NodeShaderOverrides { get; } = new();
     public Dictionary<int, ObjectShaderOverride> MeshShaderOverrides { get; } = new();
+
+    /// <summary>Applies the model-wide shading to every object: clears per-object shading overrides and turns off per-object shader overrides, so global Tweaks (including the outline width) control the whole model.</summary>
+    public void SetGlobalShadingMode(int modeIndex)
+    {
+        NodeShading.Clear();
+        MeshShading.Clear();
+        foreach (var cfg in NodeShaderOverrides.Values)
+        {
+            cfg.ShadingMode = modeIndex;
+            cfg.Enabled = false;
+        }
+        foreach (var cfg in MeshShaderOverrides.Values)
+        {
+            cfg.ShadingMode = modeIndex;
+            cfg.Enabled = false;
+        }
+    }
 
     /// <summary>Enabled shader override for a mesh: its own, or the nearest node ancestor, or null.</summary>
     public ObjectShaderOverride? ResolveObjectShaderOverride(int meshIndex, int nodeIndex)

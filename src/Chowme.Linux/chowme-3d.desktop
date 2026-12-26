@@ -12,4 +12,4 @@ Icon=chowme
 Terminal=false
 Categories=Graphics;3DGraphics;Viewer;
 StartupWMClass=Chowme
-MimeType=model/gltf-binary;model/gltf+json;model/vnd.collada+xml;model/stl;model/obj;application/x-blender;
+MimeType=model/gltf-binary;model/gltf+json;model/vnd.collada+xml;model/stl;model/x.stl-binary;model/x.stl-ascii;model/obj;model/x-ply;model/vrm;model/x3d+xml;application/x-blender;application/x-fbx;application/x-pmx;

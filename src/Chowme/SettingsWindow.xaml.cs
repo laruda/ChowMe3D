@@ -489,6 +489,7 @@ public partial class SettingsWindow : Window
         // Double-sided faces (enabled by default)
         AddCheckBox("settings.doublesided", _settings.DoubleSided, value => _settings.DoubleSided = value);
         AddHint("settings.doublesided.hint");
+        AddCheckBox("settings.autoreload", _settings.AutoReloadModels, value => _settings.AutoReloadModels = value);
 
         // Animation frame cap
         var fpsLabel = new TextBlock

@@ -349,6 +349,7 @@ public static class ModelPresetStore
         public List<int> HiddenNodes { get; set; } = new();
         public List<int> HiddenMeshes { get; set; } = new();
         public List<float[]> MorphWeights { get; set; } = new();
+        public List<string> CollapsedMaterials { get; set; } = new();
     }
 
     public static bool Save(ModelScene scene)
@@ -365,6 +366,7 @@ public static class ModelPresetStore
             preset.HiddenNodes.AddRange(scene.HiddenNodes);
             preset.HiddenMeshes.AddRange(scene.HiddenMeshes);
             foreach (var mesh in scene.Meshes) preset.MorphWeights.Add((float[])mesh.MorphWeights.Clone());
+            preset.CollapsedMaterials.AddRange(scene.CollapsedMaterials);
             Directory.CreateDirectory(PresetDirectory);
             File.WriteAllText(PresetPath(scene), JsonSerializer.Serialize(preset, ModelSnapshot.JsonOpts));
             return true;
@@ -402,6 +404,8 @@ public static class ModelPresetStore
                 var weights = preset.MorphWeights[i];
                 if (mesh.MorphWeights.Length == weights.Length) Array.Copy(weights, mesh.MorphWeights, weights.Length);
             }
+            scene.CollapsedMaterials.Clear();
+            foreach (string name in preset.CollapsedMaterials) scene.CollapsedMaterials.Add(name);
             return true;
         }
         catch { return false; }
@@ -419,8 +423,13 @@ public sealed class OnionSettingsSnapshot
     public int OffsetFrames { get; set; } = 2;
     public string OffsetUnit { get; set; } = "frames";
     public double OffsetSeconds { get; set; } = 0.1;
+    public double OffsetDistance { get; set; } = 0.0;
     public bool OnlyWhenPaused { get; set; }
     public bool HideWhenLooping { get; set; }
+    public bool ReferenceEnabled { get; set; }
+    public double ReferenceTime { get; set; }
+    public string ReferenceColor { get; set; } = "#8CF28C";
+    public bool Silhouette { get; set; }
 }
 
 /// <summary>Stores and restores the onion-skin profile per model under %APPDATA%\Chowme\onion-profiles.</summary>

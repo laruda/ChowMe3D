@@ -240,6 +240,18 @@
                             <Button x:Name="MeasureClearButton" Style="{StaticResource GhostButton}" Click="OnMeasureClearClick" Visibility="Collapsed" Padding="6,4" Margin="4,0,0,0">
                                 <TextBlock x:Name="MeasureClearText" FontSize="12"/>
                             </Button>
+                            <StackPanel x:Name="CompareViewTools" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Collapsed">
+                                <ToggleButton x:Name="CompareSideButton" Style="{StaticResource ToolToggle}" Click="OnCompareViewModeClick" Tag="side" Padding="7,3" Margin="0,0,3,0" AutomationProperties.AutomationId="CompareSideButton">
+                                    <TextBlock x:Name="CompareSideText" FontSize="11.5"/>
+                                </ToggleButton>
+                                <ToggleButton x:Name="CompareCurtainButton" Style="{StaticResource ToolToggle}" Click="OnCompareViewModeClick" Tag="curtain" Padding="7,3" Margin="0,0,3,0" AutomationProperties.AutomationId="CompareCurtainButton">
+                                    <TextBlock x:Name="CompareCurtainText" FontSize="11.5"/>
+                                </ToggleButton>
+                                <ToggleButton x:Name="CompareDiffButton" Style="{StaticResource ToolToggle}" Click="OnCompareViewModeClick" Tag="diff" Padding="7,3" Margin="0,0,5,0" AutomationProperties.AutomationId="CompareDiffButton">
+                                    <TextBlock x:Name="CompareDiffText" FontSize="11.5"/>
+                                </ToggleButton>
+                                <Slider x:Name="CompareCurtainSlider" Width="76" Minimum="0" Maximum="1" Value="0.5" VerticalAlignment="Center" ValueChanged="OnCompareCurtainSliderChanged" AutomationProperties.AutomationId="CompareCurtainSlider"/>
+                            </StackPanel>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <ToggleButton x:Name="SyncCameraToggle" Style="{StaticResource ToolToggle}" Click="OnSyncCameraToggleClick" Visibility="Collapsed" Margin="0,0,4,0">
@@ -405,6 +417,14 @@
                             </StackPanel>
                         </Border>
                     </Grid>
+                    <Border x:Name="CompareDiffPanel" Grid.Column="0" Grid.ColumnSpan="2" Background="{DynamicResource BgBrush}" Visibility="Collapsed" Panel.ZIndex="20">
+                        <Grid>
+                            <Image x:Name="CompareDiffImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="8,5" CornerRadius="8" Background="#BB000000" IsHitTestVisible="False">
+                                <TextBlock x:Name="CompareDiffInfo" FontSize="11.5" Foreground="White"/>
+                            </Border>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- Status bar -->
@@ -830,7 +850,23 @@
                                                         <TextBlock x:Name="OnionSpacingSecondsLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
                                                         <TextBlock x:Name="OnionSpacingSecondsValue" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
                                                     </Grid>
-                                                    <Slider x:Name="OnionSpacingSecondsSlider" Style="{StaticResource SliderStyle}" Minimum="0.01" Maximum="5" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.1" ValueChanged="OnOnionInspectorSliderChanged" Margin="0,2,0,0" AutomationProperties.AutomationId="InspectorOnionSpacingSecondsSlider"/>
+                                                    <Slider x:Name="OnionSpacingSecondsSlider" Style="{StaticResource SliderStyle}" Minimum="0.01" Maximum="5" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.1" ValueChanged="OnOnionInspectorSliderChanged" Margin="0,2,0,2" AutomationProperties.AutomationId="InspectorOnionSpacingSecondsSlider"/>
+                                                    <Grid Margin="0,3,0,0">
+                                                        <TextBlock x:Name="OnionSpacingDistanceLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                                                        <TextBlock x:Name="OnionSpacingDistanceValue" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Right"/>
+                                                    </Grid>
+                                                    <Slider x:Name="OnionSpacingDistanceSlider" Style="{StaticResource SliderStyle}" Minimum="0" Maximum="1.5" TickFrequency="0.01" Value="0" ValueChanged="OnOnionInspectorSliderChanged" Margin="0,2,0,0" AutomationProperties.AutomationId="InspectorOnionSpacingDistanceSlider"/>
+                                                    <Grid Margin="0,6,0,0">
+                                                        <CheckBox x:Name="OnionReferenceCheck" Style="{StaticResource DarkCheckBox}" Click="OnOnionReferenceClick" VerticalAlignment="Center" AutomationProperties.AutomationId="OnionReferenceCheck">
+                                                            <TextBlock x:Name="OnionReferenceText" FontSize="11.5"/>
+                                                        </CheckBox>
+                                                        <Button x:Name="OnionPinButton" Style="{StaticResource SecondaryButton}" Click="OnPinOnionReferenceClick" HorizontalAlignment="Right" Padding="8,3" AutomationProperties.AutomationId="OnPinOnionReferenceClick">
+                                                            <TextBlock x:Name="OnionPinText" FontSize="11"/>
+                                                        </Button>
+                                                    </Grid>
+                                                    <CheckBox x:Name="OnionSilhouetteCheck" Style="{StaticResource DarkCheckBox}" Click="OnOnionReferenceClick" Margin="0,5,0,0" AutomationProperties.AutomationId="OnionSilhouetteCheck">
+                                                        <TextBlock x:Name="OnionSilhouetteText" FontSize="11.5"/>
+                                                    </CheckBox>
                                                 </StackPanel>
                                                 <TextBlock x:Name="AnimationKeyHintText" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" LineHeight="16" Margin="0,7,0,0"/>
                                             </StackPanel>

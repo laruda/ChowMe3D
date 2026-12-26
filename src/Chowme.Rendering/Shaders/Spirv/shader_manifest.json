@@ -1,0 +1,646 @@
+{
+  "schemaVersion": 1,
+  "target": {
+    "vulkan": "1.0",
+    "spirv": "1.0",
+    "shaderModel": "6.0"
+  },
+  "sourceHash": "26fd9e134e99a84a309ee4cab8fc49f7dafdbaf889bbbe47aceb85464d83deee",
+  "buffers": {
+    "SceneCB": 496,
+    "MaterialCB": 736
+  },
+  "variants": [
+    {
+      "id": "pbr.VSMain",
+      "group": "PbrHlsl",
+      "stage": "vertex",
+      "entry": "VSMain",
+      "profile": "vs_6_0",
+      "file": "pbr.VSMain.spv",
+      "sha256": "1a532872835c103ff984e096a2669536f37d6810913fffc1cb3d0316ff10afa7",
+      "size": 2864,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "pbr.PSMain",
+      "group": "PbrVariant",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "profile": "ps_6_0",
+      "file": "pbr.PSMain.spv",
+      "sha256": "ed2d4d24484e93b84dc20b8b0e3ee264f3a0307a67a1baf2b0adf8081df22828",
+      "size": 42692,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 1,
+          "name": "BaseColorTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 2,
+          "name": "NormalTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 3,
+          "name": "MetalRoughTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 4,
+          "name": "OcclusionTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 5,
+          "name": "EmissiveTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 6,
+          "name": "ShadowMap",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 7,
+          "name": "MatCapTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 10,
+          "name": "HeightTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 11,
+          "name": "MatSampler",
+          "kind": "sampler"
+        },
+        {
+          "set": 1,
+          "binding": 12,
+          "name": "ShadowSampler",
+          "kind": "sampler"
+        },
+        {
+          "set": 2,
+          "binding": 0,
+          "name": "EnvTex",
+          "kind": "texture"
+        },
+        {
+          "set": 2,
+          "binding": 1,
+          "name": "EnvSampler",
+          "kind": "sampler"
+        }
+      ]
+    },
+    {
+      "id": "toon.PSMain",
+      "group": "ToonVariant",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "profile": "ps_6_0",
+      "file": "toon.PSMain.spv",
+      "sha256": "7abde93d3cf5928e4ce03ff5586f5a7483a95c9e6a81b4c97586a97678f9425b",
+      "size": 29560,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 1,
+          "name": "BaseColorTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 2,
+          "name": "NormalTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 3,
+          "name": "MetalRoughTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 4,
+          "name": "OcclusionTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 5,
+          "name": "EmissiveTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 6,
+          "name": "ShadowMap",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 7,
+          "name": "MatCapTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 10,
+          "name": "HeightTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 11,
+          "name": "MatSampler",
+          "kind": "sampler"
+        },
+        {
+          "set": 1,
+          "binding": 12,
+          "name": "ShadowSampler",
+          "kind": "sampler"
+        }
+      ]
+    },
+    {
+      "id": "anime.PSMain",
+      "group": "AnimeVariant",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "profile": "ps_6_0",
+      "file": "anime.PSMain.spv",
+      "sha256": "74e1754dfbdf0e653ec39c9fae255b202cf62fc0688b23ba547a4e5652d4f530",
+      "size": 48468,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 1,
+          "name": "BaseColorTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 2,
+          "name": "NormalTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 3,
+          "name": "MetalRoughTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 4,
+          "name": "OcclusionTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 5,
+          "name": "EmissiveTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 6,
+          "name": "ShadowMap",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 7,
+          "name": "MatCapTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 8,
+          "name": "FaceTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 9,
+          "name": "PatternTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 10,
+          "name": "HeightTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 11,
+          "name": "MatSampler",
+          "kind": "sampler"
+        },
+        {
+          "set": 1,
+          "binding": 12,
+          "name": "ShadowSampler",
+          "kind": "sampler"
+        }
+      ]
+    },
+    {
+      "id": "pbr.WirePS",
+      "group": "PbrHlsl",
+      "stage": "fragment",
+      "entry": "WirePS",
+      "profile": "ps_6_0",
+      "file": "pbr.WirePS.spv",
+      "sha256": "3c23777774b6c77934c5e27bd699a322db552aaa462d2d7cae8362607a68981a",
+      "size": 2088,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "pbr.EmissivePS",
+      "group": "PbrHlsl",
+      "stage": "fragment",
+      "entry": "EmissivePS",
+      "profile": "ps_6_0",
+      "file": "pbr.EmissivePS.spv",
+      "sha256": "0700d900a639fc200307ad5a91e1c0dcba0b65de7f89b2fb7295d740214c32a0",
+      "size": 13364,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 1,
+          "name": "BaseColorTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 5,
+          "name": "EmissiveTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 11,
+          "name": "MatSampler",
+          "kind": "sampler"
+        }
+      ]
+    },
+    {
+      "id": "pbr.OnionPS",
+      "group": "PbrHlsl",
+      "stage": "fragment",
+      "entry": "OnionPS",
+      "profile": "ps_6_0",
+      "file": "pbr.OnionPS.spv",
+      "sha256": "0391616f4b2761d83235caab08116eaab0aed65532c9d54e1a5031b3973e91ef",
+      "size": 5488,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "face.VS",
+      "group": "FaceOrientationHlsl",
+      "stage": "vertex",
+      "entry": "VS",
+      "profile": "vs_6_0",
+      "file": "face.VS.spv",
+      "sha256": "25d9f05c6e2e7fc80939ec698c2158f50c796037ed87ea3e7a34fdbbe35a6787",
+      "size": 2024,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "face.PS",
+      "group": "FaceOrientationHlsl",
+      "stage": "fragment",
+      "entry": "PS",
+      "profile": "ps_6_0",
+      "file": "face.PS.spv",
+      "sha256": "09bc5b94253edd6df1b4aeead3aec52826cf750502bf44fcb1e34624d66182cc",
+      "size": 668,
+      "bindings": []
+    },
+    {
+      "id": "outline.OutlineVS",
+      "group": "OutlineHlsl",
+      "stage": "vertex",
+      "entry": "OutlineVS",
+      "profile": "vs_6_0",
+      "file": "outline.OutlineVS.spv",
+      "sha256": "4079b2d6997635015c50840b4cad828462f362125de3330cfecce8729db12b19",
+      "size": 4176,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "outline.OutlinePS",
+      "group": "OutlineHlsl",
+      "stage": "fragment",
+      "entry": "OutlinePS",
+      "profile": "ps_6_0",
+      "file": "outline.OutlinePS.spv",
+      "sha256": "b03e1ceb500da75cca4c4e1fefe3f152ce70d5391e9fc50de9309733de92190c",
+      "size": 3604,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "MaterialCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "shadow.ShadowVS",
+      "group": "ShadowHlsl",
+      "stage": "vertex",
+      "entry": "ShadowVS",
+      "profile": "vs_6_0",
+      "file": "shadow.ShadowVS.spv",
+      "sha256": "4e93645aac20c6f0c90405ac14785815ab008a3edf39ad00cb07b6d30e300159",
+      "size": 2040,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "shadow.ShadowPS",
+      "group": "ShadowHlsl",
+      "stage": "fragment",
+      "entry": "ShadowPS",
+      "profile": "ps_6_0",
+      "file": "shadow.ShadowPS.spv",
+      "sha256": "11a2dff541702f4bab7c9f7f627abcc0cca848203a9e6f024e67f66fd9d03bfa",
+      "size": 344,
+      "bindings": []
+    },
+    {
+      "id": "background.VS",
+      "group": "BackgroundHlsl",
+      "stage": "vertex",
+      "entry": "VS",
+      "profile": "vs_6_0",
+      "file": "background.VS.spv",
+      "sha256": "88e28bad77ff8a63e80f2a59509668459ad26f77c64fa02dd5e41e3706f4ea96",
+      "size": 704,
+      "bindings": []
+    },
+    {
+      "id": "background.PS",
+      "group": "BackgroundHlsl",
+      "stage": "fragment",
+      "entry": "PS",
+      "profile": "ps_6_0",
+      "file": "background.PS.spv",
+      "sha256": "d089f56fb122a84c1413fbfe9360c17999af09fa03065c7beeaef4107baee51b",
+      "size": 11096,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "EnvTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 1,
+          "name": "EnvSampler",
+          "kind": "sampler"
+        },
+        {
+          "set": 2,
+          "binding": 0,
+          "name": "BgImageTex",
+          "kind": "texture"
+        },
+        {
+          "set": 2,
+          "binding": 1,
+          "name": "BgImageSampler",
+          "kind": "sampler"
+        }
+      ]
+    },
+    {
+      "id": "post.VS",
+      "group": "PostHlsl",
+      "stage": "vertex",
+      "entry": "VS",
+      "profile": "vs_6_0",
+      "file": "post.VS.spv",
+      "sha256": "b8580fc332e272046ea37c6c63388ee6657c798ec1d35ec28b4c4b210a00e439",
+      "size": 704,
+      "bindings": []
+    },
+    {
+      "id": "post.PS",
+      "group": "PostHlsl",
+      "stage": "fragment",
+      "entry": "PS",
+      "profile": "ps_6_0",
+      "file": "post.PS.spv",
+      "sha256": "989ca40448c41f2e4dc1b1e3fbf548a6e0c4871183f22f3ee4c5c471828acbf6",
+      "size": 7132,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        },
+        {
+          "set": 1,
+          "binding": 0,
+          "name": "PostTex",
+          "kind": "texture"
+        },
+        {
+          "set": 1,
+          "binding": 1,
+          "name": "PostSampler",
+          "kind": "sampler"
+        },
+        {
+          "set": 1,
+          "binding": 2,
+          "name": "FlareTex",
+          "kind": "texture"
+        }
+      ]
+    },
+    {
+      "id": "overlay.VS",
+      "group": "OverlayHlsl",
+      "stage": "vertex",
+      "entry": "VS",
+      "profile": "vs_6_0",
+      "file": "overlay.VS.spv",
+      "sha256": "9da2c3db6f4c29d8c0630f173e99dea13120c3067669a46c704dc92ba57e8a9b",
+      "size": 2188,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    },
+    {
+      "id": "overlay.PS",
+      "group": "OverlayHlsl",
+      "stage": "fragment",
+      "entry": "PS",
+      "profile": "ps_6_0",
+      "file": "overlay.PS.spv",
+      "sha256": "6c118cf81c5cd9f0208430fe33719bfece4153ad8ec0ee8af0647f136fca3cb9",
+      "size": 360,
+      "bindings": []
+    },
+    {
+      "id": "overlay_flip.VS",
+      "group": "OverlayHlsl",
+      "stage": "vertex",
+      "entry": "VS",
+      "profile": "vs_6_0",
+      "file": "overlay_flip.VS.spv",
+      "sha256": "dcf3622bf74fd43da2d7271bdd7d065309d0e9aeb6ad34948d086d2840b918da",
+      "size": 2248,
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "name": "SceneCB",
+          "kind": "uniformBuffer"
+        }
+      ]
+    }
+  ]
+}

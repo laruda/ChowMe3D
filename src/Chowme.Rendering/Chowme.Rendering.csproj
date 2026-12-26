@@ -20,6 +20,10 @@
       <LogicalName>Chowme.Rendering.Shaders.Spirv.%(Filename)%(Extension)</LogicalName>
       <WithCulture>false</WithCulture>
     </EmbeddedResource>
+    <EmbeddedResource Include="Shaders\Spirv\shader_manifest.json">
+      <LogicalName>Chowme.Rendering.Shaders.Spirv.shader_manifest.json</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

@@ -4,10 +4,13 @@ namespace Chowme.Rendering;
 internal static class ShaderSpirv
 {
     public static byte[] Load(string shaderName, string entryPoint)
+        => LoadById($"{shaderName}.{entryPoint}");
+
+    public static byte[] LoadById(string variantId)
     {
-        string resource = $"Chowme.Rendering.Shaders.Spirv.{shaderName}.{entryPoint}.spv";
+        string resource = $"Chowme.Rendering.Shaders.Spirv.{variantId}.spv";
         using var stream = typeof(ShaderSpirv).Assembly.GetManifestResourceStream(resource)
-            ?? throw new InvalidOperationException($"SPIR-V shader not found: {resource}");
+            ?? throw new ShaderContractException(variantId, $"SPIR-V embebido {resource}", "no encontrado");
         using var ms = new MemoryStream();
         stream.CopyTo(ms);
         return ms.ToArray();
