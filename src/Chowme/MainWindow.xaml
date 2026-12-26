@@ -200,15 +200,23 @@
             <!-- Center: toolbar + viewports + status -->
             <Grid x:Name="CenterGrid" Grid.Column="2" Background="{DynamicResource BgBrush}">
                 <Grid.RowDefinitions>
-                    <RowDefinition x:Name="ToolbarRow" Height="46"/>
+                    <RowDefinition x:Name="ToolbarRow" Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition x:Name="StatusRow" Height="30"/>
                 </Grid.RowDefinitions>
 
                 <!-- Toolbar -->
-                <Border x:Name="Toolbar" Grid.Row="0" Background="{DynamicResource ToolbarBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
-                    <Grid Margin="10,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border x:Name="Toolbar" Grid.Row="0" MinHeight="46" Background="{DynamicResource ToolbarBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
+                    <Grid x:Name="ToolbarInner" Margin="10,4" VerticalAlignment="Center">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <WrapPanel x:Name="ToolbarLeft" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="FitButton" Style="{StaticResource ActionButton}" Click="OnFitClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="FitText" FontSize="12"/>
                             </Button>
@@ -252,8 +260,8 @@
                                 </ToggleButton>
                                 <Slider x:Name="CompareCurtainSlider" Width="76" Minimum="0" Maximum="1" Value="0.5" VerticalAlignment="Center" ValueChanged="OnCompareCurtainSliderChanged" AutomationProperties.AutomationId="CompareCurtainSlider"/>
                             </StackPanel>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        </WrapPanel>
+                        <WrapPanel x:Name="ToolbarRight" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <ToggleButton x:Name="SyncCameraToggle" Style="{StaticResource ToolToggle}" Click="OnSyncCameraToggleClick" Visibility="Collapsed" Margin="0,0,4,0">
                                 <TextBlock x:Name="SyncCameraText" FontSize="12"/>
                             </ToggleButton>
@@ -275,7 +283,7 @@
                             <Button x:Name="PresentButton" Style="{StaticResource ActionButton}" Click="OnPresentClick">
                                 <TextBlock x:Name="PresentText" FontSize="12"/>
                             </Button>
-                        </StackPanel>
+                        </WrapPanel>
                     </Grid>
                 </Border>
 

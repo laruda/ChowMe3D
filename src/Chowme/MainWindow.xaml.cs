@@ -207,6 +207,7 @@ public partial class MainWindow : Window
         if (_settings.EnginePreset != "none") _sceneSettings.ApplyEnginePreset(_settings.EnginePreset);
 
         InitializeComponent();
+        ToolbarInner.LayoutUpdated += (_, _) => UpdateToolbarLayout();
         WireSceneNumericFields();
         OnionTimelineMarks.SizeChanged += (_, _) => UpdatePlaybackUi();
         _perfTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
@@ -1884,6 +1885,40 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------------ Toolbar / camera
 
+    private bool _toolbarLayoutReady;
+    private bool _toolbarStacked;
+
+    // Natural width of a wrap panel: the sum of its visible children, independent of the current wrap.
+    private static double ToolbarPanelWidth(Panel panel)
+    {
+        double width = 0;
+        foreach (UIElement child in panel.Children)
+        {
+            if (child is not FrameworkElement fe || fe.Visibility != Visibility.Visible) continue;
+            width += fe.DesiredSize.Width + fe.Margin.Left + fe.Margin.Right;
+        }
+        return width;
+    }
+
+    // Keeps the toolbar buttons from overlapping in narrow windows: the right-hand group moves
+    // to a second row when both groups do not fit side by side. Each group also wraps if needed.
+    private void UpdateToolbarLayout()
+    {
+        if (ToolbarLeft == null || ToolbarRight == null || ToolbarInner == null || Toolbar == null) return;
+        double available = Toolbar.ActualWidth - ToolbarInner.Margin.Left - ToolbarInner.Margin.Right;
+        if (available <= 0) return;
+        double needed = ToolbarPanelWidth(ToolbarLeft) + ToolbarPanelWidth(ToolbarRight) + 12;
+        bool stack = available < needed;
+        if (_toolbarLayoutReady && stack == _toolbarStacked) return;
+        _toolbarLayoutReady = true;
+        _toolbarStacked = stack;
+        Grid.SetRow(ToolbarRight, stack ? 1 : 0);
+        Grid.SetColumn(ToolbarRight, stack ? 0 : 1);
+        Grid.SetColumnSpan(ToolbarRight, stack ? 2 : 1);
+        ToolbarRight.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        ToolbarRight.Margin = stack ? new Thickness(0, 6, 0, 0) : new Thickness(0);
+    }
+
     private void FitAllVisible()
     {
         if (_compareMode && _syncCamera && _viewportA.HasScene && _viewportB.HasScene)
@@ -2202,7 +2237,7 @@ public partial class MainWindow : Window
         TitleBar.Visibility = Visibility.Visible;
         TitleRow.Height = new GridLength(44);
         Toolbar.Visibility = Visibility.Visible;
-        ToolbarRow.Height = new GridLength(46);
+        ToolbarRow.Height = GridLength.Auto;
         StatusBar.Visibility = Visibility.Visible;
         StatusRow.Height = new GridLength(30);
         HeaderA.Visibility = Visibility.Visible;
