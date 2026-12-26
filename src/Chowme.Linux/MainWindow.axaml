@@ -208,6 +208,7 @@
                             <Button Classes="tool" Content="{loc:Loc tb.reset}" Click="OnResetClick" Margin="0,0,4,3"/>
                             <Border Width="1" Height="18" Background="#2B3352" Margin="4,3,7,3"/>
                             <ToggleButton Classes="tool" x:Name="GridToggle" Content="{loc:Loc tb.grid}" IsChecked="True" Margin="0,0,4,3" Click="OnGridClick"/>
+                            <ToggleButton Classes="tool" x:Name="LightsToggle" Content="{loc:Loc tb.lights}" IsChecked="True" Margin="0,0,4,3" Click="OnLightsClick"/>
                             <ToggleButton Classes="tool" x:Name="WireToggle" Content="{loc:Loc tb.wire}" Margin="0,0,4,3" Click="OnWireClick"/>
                             <ToggleButton Classes="tool" x:Name="ShadowToggle" Content="{loc:Loc tb.shadows}" IsChecked="True" Margin="0,0,4,3" Click="OnShadowClick"/>
                             <ToggleButton Classes="tool" x:Name="FaceToggle" Content="{loc:Loc tb.face}" Margin="0,0,4,3" Click="OnFaceClick"/>

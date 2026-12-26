@@ -16,6 +16,7 @@ public sealed class AppSettings
     public string EnginePreset { get; set; } = "none";
     public string EnvironmentPath { get; set; } = "";
     public bool ShowGrid { get; set; } = true;
+    public bool ShowLights { get; set; } = true;
     public bool Shadows { get; set; } = true;
     public bool InvertCamera { get; set; } = false;
     public bool ShowViewGizmo { get; set; } = true;

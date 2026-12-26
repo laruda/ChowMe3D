@@ -181,6 +181,7 @@ public partial class MainWindow : Window
 
         _sceneSettings.ApplyPreset(_settings.LightPreset);
         _sceneSettings.ShowGrid = _settings.ShowGrid;
+        _sceneSettings.ShowLights = _settings.ShowLights;
         _sceneSettings.Shadows = ProfileShadows(_settings);
         _sceneSettings.InvertCamera = _settings.InvertCamera;
         _sceneSettings.ShowViewGizmo = _settings.ShowViewGizmo;
@@ -250,6 +251,7 @@ public partial class MainWindow : Window
         _azimuthAnimTimer.Tick += OnAzimuthAnimTick;
 
         GridToggle.IsChecked = _sceneSettings.ShowGrid;
+        LightsToggle.IsChecked = _sceneSettings.ShowLights;
         ShadowToggle.IsChecked = _sceneSettings.Shadows;
 
         BuildSwatches();
@@ -399,6 +401,8 @@ public partial class MainWindow : Window
         FitText.Text = Loc.T("tb.fit");
         ResetText.Text = Loc.T("tb.reset");
         GridText.Text = Loc.T("tb.grid");
+        LightsText.Text = Loc.T("tb.lights");
+        ToolTipService.SetToolTip(LightsToggle, Loc.T("tb.lights.tip"));
         WireText.Text = Loc.T("tb.wire");
         ShadowText.Text = Loc.T("tb.shadows");
         OrthoText.Text = Loc.T("tb.ortho");
@@ -2047,6 +2051,14 @@ public partial class MainWindow : Window
         _sceneSettings.ShowGrid = GridToggle.IsChecked == true;
         _settings.ShowGrid = _sceneSettings.ShowGrid;
         MarkDirtyAll();
+    }
+
+    private void OnLightsToggleClick(object sender, RoutedEventArgs e)
+    {
+        _sceneSettings.ShowLights = LightsToggle.IsChecked == true;
+        _settings.ShowLights = _sceneSettings.ShowLights;
+        MarkDirtyAll();
+        ViewportHost.LogDiag($"lights-gizmo={(_sceneSettings.ShowLights ? "on" : "off")}");
     }
 
     private void OnWireToggleClick(object sender, RoutedEventArgs e)
@@ -5062,6 +5074,7 @@ public partial class MainWindow : Window
         {
             _settings.Language = Loc.Language;
             _settings.ShowGrid = GridToggle.IsChecked == true;
+            _settings.ShowLights = LightsToggle.IsChecked == true;
             _settings.Shadows = ShadowToggle.IsChecked == true;
             _settings.SyncCamera = _syncCamera;
             _settings.SyncAnim = _syncAnim;

@@ -60,6 +60,8 @@ public static class Loc
         ["tb.reset.tip"] = ("Restablecer la cámara (R)", "Reset the camera (R)"),
         ["tb.grid"] = ("Rejilla", "Grid"),
         ["tb.grid.tip"] = ("Mostrar u ocultar la rejilla (G)", "Show or hide the grid (G)"),
+        ["tb.lights"] = ("Luces", "Lights"),
+        ["tb.lights.tip"] = ("Mostrar la posición y dirección de las luces en el visor", "Show light positions and directions in the viewport"),
         ["tb.wire"] = ("Malla", "Wireframe"),
         ["tb.wire.tip"] = ("Ver la malla de alambre (W)", "Wireframe view (W)"),
         ["tb.face"] = ("Caras", "Faces"),

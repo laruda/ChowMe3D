@@ -289,6 +289,8 @@ public sealed class Renderer : IDisposable
     private uint _gridVertexCount;
     private DeviceBuffer? _overlayBuffer;
     private int _overlayCapacity;
+    private DeviceBuffer? _measureBuffer;
+    private int _measureCapacity;
     private DeviceBuffer? _gizmoBuffer;
     private int _gizmoCapacity;
     private uint _overlayLineCount;
@@ -296,6 +298,8 @@ public sealed class Renderer : IDisposable
     private readonly List<OverlayVertex> _overlayScratch = new();
     private int _gizmoHoverAxis = -1;
     private int _gizmoHoverSign;
+    private static readonly Vector3 FillLightDir = Vector3.Normalize(new Vector3(-0.62f, 0.28f, 0.72f));
+    private static readonly Vector3 RimLightDir = Vector3.Normalize(new Vector3(0.35f, 0.55f, -0.85f));
 
     private readonly RenderBackend _backend;
     private readonly bool _isOffscreen;
@@ -777,7 +781,8 @@ public sealed class Renderer : IDisposable
         var bgPS = MakeShader("background", ShaderStages.Fragment, Shaders.BackgroundHlsl, "PS", ShaderLayouts.Background);
         var overlayVS = MakeShader("overlay", ShaderStages.Vertex, Shaders.OverlayHlsl, "VS", ShaderLayouts.Simple);
         var overlayPS = MakeShader("overlay", ShaderStages.Fragment, Shaders.OverlayHlsl, "PS", ShaderLayouts.Simple);
-        // Vulkan gizmo VS carries the screen-Y flip expected by the view indicator; grid and ruler use the unflipped overlay VS.
+        // Post-pass overlays (ruler, light gizmos, view indicator) use the Vulkan screen-Y flip VS because
+        // Vulkan's clip space is Y-down. The ground grid renders inside the scene pass, so it stays unflipped.
         var overlayFlipVS = MakeShader("overlay_flip", ShaderStages.Vertex, Shaders.OverlayHlsl, "VS", ShaderLayouts.Simple);
         var postVS = MakeShader("post", ShaderStages.Vertex, Shaders.PostHlsl, "VS", ShaderLayouts.Post);
         var postPS = MakeShader("post", ShaderStages.Fragment, Shaders.PostHlsl, "PS", ShaderLayouts.Post);
@@ -926,7 +931,7 @@ public sealed class Renderer : IDisposable
             DepthStencilState = DepthStencilStateDescription.Disabled,
             RasterizerState = noCull,
             PrimitiveTopology = PrimitiveTopology.LineList,
-            ShaderSet = overlayShaderSet,
+            ShaderSet = overlayFlipShaderSet,
             ResourceLayouts = new[] { _sceneLayout },
             Outputs = _mainOutputs
         });
@@ -937,7 +942,7 @@ public sealed class Renderer : IDisposable
             DepthStencilState = DepthStencilStateDescription.Disabled,
             RasterizerState = noCull,
             PrimitiveTopology = PrimitiveTopology.TriangleList,
-            ShaderSet = overlayShaderSet,
+            ShaderSet = overlayFlipShaderSet,
             ResourceLayouts = new[] { _sceneLayout },
             Outputs = _mainOutputs
         });
@@ -2874,6 +2879,8 @@ public sealed class Renderer : IDisposable
         // Overlays (always on top): measurement ruler, then the viewing angle indicator.
         // Each overlay uses its own vertex buffer so the second upload cannot overwrite the first.
         if (BuildMeasurementOverlay())
+            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _measureBuffer!);
+        if (_settings.ShowLights && BuildLightsOverlay())
             DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _overlayBuffer!);
         if (_settings.ShowViewGizmo && BuildGizmoOverlay())
             DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!, gizmo: true);
@@ -2982,8 +2989,8 @@ public sealed class Renderer : IDisposable
     {
         var s = _settings;
         var keyDir = KeyLightDirection();
-        var fillDir = Vector3.Normalize(new Vector3(-0.62f, 0.28f, 0.72f));
-        var rimDir = Vector3.Normalize(new Vector3(0.35f, 0.55f, -0.85f));
+        var fillDir = FillLightDir;
+        var rimDir = RimLightDir;
         float tanHalfV = MathF.Tan(_camera.FieldOfViewDeg * MathF.PI / 360f);
         float tanHalfH = tanHalfV * MathF.Max(_camera.Aspect, 0.001f);
         return new SceneUniform
@@ -3200,15 +3207,15 @@ public sealed class Renderer : IDisposable
         _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
 
         int total = _overlayScratch.Count;
-        if (_overlayBuffer == null || _overlayCapacity < total)
+        if (_measureBuffer == null || _measureCapacity < total)
         {
-            _overlayBuffer?.Dispose();
-            _overlayCapacity = Math.Max(1024, total * 2);
-            _overlayBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_overlayCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+            _measureBuffer?.Dispose();
+            _measureCapacity = Math.Max(1024, total * 2);
+            _measureBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_measureCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
         }
 
         var data = _overlayScratch.ToArray();
-        _device.UpdateBuffer(_overlayBuffer, 0, data);
+        _device.UpdateBuffer(_measureBuffer, 0, data);
         return total > 0;
     }
 
@@ -3483,6 +3490,103 @@ public sealed class Renderer : IDisposable
         _overlayScratch.Add(new OverlayVertex { Position = c, Color = color });
     }
 
+    // ------------------------------------------------------------------ Light gizmos
+
+    private bool BuildLightsOverlay()
+    {
+        _overlayLineCount = 0;
+        _overlayTriCount = 0;
+        if (!_settings.ShowLights || _scene == null || _scene.Bounds.IsEmpty) return false;
+        var bounds = _scene.Bounds;
+        float radius = MathF.Max(bounds.Radius, 1e-4f);
+        Vector3 center = bounds.Center;
+        var keyDir = KeyLightDirection();
+        _overlayScratch.Clear();
+        // Lines first: sun rays, ring and direction arrow for the three lights.
+        AddLightGizmoLines(center, keyDir, _settings.KeyColor, _settings.KeyIntensity, radius * 0.085f, radius);
+        AddLightGizmoLines(center, FillLightDir, _settings.FillColor, _settings.FillIntensity, radius * 0.062f, radius);
+        AddLightGizmoLines(center, RimLightDir, _settings.RimColor, _settings.RimIntensity, radius * 0.072f, radius);
+        _overlayLineCount = (uint)_overlayScratch.Count;
+        // Camera-facing disc marks each light position.
+        AddLightGizmoDisc(center, keyDir, _settings.KeyColor, _settings.KeyIntensity, radius * 0.085f, radius);
+        AddLightGizmoDisc(center, FillLightDir, _settings.FillColor, _settings.FillIntensity, radius * 0.062f, radius);
+        AddLightGizmoDisc(center, RimLightDir, _settings.RimColor, _settings.RimIntensity, radius * 0.072f, radius);
+        _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
+        int total = _overlayScratch.Count;
+        if (total == 0) return false;
+        if (_overlayBuffer == null || _overlayCapacity < total)
+        {
+            _overlayBuffer?.Dispose();
+            _overlayCapacity = Math.Max(1024, total * 2);
+            _overlayBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_overlayCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+        }
+        var data = _overlayScratch.ToArray();
+        _device.UpdateBuffer(_overlayBuffer, 0, data);
+        return true;
+    }
+
+    private static Vector3 LightGizmoPosition(Vector3 center, Vector3 dir, float radius)
+        => center + dir * (radius * 1.65f);
+
+    private static Vector4 LightGizmoColor(Vector3 color, float intensity, float alpha)
+    {
+        var c = Vector3.Lerp(color, Vector3.One, 0.28f);
+        c = new Vector3(MathF.Max(c.X, 0.5f), MathF.Max(c.Y, 0.5f), MathF.Max(c.Z, 0.5f));
+        float strength = Math.Clamp(MathF.Max(intensity, 0f) / 2.5f, 0f, 1f);
+        return new Vector4(c, alpha + (1f - alpha) * strength);
+    }
+
+    private void AddLightGizmoLines(Vector3 center, Vector3 dir, Vector3 color, float intensity, float iconRadius, float radius)
+    {
+        var pos = LightGizmoPosition(center, dir, radius);
+        var right = Vector3.Normalize(_camera.Right);
+        var up = Vector3.Normalize(_camera.Up);
+        var lineColor = LightGizmoColor(color, intensity, 0.55f);
+        const int ringSegments = 20;
+        for (int i = 0; i < ringSegments; i++)
+        {
+            float a0 = MathF.PI * 2f * i / ringSegments;
+            float a1 = MathF.PI * 2f * (i + 1) / ringSegments;
+            Vector3 P(float a) => pos + (right * MathF.Cos(a) + up * MathF.Sin(a)) * iconRadius;
+            AddOverlayLine(P(a0), P(a1), lineColor);
+        }
+        // Sun rays around the disc.
+        for (int i = 0; i < 8; i++)
+        {
+            float a = MathF.PI * 2f * (i + 0.5f) / 8f;
+            var o = right * MathF.Cos(a) + up * MathF.Sin(a);
+            AddOverlayLine(pos + o * (iconRadius * 1.35f), pos + o * (iconRadius * 1.85f), lineColor);
+        }
+        // Arrow from the light towards the model: shows the direction the light travels.
+        Vector3 shaftStart = pos - dir * (iconRadius * 1.9f);
+        Vector3 shaftEnd = shaftStart - dir * (radius * 0.55f);
+        AddOverlayLine(shaftStart, shaftEnd, lineColor);
+        Vector3 side = Vector3.Cross(dir, _camera.Forward);
+        if (side.LengthSquared() < 1e-6f) side = right;
+        side = Vector3.Normalize(side);
+        float head = iconRadius * 1.5f;
+        AddOverlayLine(shaftEnd, shaftEnd + dir * head + side * (head * 0.55f), lineColor);
+        AddOverlayLine(shaftEnd, shaftEnd + dir * head - side * (head * 0.55f), lineColor);
+    }
+
+    private void AddLightGizmoDisc(Vector3 center, Vector3 dir, Vector3 color, float intensity, float iconRadius, float radius)
+    {
+        var pos = LightGizmoPosition(center, dir, radius);
+        var right = Vector3.Normalize(_camera.Right);
+        var up = Vector3.Normalize(_camera.Up);
+        var fill = LightGizmoColor(color, intensity, 0.25f);
+        fill.W = 0.30f + 0.25f * Math.Clamp(MathF.Max(intensity, 0f) / 2.5f, 0f, 1f);
+        const int segments = 20;
+        for (int i = 0; i < segments; i++)
+        {
+            float a0 = MathF.PI * 2f * i / segments;
+            float a1 = MathF.PI * 2f * (i + 1) / segments;
+            Vector3 p0 = pos + (right * MathF.Cos(a0) + up * MathF.Sin(a0)) * iconRadius;
+            Vector3 p1 = pos + (right * MathF.Cos(a1) + up * MathF.Sin(a1)) * iconRadius;
+            AddTri(pos, p0, p1, fill);
+        }
+    }
+
     // ------------------------------------------------------------------ Picking
 
     public bool Pick(float pixelX, float pixelY, out Vector3 worldPoint)
@@ -3732,6 +3836,7 @@ public sealed class Renderer : IDisposable
             _device.WaitForIdle();
             DisposeSceneResources();
             _overlayBuffer?.Dispose();
+            _measureBuffer?.Dispose();
             _gizmoBuffer?.Dispose();
             _cl.Dispose();
             _sceneSet.Dispose();

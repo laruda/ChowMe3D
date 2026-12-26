@@ -227,6 +227,9 @@
                             <ToggleButton x:Name="GridToggle" Style="{StaticResource ToolToggle}" Click="OnGridToggleClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="GridText" FontSize="12"/>
                             </ToggleButton>
+                            <ToggleButton x:Name="LightsToggle" Style="{StaticResource ToolToggle}" Click="OnLightsToggleClick" Margin="0,0,4,0" AutomationProperties.AutomationId="LightsToggle">
+                                <TextBlock x:Name="LightsText" FontSize="12"/>
+                            </ToggleButton>
                             <ToggleButton x:Name="WireToggle" Style="{StaticResource ToolToggle}" Click="OnWireToggleClick" Margin="0,0,4,0">
                                 <TextBlock x:Name="WireText" FontSize="12"/>
                             </ToggleButton>

@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     {
         public string Shading { get; set; } = "pbr";
         public bool ShowGrid { get; set; } = true;
+        public bool ShowLights { get; set; } = true;
         public bool Wireframe { get; set; }
         public bool Shadows { get; set; } = true;
         public bool FaceOrientation { get; set; }
@@ -527,6 +528,7 @@ public partial class MainWindow : Window
     {
         _sceneSettings.Shading = _settings.Shading;
         _sceneSettings.ShowGrid = _settings.ShowGrid;
+        _sceneSettings.ShowLights = _settings.ShowLights;
         _sceneSettings.Wireframe = _settings.Wireframe;
         _sceneSettings.Shadows = ProfileShadows(_settings);
         _sceneSettings.FaceOrientation = _settings.FaceOrientation;
@@ -2113,6 +2115,12 @@ public partial class MainWindow : Window
         _renderer?.MarkDirty();
     }
 
+    private void OnLightsClick(object? sender, RoutedEventArgs e)
+    {
+        _sceneSettings.ShowLights = LightsToggle.IsChecked == true;
+        _renderer?.MarkDirty();
+    }
+
     private void OnWireClick(object? sender, RoutedEventArgs e)
     {
         _sceneSettings.Wireframe = WireToggle.IsChecked == true;
@@ -2972,6 +2980,7 @@ public partial class MainWindow : Window
         if (EnginePresetCombo != null)
             EnginePresetCombo.SelectedIndex = _sceneSettings.EnginePreset switch { "unity" => 1, "unreal" => 2, "godot" => 3, _ => 0 };
         GridToggle.IsChecked = _sceneSettings.ShowGrid;
+        LightsToggle.IsChecked = _sceneSettings.ShowLights;
         WireToggle.IsChecked = _sceneSettings.Wireframe;
         ShadowToggle.IsChecked = _sceneSettings.Shadows;
         FaceToggle.IsChecked = _sceneSettings.FaceOrientation;

@@ -265,6 +265,8 @@ public sealed class SceneSettings
 
     // View helpers
     public bool ShowGrid { get; set; } = true;
+    /// <summary>Draws a small sun icon with a direction arrow for each light (key, fill, rim).</summary>
+    public bool ShowLights { get; set; } = true;
     public bool Wireframe { get; set; }
     /// <summary>Wireframe line colour (white by default).</summary>
     public Vector3 WireColor { get; set; } = Vector3.One;
