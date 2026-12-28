@@ -1053,7 +1053,7 @@ public static partial class Loc
         ["yoink.export.format"] = "形式",
         ["yoink.export.fps"] = "FPS",
         ["yoink.export.realTangents"] = "実際のタンジェント（リニアベイクなし）",
-        ["yoink.export.realTangents.tip"] = "3次カーブと一定カーブをそのまま書き出します: FBXはタンジェント付き、GLBはCUBICSPLINE/STEP。フレーム範囲を指定した場合やチェックを外した場合は選択したFPSでリニアにベイクします。オイラー回転とプログレッシブ回転はベイクします。",
+        ["yoink.export.realTangents.tip"] = "3次カーブと一定カーブをそのまま書き出します: FBXはタンジェント付き、GLBはCUBICSPLINE/STEP。フレーム範囲を指定した場合はカーブをベイクせずに切り詰めます。チェックを外した場合は選択したFPSでリニアにベイクします。オイラー回転とプログレッシブ回転はベイクします。",
         ["yoink.export.start"] = "開始フレーム",
         ["yoink.export.end"] = "終了フレーム（0 = 最後）",
         ["yoink.export.range.tip"] = "フレームは選んだ FPS で数えます。終了を 0 にするとアニメーション全体を書き出します。",

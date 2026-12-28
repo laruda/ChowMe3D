@@ -3969,16 +3969,20 @@ public partial class YoinkWindow : Window
         _ => ModelExportFormat.Fbx
     };
 
-    /// <summary>Bakes the animations to the export frame range and fps before writing them. With real tangents and no
-    /// frame range the original curves are kept; SceneExporter writes them as tangents or CUBICSPLINE/STEP.</summary>
+    /// <summary>Bakes the animations to the export frame range and fps before writing them. With real tangents the
+    /// curves are kept (and trimmed to the frame range without resampling) so SceneExporter writes them as tangents
+    /// or CUBICSPLINE/STEP. Without real tangents every take is resampled to linear keys at the chosen fps.</summary>
     private static List<AnimationData> BakeForExport(IReadOnlyList<AnimationData> anims, int startFrame, int endFrame, double fps, bool realTangents)
     {
         var result = new List<AnimationData>();
         foreach (var anim in anims)
         {
-            if (realTangents && startFrame == 0 && endFrame == 0)
+            if (realTangents)
             {
-                result.Add(anim);
+                var kept = startFrame == 0 && endFrame == 0 ? anim : AnimationCurveExport.Trim(anim, startFrame, endFrame, fps);
+                if (kept == null) continue;
+                kept.Name = anim.Name;
+                result.Add(kept);
                 continue;
             }
             var baked = AnimationRetargeter.Resample(anim, startFrame, endFrame, fps);

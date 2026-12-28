@@ -1703,6 +1703,40 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     Check("export-real-tangents-fallback", h6FallbackOk && h6LinearBakeOk && h6FallbackGlbOk,
         $"prep={h6FallbackOk} linear={h6LinearBakeOk} glbPos={h6FallbackPos.Interp}/{h6FallbackPos.Count} glbRot={h6FallbackRot.Interp}/{h6FallbackRot.Count}");
 
+    // Real tangents with a frame range: curves are trimmed (not baked to linear) and keep their cubic shape.
+    var h6RangeTrim = AnimationCurveExport.Trim(h6CubicAnim, 5, 15, 10) ?? h6CubicAnim;
+    bool h6RangeFullSame = ReferenceEquals(AnimationCurveExport.Trim(h6CubicAnim, 0, 0, 10), h6CubicAnim);
+    bool h6RangeDuration = Math.Abs(h6RangeTrim.Duration - 1.0) < 1e-6;
+    string h6GlbRangePath = Path.Combine(curveDir, "h6-range-real.glb");
+    SceneExporter.Export(h6ExportScene, h6GlbRangePath, ModelExportFormat.Glb, new[] { h6RangeTrim }, null, new ExportOptions { RealTangents = true });
+    var h6RangeInfo = H6SamplerInfo(h6GlbRangePath, "translation");
+    bool h6RangeCubicOk = h6RangeInfo.Interp == "CUBICSPLINE" && h6RangeInfo.Count == 2;
+    bool h6RangeTimesOk = false;
+    float h6RangeV0 = float.NaN, h6RangeV1 = float.NaN, h6RangeOut0 = float.NaN, h6RangeIn1 = float.NaN, h6RangeMid = float.NaN;
+    if (h6RangeCubicOk)
+    {
+        var times = H6GlbAccessor(h6GlbRangePath, h6RangeInfo.InAcc);
+        var vals = H6GlbAccessor(h6GlbRangePath, h6RangeInfo.OutAcc);
+        h6RangeTimesOk = Math.Abs(times[0]) < 1e-4f && Math.Abs(times[1] - 1f) < 1e-4f;
+        float dt = times[1] - times[0];
+        h6RangeV0 = vals[3];
+        h6RangeV1 = vals[12];
+        h6RangeOut0 = vals[6];
+        h6RangeIn1 = vals[9];
+        h6RangeMid = 0.5f * h6RangeV0 + 0.125f * h6RangeOut0 * dt + 0.5f * h6RangeV1 - 0.125f * h6RangeIn1 * dt;
+    }
+    bool h6RangeValuesOk = h6RangeCubicOk && h6RangeTimesOk
+        && Math.Abs(h6RangeV0 - 4.375f) < 1e-3f && Math.Abs(h6RangeV1 - 9.375f) < 1e-3f
+        && Math.Abs(h6RangeOut0 - 7.5f) < 1e-3f && Math.Abs(h6RangeIn1 - 2.5f) < 1e-3f
+        && Math.Abs(h6RangeMid - 7.5f) < 1e-3f;
+    string h6FbxRangePath = Path.Combine(curveDir, "h6-range-real.fbx");
+    SceneExporter.Export(h6ExportScene, h6FbxRangePath, ModelExportFormat.Fbx, new[] { h6RangeTrim }, null, new ExportOptions { RealTangents = true });
+    string h6FbxRangeText = File.ReadAllText(h6FbxRangePath);
+    bool h6FbxRangeOk = h6FbxRangeText.Contains("a: 24584")
+        && h6FbxRangeText.Contains("a: 7.5,0,1,1,0,2.5,1,1");
+    Check("export-real-tangents-range", h6RangeFullSame && h6RangeDuration && h6RangeValuesOk && h6FbxRangeOk,
+        $"glb={h6RangeInfo.Interp}/{h6RangeInfo.Count} times={h6RangeTimesOk} v0={h6RangeV0:0.###} v1={h6RangeV1:0.###} out0={h6RangeOut0:0.###} in1={h6RangeIn1:0.###} mid={h6RangeMid:0.###} fbx={h6FbxRangeOk} dur={h6RangeTrim.Duration:0.###} full={h6RangeFullSame}");
+
     // H7: quality-of-life checks and wider coverage of the H1-H6 features.
     var h7UndoScene = new ModelScene { FileName = "h7undo", FilePath = "h7undo" };
     h7UndoScene.Nodes.Add(new NodeData { Name = "Root" });

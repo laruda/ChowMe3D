@@ -1073,7 +1073,7 @@ public static partial class Loc
         ["yoink.export.format"] = ("Formato", "Format"),
         ["yoink.export.fps"] = ("FPS", "FPS"),
         ["yoink.export.realTangents"] = ("Tangentes reales (sin bake lineal)", "Real tangents (no linear bake)"),
-        ["yoink.export.realTangents.tip"] = ("Exporta curvas cúbicas y constantes tal cual: FBX con tangentes y GLB CUBICSPLINE/STEP. Con rango de fotogramas o sin la casilla se hornea en lineal a los FPS elegidos. La rotación Euler o progresiva se hornea.", "Exports cubic and constant curves as they are: FBX with tangents and GLB CUBICSPLINE/STEP. With a frame range or without the checkbox it bakes to linear at the chosen FPS. Euler or progressive rotation is baked."),
+        ["yoink.export.realTangents.tip"] = ("Exporta curvas cúbicas y constantes tal cual: FBX con tangentes y GLB CUBICSPLINE/STEP. Con rango de fotogramas se recortan las curvas sin hornearlas. Sin la casilla se hornea en lineal a los FPS elegidos. La rotación Euler o progresiva se hornea.", "Exports cubic and constant curves as they are: FBX with tangents and GLB CUBICSPLINE/STEP. With a frame range the curves are trimmed without baking. Without the checkbox it bakes to linear at the chosen FPS. Euler or progressive rotation is baked."),
         ["yoink.export.start"] = ("Fotograma inicial", "Start frame"),
         ["yoink.export.end"] = ("Fotograma final (0 = final)", "End frame (0 = end)"),
         ["yoink.export.range.tip"] = ("Fotogramas contados a los FPS elegidos. Con 0 en el final se exporta toda la animación.", "Frames counted at the chosen FPS. With 0 as the end the whole animation is exported."),
