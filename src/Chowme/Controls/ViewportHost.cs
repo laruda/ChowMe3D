@@ -165,6 +165,7 @@ public sealed class ViewportHost : HwndHost
     private bool _trackingMouseLeave;
     private bool _leftDown, _leftMoved, _orbiting, _panning, _lightDrag;
     private bool _staleClickCandidate;
+    private bool _poseDragging;
     private long _lastClickTicks;
     private int _lastClickX, _lastClickY;
     private bool _cursorSet;
@@ -176,6 +177,14 @@ public sealed class ViewportHost : HwndHost
     private IntPtr _cursorArrow, _cursorCross, _cursorSizeAll;
 
     public bool MeasureMode { get; set; }
+    /// <summary>Transform mode: a left drag on a bone handle is sent to the pose edit callbacks instead of orbiting the camera.</summary>
+    public bool PoseEditMode { get; set; }
+    public Func<float, float, bool>? PoseEditStart { get; set; }
+    /// <summary>Called while a handle is dragged: pixel X, pixel Y and the total drag in pixels from the press point.</summary>
+    public Action<float, float, float, float>? PoseEditDrag { get; set; }
+    public Action? PoseEditEnd { get; set; }
+    /// <summary>Called while the mouse moves over the viewport in Transform mode.</summary>
+    public Action<float, float>? PoseHover { get; set; }
     public bool IsRendererReady => _renderer != null;
     public string? InitializationError { get; private set; }
     public Renderer? Renderer => _renderer;
@@ -549,7 +558,7 @@ public sealed class ViewportHost : HwndHost
     {
         if (!force && _cursorSet) return;
         _cursorSet = true;
-        IntPtr cursor = MeasureMode ? _cursorCross : _lightDrag ? _cursorSizeAll : _cursorArrow;
+        IntPtr cursor = MeasureMode ? _cursorCross : (_lightDrag || _poseDragging) ? _cursorSizeAll : _cursorArrow;
         SetCursor(cursor);
     }
 
@@ -572,12 +581,29 @@ public sealed class ViewportHost : HwndHost
         if (_renderer.Camera.FlyMode) _pendingLookX = _pendingLookY = 0f;
 
         // Clicking an axis ball on the corner gizmo snaps the view to that axis (Blender style).
-        if (!MeasureMode && !isDouble && !IsKeyDown(VK_MENU) && _renderer.TryPickGizmoAxis(x, y, out int gizmoAxis, out int gizmoSign))
+        if (!PoseEditMode && !MeasureMode && !isDouble && !IsKeyDown(VK_MENU) && _renderer.TryPickGizmoAxis(x, y, out int gizmoAxis, out int gizmoSign))
         {
             Activated?.Invoke(this);
             SetFocus(_hwnd);
             ApplyGizmoAxisView(gizmoAxis, gizmoSign);
             _renderer.UpdateGizmoHover(x, y);
+            return;
+        }
+
+        // Transform mode: a press on a bone handle starts a pose drag instead of orbiting.
+        if (PoseEditMode && !MeasureMode && PoseEditStart != null && PoseEditStart(x, y))
+        {
+            _downX = x;
+            _downY = y;
+            _leftDown = true;
+            _leftMoved = false;
+            _staleClickCandidate = false;
+            _orbiting = false;
+            _lightDrag = false;
+            _poseDragging = true;
+            SetCapture(_hwnd);
+            ApplyCursor(force: true);
+            LogInput($"pose-down x={x} y={y}");
             return;
         }
 
@@ -622,6 +648,7 @@ public sealed class ViewportHost : HwndHost
             _mouseX = x;
             _mouseY = y;
             _renderer.UpdateGizmoHover(x, y);
+            if (PoseEditMode) PoseHover?.Invoke(x, y);
             ApplyCursor();
             return;
         }
@@ -629,9 +656,17 @@ public sealed class ViewportHost : HwndHost
         float dy = y - _mouseY;
         _mouseX = x;
         _mouseY = y;
+        if (_poseDragging)
+        {
+            if (!IsKeyDown(VK_LBUTTON)) { CancelStalePoseDrag(); return; }
+            if (Math.Abs(x - _downX) + Math.Abs(y - _downY) > 1) _leftMoved = true;
+            PoseEditDrag?.Invoke(x, y, x - _downX, y - _downY);
+            return;
+        }
         if (!_orbiting && !_panning && !_lightDrag)
         {
             _renderer.UpdateGizmoHover(x, y);
+            if (PoseEditMode) PoseHover?.Invoke(x, y);
             ApplyCursor();
             return;
         }
@@ -678,6 +713,16 @@ public sealed class ViewportHost : HwndHost
         }
     }
 
+    private void CancelStalePoseDrag()
+    {
+        LogInput("stale-pose-drag cancelled");
+        _poseDragging = false;
+        _leftDown = false;
+        try { ReleaseCapture(); } catch { /* ignore */ }
+        PoseEditEnd?.Invoke();
+        ApplyCursor(force: true);
+    }
+
     private void CancelStaleLeftDrag()
     {
         LogInput("stale-left-drag cancelled");
@@ -701,6 +746,11 @@ public sealed class ViewportHost : HwndHost
     /// <summary>Recovers when the mouse button release was lost (for example after a window switch).</summary>
     private void GuardStaleButtons()
     {
+        if (_poseDragging)
+        {
+            if (!IsKeyDown(VK_LBUTTON)) CancelStalePoseDrag();
+            return;
+        }
         if (_orbiting || _lightDrag)
         {
             if (!IsKeyDown(VK_LBUTTON)) CancelStaleLeftDrag();
@@ -714,6 +764,19 @@ public sealed class ViewportHost : HwndHost
     private void OnNativeLeftUp(int x, int y)
     {
         if (_renderer == null) return;
+        if (_poseDragging)
+        {
+            _poseDragging = false;
+            _leftDown = false;
+            _orbiting = false;
+            _lightDrag = false;
+            _staleClickCandidate = false;
+            if (!_panning) ReleaseCapture();
+            PoseEditEnd?.Invoke();
+            ApplyCursor(force: true);
+            LogInput("pose-up");
+            return;
+        }
         bool wasClick = (_leftDown || _staleClickCandidate) && !_leftMoved;
         _staleClickCandidate = false;
         _orbiting = false;
@@ -751,8 +814,11 @@ public sealed class ViewportHost : HwndHost
 
     private void CancelDrag()
     {
+        bool wasPose = _poseDragging;
         _leftDown = _orbiting = _panning = _lightDrag = false;
+        _poseDragging = false;
         _cursorSet = false;
+        if (wasPose) PoseEditEnd?.Invoke();
     }
 
     private static bool IsFlyMovementVk(int vk) => vk is 0x57 or 0x41 or 0x53 or 0x44 or 0x51 or 0x45 or 0x26 or 0x28 or 0x25 or 0x27;
@@ -1076,10 +1142,42 @@ public sealed class ViewportHost : HwndHost
     public void StepAnimationFrame(int direction) => _renderer?.StepAnimationFrame(direction);
     public void ClearMeasurement() => _renderer?.ClearMeasurement();
 
-    public void SaveScreenshot(string path)
+    public void SaveScreenshot(string path, bool transparent = false)
     {
         if (_renderer == null) throw new InvalidOperationException("The viewport is not ready.");
-        _renderer.SaveScreenshot(path);
+        _renderer.SaveScreenshot(path, transparent);
+    }
+
+    /// <summary>Renders a full turn of the model as an animated GIF.</summary>
+    public void SaveTurntableGif(string path, int frames, int fps, int width, int height, bool transparent = false)
+    {
+        if (_renderer == null) throw new InvalidOperationException("The viewport is not ready.");
+        _renderer.SaveTurntableGif(path, frames, fps, width, height, transparent);
+        _renderer.MarkDirty();
+    }
+
+    /// <summary>Renders a full turn of the model as a transparent PNG sprite sheet.</summary>
+    public void SaveTurntableSheet(string path, int frames = 36, int columns = 6, int frameSize = 256, bool transparent = true)
+    {
+        if (_renderer == null) throw new InvalidOperationException("The viewport is not ready.");
+        _renderer.SaveTurntableSheet(path, frames, columns, frameSize, transparent);
+        _renderer.MarkDirty();
+    }
+
+    /// <summary>Renders a full turn of the model as an MP4 video.</summary>
+    public void SaveTurntableVideo(string path, int frames = 72, int fps = 24, int width = 640, int height = 640)
+    {
+        if (_renderer == null) throw new InvalidOperationException("The viewport is not ready.");
+        _renderer.SaveTurntableVideo(path, frames, fps, width, height);
+        _renderer.MarkDirty();
+    }
+
+    /// <summary>Renders the selected animation as an MP4 video.</summary>
+    public void SaveAnimationVideo(string path, int width = 640, int height = 640, int fps = 30)
+    {
+        if (_renderer == null) throw new InvalidOperationException("The viewport is not ready.");
+        _renderer.SaveAnimationVideo(path, width, height, fps);
+        _renderer.MarkDirty();
     }
 
     public void SetMeasureMode(bool enabled)

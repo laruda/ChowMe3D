@@ -62,6 +62,8 @@ public static class GlbExporter
         private readonly JsonArray _animationsJson = new();
         private readonly Dictionary<TextureData, int> _textureIndex = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<int> _meshAttachedNodes = new();
+        private readonly Dictionary<int, int> _meshGltfNode = new();
+        private readonly Dictionary<int, List<int>> _meshMorphTargets = new();
 
         public Builder(ModelScene scene, List<AnimationData> animations, bool vrm, IReadOnlyDictionary<HumanBoneId, int>? humanoid)
         {
@@ -150,7 +152,11 @@ public static class GlbExporter
 
                 _nodeObjects.Add(obj);
                 _children.Add(new List<int>());
-                int parent = node.Parent;
+            }
+            // Second pass: the export wrapper root can be appended after its children.
+            for (int i = 0; i < scene.Nodes.Count; i++)
+            {
+                int parent = scene.Nodes[i].Parent;
                 if (parent >= 0 && parent < scene.Nodes.Count && parent != i)
                     _children[parent].Add(i);
                 else
@@ -252,10 +258,12 @@ public static class GlbExporter
                 var targets = new JsonArray();
                 var targetNames = new JsonArray();
                 var targetWeights = new JsonArray();
+                var morphTargetOrder = new List<int>();
                 for (int t = 0; t < mesh.MorphTargets.Count; t++)
                 {
                     var mt = mesh.MorphTargets[t];
                     if (mt.Vertices.Length == 0 || !mesh.MorphTargetModifiesMesh(t)) continue;
+                    morphTargetOrder.Add(t);
                     int count = Math.Min(vcount, mt.Vertices.Length);
                     var dpos = new float[vcount * 3];
                     var dnrm = new float[vcount * 3];
@@ -312,6 +320,7 @@ public static class GlbExporter
                 {
                     _nodeObjects[owner]["mesh"] = gltfMeshIndex;
                     if (skinIndex >= 0) _nodeObjects[owner]["skin"] = skinIndex;
+                    _meshGltfNode[mi] = owner;
                 }
                 else
                 {
@@ -325,7 +334,9 @@ public static class GlbExporter
                     _nodeObjects.Add(extra);
                     _children.Add(new List<int>());
                     _children[owner].Add(extraIndex);
+                    _meshGltfNode[mi] = extraIndex;
                 }
+                if (morphTargetOrder.Count > 0) _meshMorphTargets[mi] = morphTargetOrder;
             }
         }
 
@@ -489,6 +500,7 @@ public static class GlbExporter
                         int count = ch.RotationKeys.Length;
                         var times = new float[count];
                         var vals = new float[count * 4];
+                        bool allStep = ch.RotationKeys.All(k => k.Interpolation == KeyInterpolation.Step);
                         for (int i = 0; i < count; i++)
                         {
                             var key = ch.RotationKeys[i];
@@ -499,36 +511,49 @@ public static class GlbExporter
                             else q = Quaternion.Normalize(q);
                             vals[i * 4] = q.X; vals[i * 4 + 1] = q.Y; vals[i * 4 + 2] = q.Z; vals[i * 4 + 3] = q.W;
                         }
-                        AddAnimationChannel(channels, samplers, ch.NodeIndex, "rotation", times, vals, 4, "VEC4");
+                        AddAnimationChannel(channels, samplers, ch.NodeIndex, "rotation", times, vals, 4, "VEC4", allStep ? "STEP" : "LINEAR");
                     }
 
                     if (ch.PositionKeys.Length > 0)
-                    {
-                        int count = ch.PositionKeys.Length;
-                        var times = new float[count];
-                        var vals = new float[count * 3];
-                        for (int i = 0; i < count; i++)
-                        {
-                            var key = ch.PositionKeys[i];
-                            times[i] = (float)(key.Time / tps);
-                            vals[i * 3] = key.Value.X; vals[i * 3 + 1] = key.Value.Y; vals[i * 3 + 2] = key.Value.Z;
-                        }
-                        AddAnimationChannel(channels, samplers, ch.NodeIndex, "translation", times, vals, 3, "VEC3");
-                    }
+                        AddVectorChannel(channels, samplers, ch.NodeIndex, "translation", ch.PositionKeys, tps);
 
                     if (ch.ScalingKeys.Length > 0)
+                        AddVectorChannel(channels, samplers, ch.NodeIndex, "scale", ch.ScalingKeys, tps);
+                }
+
+                // Morph target weights: one glTF channel per mesh with path "weights".
+                foreach (var group in anim.MorphChannels.Where(m => m.Keys.Length > 0).GroupBy(m => m.MeshIndex))
+                {
+                    if (!_meshGltfNode.TryGetValue(group.Key, out int morphNode)) continue;
+                    if (!_meshMorphTargets.TryGetValue(group.Key, out var order) || order.Count == 0) continue;
+                    if (group.Key < 0 || group.Key >= _scene.Meshes.Count) continue;
+                    int targetCount = order.Count;
+                    var byTarget = new Dictionary<int, MorphChannelData>();
+                    foreach (var mc in group)
                     {
-                        int count = ch.ScalingKeys.Length;
-                        var times = new float[count];
-                        var vals = new float[count * 3];
-                        for (int i = 0; i < count; i++)
-                        {
-                            var key = ch.ScalingKeys[i];
-                            times[i] = (float)(key.Time / tps);
-                            vals[i * 3] = key.Value.X; vals[i * 3 + 1] = key.Value.Y; vals[i * 3 + 2] = key.Value.Z;
-                        }
-                        AddAnimationChannel(channels, samplers, ch.NodeIndex, "scale", times, vals, 3, "VEC3");
+                        if (mc.TargetIndex >= 0 && mc.TargetIndex < _scene.Meshes[group.Key].MorphTargets.Count)
+                            byTarget[mc.TargetIndex] = mc;
                     }
+                    if (byTarget.Count == 0) continue;
+                    var timeList = group.SelectMany(m => m.Keys.Select(k => (float)(k.Time / tps))).Distinct().OrderBy(t => t).ToList();
+                    if (timeList.Count == 0) continue;
+                    var times = timeList.ToArray();
+                    var vals = new float[times.Length * targetCount];
+                    for (int ti = 0; ti < targetCount; ti++)
+                    {
+                        int morphTarget = order[ti];
+                        for (int ki = 0; ki < times.Length; ki++)
+                        {
+                            float w = 0f;
+                            if (byTarget.TryGetValue(morphTarget, out var mc))
+                            {
+                                float tick = times[ki] * (float)tps;
+                                w = SampleMorph(mc.Keys, tick);
+                            }
+                            vals[ki * targetCount + ti] = w;
+                        }
+                    }
+                    AddAnimationChannel(channels, samplers, morphNode, "weights", times, vals, 1, "SCALAR");
                 }
 
                 if (channels.Count == 0) continue;
@@ -541,7 +566,77 @@ public static class GlbExporter
             }
         }
 
-        private void AddAnimationChannel(JsonArray channels, JsonArray samplers, int node, string path, float[] times, float[] values, int components, string valueType)
+        private static float SampleMorph(MorphKeyData[] keys, float t)
+        {
+            if (keys.Length == 0) return 0f;
+            if (keys.Length == 1 || t <= keys[0].Time) return keys[0].Value;
+            if (t >= keys[^1].Time) return keys[^1].Value;
+            for (int i = 1; i < keys.Length; i++)
+            {
+                if (t <= keys[i].Time)
+                {
+                    var a = keys[i - 1];
+                    var b = keys[i];
+                    double span = b.Time - a.Time;
+                    float f = span > 1e-12 ? (float)((t - a.Time) / span) : 0f;
+                    return a.Value + (b.Value - a.Value) * f;
+                }
+            }
+            return keys[^1].Value;
+        }
+
+        private void AddVectorChannel(JsonArray channels, JsonArray samplers, int node, string path, VectorKeyData[] keys, double tps)
+        {
+            int count = keys.Length;
+            if (count == 0) return;
+            var times = new float[count];
+            for (int i = 0; i < count; i++) times[i] = (float)(keys[i].Time / tps);
+            if (AnimationCurveExport.AllStep(keys))
+            {
+                var stepVals = new float[count * 3];
+                for (int i = 0; i < count; i++)
+                {
+                    stepVals[i * 3] = keys[i].Value.X;
+                    stepVals[i * 3 + 1] = keys[i].Value.Y;
+                    stepVals[i * 3 + 2] = keys[i].Value.Z;
+                }
+                AddAnimationChannel(channels, samplers, node, path, times, stepVals, 3, "VEC3", "STEP");
+                return;
+            }
+            if (AnimationCurveExport.HasCubic(keys))
+            {
+                var ins = new double[3][];
+                var outs = new double[3][];
+                for (int axis = 0; axis < 3; axis++)
+                    AnimationCurveExport.VectorTangents(keys, tps, axis, out ins[axis], out outs[axis]);
+                var cubicVals = new float[count * 9];
+                for (int i = 0; i < count; i++)
+                {
+                    int b = i * 9;
+                    cubicVals[b] = (float)ins[0][i];
+                    cubicVals[b + 1] = (float)ins[1][i];
+                    cubicVals[b + 2] = (float)ins[2][i];
+                    cubicVals[b + 3] = keys[i].Value.X;
+                    cubicVals[b + 4] = keys[i].Value.Y;
+                    cubicVals[b + 5] = keys[i].Value.Z;
+                    cubicVals[b + 6] = (float)outs[0][i];
+                    cubicVals[b + 7] = (float)outs[1][i];
+                    cubicVals[b + 8] = (float)outs[2][i];
+                }
+                AddAnimationChannel(channels, samplers, node, path, times, cubicVals, 3, "VEC3", "CUBICSPLINE");
+                return;
+            }
+            var vals = new float[count * 3];
+            for (int i = 0; i < count; i++)
+            {
+                vals[i * 3] = keys[i].Value.X;
+                vals[i * 3 + 1] = keys[i].Value.Y;
+                vals[i * 3 + 2] = keys[i].Value.Z;
+            }
+            AddAnimationChannel(channels, samplers, node, path, times, vals, 3, "VEC3", "LINEAR");
+        }
+
+        private void AddAnimationChannel(JsonArray channels, JsonArray samplers, int node, string path, float[] times, float[] values, int components, string valueType, string interpolation = "LINEAR")
         {
             if (times.Length == 0) return;
             var cleanTimes = new float[times.Length];
@@ -559,7 +654,7 @@ public static class GlbExporter
             {
                 ["input"] = input,
                 ["output"] = output,
-                ["interpolation"] = "LINEAR"
+                ["interpolation"] = interpolation
             });
             channels.Add(new JsonObject
             {

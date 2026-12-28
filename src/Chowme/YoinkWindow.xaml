@@ -230,6 +230,22 @@
                         <StackPanel>
                             <TextBlock x:Name="HeadingText" FontSize="15" FontWeight="SemiBold" Margin="2,0,0,4" TextWrapping="Wrap"/>
 
+                            <!-- Mode switcher: setup (models, mapping, animations) vs Animation Editing (blend and pose tools) -->
+                            <Grid Margin="0,2,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton x:Name="ModeSetupToggle" Grid.Column="0" Style="{StaticResource ToolToggle}" IsChecked="True" Click="OnModeToggleClick" HorizontalAlignment="Stretch" Padding="8,7" Margin="0,0,0,4">
+                                    <TextBlock x:Name="ModeSetupText" FontSize="11.5"/>
+                                </ToggleButton>
+                                <ToggleButton x:Name="ModeEditingToggle" Grid.Column="2" Style="{StaticResource ToolToggle}" Click="OnModeToggleClick" HorizontalAlignment="Stretch" Padding="8,7" Margin="0,0,0,4">
+                                    <TextBlock x:Name="ModeEditingText" FontSize="11.5"/>
+                                </ToggleButton>
+                            </Grid>
+
+                            <StackPanel x:Name="SetupPanel">
                             <!-- Target -->
                             <Border x:Name="TargetCard" Style="{StaticResource Card}" AllowDrop="True"
                                     DragEnter="OnDropDragEnter" DragOver="OnDropDragOver" DragLeave="OnDropDragLeave" Drop="OnTargetDrop">
@@ -256,6 +272,16 @@
                                         </Button>
                                     </Grid>
                                     <TextBlock x:Name="SourceHint" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,4,0,5"/>
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ListBox x:Name="SourceList" Grid.Column="0" Style="{StaticResource DarkListBox}" Height="76" SelectionChanged="OnSourceSelectionChanged"/>
+                                        <Button x:Name="RemoveSourceButton" Grid.Column="1" Style="{StaticResource ActionButton}" Click="OnRemoveSourceClick" Margin="6,0,0,0" VerticalAlignment="Bottom">
+                                            <TextBlock x:Name="RemoveSourceText" FontSize="11.5"/>
+                                        </Button>
+                                    </Grid>
                                     <TextBlock x:Name="SourceInfo" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
@@ -378,6 +404,7 @@
                                     </Border>
                                 </StackPanel>
                             </Border>
+                            </StackPanel>
 
                             <!-- Target animations (originals + added, removable) -->
                             <Border Style="{StaticResource Card}">
@@ -404,6 +431,7 @@
                                     </Grid>
                                     <ListBox x:Name="TargetAnimList" Style="{StaticResource DarkListBox}" Height="124" SelectionChanged="OnTargetAnimSelectionChanged" MouseDoubleClick="OnTargetAnimDoubleClick"/>
                                     <TextBlock x:Name="TargetAnimsEmptyText" FontSize="11.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="2,4,0,0"/>
+                                    <StackPanel x:Name="TargetManagePanel">
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
                                         <Button x:Name="RenameAddedButton" Style="{StaticResource ActionButton}" Click="OnRenameAddedClick">
                                             <TextBlock x:Name="RenameAddedText" FontSize="11.5"/>
@@ -432,75 +460,72 @@
                                             <TextBlock x:Name="ResetAddedText" FontSize="11.5"/>
                                         </Button>
                                     </WrapPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                        <Button x:Name="PoseButton" Style="{StaticResource ActionButton}" Click="OnPoseClick">
-                                            <TextBlock x:Name="PoseText" FontSize="11.5"/>
-                                        </Button>
                                     </StackPanel>
-                                    <WrapPanel Margin="0,6,0,0">
-                                        <ComboBox x:Name="BlendACombo" Style="{StaticResource DarkCombo}" Width="92"/>
-                                        <ComboBox x:Name="BlendBCombo" Style="{StaticResource DarkCombo}" Width="92" Margin="4,0,0,0"/>
-                                        <TextBlock x:Name="BlendFactorLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="8,0,3,0"/>
-                                        <TextBox x:Name="BlendFactorBox" Style="{StaticResource YoinkField}" Width="40" Text="0.5"/>
-                                        <Button x:Name="BlendButton" Style="{StaticResource ActionButton}" Click="OnBlendClick" Margin="6,0,0,0">
-                                            <TextBlock x:Name="BlendText" FontSize="11.5"/>
-                                        </Button>
-                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
+
+                            <!-- Animation Editing mode: blend, join, loop, pose and handle tools -->
+                            <StackPanel x:Name="EditingPanel" Visibility="Collapsed">
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock x:Name="EditingTitle" Style="{StaticResource SectionHeader}"/>
+                                        <TextBlock x:Name="EditingHint" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                        <WrapPanel Margin="0,0,0,4">
+                                            <ToggleButton x:Name="TransformToggle" Style="{StaticResource ToolToggle}" Click="OnTransformToggleClick" Padding="8,4" Margin="0,0,8,4">
+                                                <TextBlock x:Name="TransformText" FontSize="11.5"/>
+                                            </ToggleButton>
+                                            <TextBlock x:Name="PoseToolLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <ComboBox x:Name="PoseToolCombo" Style="{StaticResource DarkCombo}" Width="104" SelectionChanged="OnPoseToolChanged" Margin="0,0,0,4"/>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,4,0,0">
+                                            <TextBlock x:Name="BlendLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <ComboBox x:Name="BlendACombo" Style="{StaticResource DarkCombo}" Width="92"/>
+                                            <ComboBox x:Name="BlendBCombo" Style="{StaticResource DarkCombo}" Width="92" Margin="4,0,0,0"/>
+                                            <TextBlock x:Name="BlendFactorLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="8,0,3,0"/>
+                                            <TextBox x:Name="BlendFactorBox" Style="{StaticResource YoinkField}" Width="40" Text="0.5"/>
+                                            <Button x:Name="BlendButton" Style="{StaticResource ActionButton}" Click="OnBlendClick" Margin="6,0,0,0">
+                                                <TextBlock x:Name="BlendText" FontSize="11.5"/>
+                                            </Button>
+                                            <Button x:Name="CompareAnimButton" Style="{StaticResource ActionButton}" Click="OnCompareAnimationsClick" Margin="6,0,0,0">
+                                                <TextBlock x:Name="CompareAnimText" FontSize="11.5"/>
+                                            </Button>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,6,0,0">
+                                            <TextBlock x:Name="JoinBlendLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                            <TextBox x:Name="JoinBlendBox" Style="{StaticResource YoinkField}" Width="40" Text="0.25"/>
+                                            <Button x:Name="JoinButton" Style="{StaticResource ActionButton}" Click="OnJoinClick" Margin="6,0,0,0">
+                                                <TextBlock x:Name="JoinText" FontSize="11.5"/>
+                                            </Button>
+                                            <Button x:Name="LoopCheckButton" Style="{StaticResource ActionButton}" Click="OnLoopCheckClick" Margin="6,0,0,0">
+                                                <TextBlock x:Name="LoopCheckText" FontSize="11.5"/>
+                                            </Button>
+                                            <Button x:Name="CloseLoopButton" Style="{StaticResource ActionButton}" Click="OnCloseLoopClick" Margin="6,0,0,0">
+                                                <TextBlock x:Name="CloseLoopText" FontSize="11.5"/>
+                                            </Button>
+                                        </WrapPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                            <Button x:Name="PoseButton" Style="{StaticResource ActionButton}" Click="OnPoseClick">
+                                                <TextBlock x:Name="PoseText" FontSize="11.5"/>
+                                            </Button>
+                                            <Button x:Name="OpenAnimationEditorButton" Style="{StaticResource ActionButton}" Click="OnOpenAnimationEditorClick" Margin="6,0,0,0">
+                                                <TextBlock x:Name="OpenAnimationEditorText" FontSize="11.5"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
 
-                                            <Grid Grid.Row="1" Margin="0,10,0,0">
+                        <Grid Grid.Row="1" Margin="0,10,0,0">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" TextWrapping="Wrap" Margin="2,0,2,8"/>
-                            <Grid Grid.Row="1" Margin="0,0,0,6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ExportModeLabel" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="2,0,8,0"/>
-                                <ComboBox x:Name="ExportModeCombo" Grid.Column="1" Style="{StaticResource DarkCombo}" SelectionChanged="OnExportModeChanged"/>
-                            </Grid>
-                            <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="2,0,0,6">
-                                <TextBlock x:Name="ExportFormatLabel" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <ComboBox x:Name="ExportFormatCombo" Style="{StaticResource DarkCombo}" Width="86" SelectionChanged="OnExportSettingChanged"/>
-                                <TextBlock x:Name="ExportFpsLabel" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="14,0,6,0"/>
-                                <ComboBox x:Name="ExportFpsCombo" Style="{StaticResource DarkCombo}" Width="64" SelectionChanged="OnExportSettingChanged"/>
-                            </StackPanel>
-                            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="2,0,0,6">
-                                <TextBlock x:Name="ExportStartLabel" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                <TextBox x:Name="ExportStartBox" Style="{StaticResource YoinkField}" Width="42" Text="0"/>
-                                <TextBlock x:Name="ExportEndLabel" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                                <TextBox x:Name="ExportEndBox" Style="{StaticResource YoinkField}" Width="42" Text="0"/>
-                            </StackPanel>
-                            <StackPanel Grid.Row="4" Margin="2,0,0,8">
-                                <CheckBox x:Name="ExportBatchCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Margin="0,0,0,4" Click="OnExportBatchChanged">
-                                    <TextBlock x:Name="ExportBatchText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}"/>
-                                </CheckBox>
-                                <CheckBox x:Name="ExportNoPromptCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnExportNoPromptChanged">
-                                    <TextBlock x:Name="ExportNoPromptText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" TextWrapping="Wrap"/>
-                                </CheckBox>
-                            </StackPanel>
-                            <Grid Grid.Row="5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="ExportButton" Style="{StaticResource PrimaryButton}" Click="OnExportClick" Padding="12,10">
-                                    <TextBlock x:Name="ExportText" FontSize="13" FontWeight="SemiBold"/>
-                                </Button>
-                                <Button x:Name="ExportSelectedButton" Grid.Column="1" Style="{StaticResource ActionButton}" Click="OnExportSelectedAddedClick" Margin="6,0,0,0" Padding="8,8" VerticalAlignment="Stretch">
-                                    <TextBlock x:Name="ExportSelectedText" FontSize="11.5" TextWrapping="Wrap" MaxWidth="104" TextAlignment="Center"/>
-                                </Button>
-                            </Grid>
+                            <Button x:Name="OpenExportButton" Grid.Row="1" Style="{StaticResource PrimaryButton}" Click="OnOpenExportClick" Padding="12,10">
+                                <TextBlock x:Name="OpenExportText" FontSize="13" FontWeight="SemiBold"/>
+                            </Button>
                         </Grid>
                 </Grid>
             </Border>

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Chowme.Core;
 using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.PixelFormats;
 using Veldrid;
 
@@ -276,6 +277,7 @@ public sealed class Renderer : IDisposable
     private uint _sceneTargetW;
     private uint _sceneTargetH;
     private readonly Dictionary<MapOverrideConfig, MapOverrideGpu> _mapOverrides = new();
+    private bool _alphaCapture;
 
     private readonly OrbitCamera _camera = new();
     private readonly List<MeshGpu> _meshes = new();
@@ -298,6 +300,12 @@ public sealed class Renderer : IDisposable
     private uint _overlayTriCount;
     private readonly List<OverlayVertex> _overlayScratch = new();
     private DeviceBuffer? _highlightBuffer;
+    private DeviceBuffer? _poseBuffer;
+    private int _poseCapacity;
+    private readonly List<int> _poseHandles = new();
+    private readonly HashSet<int> _poseModified = new();
+    private int _poseSelectedNode = -1;
+    private int _poseHoverNode = -1;
     private int _highlightCapacity;
     private int _highlightNode = -1;
     private int _gizmoHoverAxis = -1;
@@ -2612,7 +2620,7 @@ public sealed class Renderer : IDisposable
 
         bool shadowsEnabled = _settings.Shadows && _scene != null;
 
-        bool postActive = PostActive();
+        bool postActive = PostActive() && !_alphaCapture;
         Framebuffer sceneTarget = framebuffer;
         if (postActive)
         {
@@ -2650,15 +2658,19 @@ public sealed class Renderer : IDisposable
         _cl.SetFramebuffer(sceneTarget);
         _cl.SetViewport(0, new Viewport(0, 0, width, height, 0, 1));
         _cl.SetScissorRect(0, 0, 0, width, height);
-        _cl.ClearColorTarget(0, new RgbaFloat(sceneUniform.BackgroundTop.X, sceneUniform.BackgroundTop.Y, sceneUniform.BackgroundTop.Z, 1));
+        // Transparent captures clear to transparent black so silhouette edges do not blend with the background color.
+        _cl.ClearColorTarget(0, _alphaCapture ? new RgbaFloat(0f, 0f, 0f, 0f) : new RgbaFloat(sceneUniform.BackgroundTop.X, sceneUniform.BackgroundTop.Y, sceneUniform.BackgroundTop.Z, 1f));
         _cl.ClearDepthStencil(1f);
 
-        // Background
-        _cl.SetPipeline(_backgroundPipeline);
-        _cl.SetGraphicsResourceSet(0, _sceneSet);
-        _cl.SetGraphicsResourceSet(1, _envSet);
-        if (_bgImageSet != null) _cl.SetGraphicsResourceSet(2, _bgImageSet);
-        _cl.Draw(3);
+        // Background (skipped for transparent captures)
+        if (!_alphaCapture)
+        {
+            _cl.SetPipeline(_backgroundPipeline);
+            _cl.SetGraphicsResourceSet(0, _sceneSet);
+            _cl.SetGraphicsResourceSet(1, _envSet);
+            if (_bgImageSet != null) _cl.SetGraphicsResourceSet(2, _bgImageSet);
+            _cl.Draw(3);
+        }
 
         if (_scene != null && _meshes.Count > 0)
         {
@@ -2707,7 +2719,7 @@ public sealed class Renderer : IDisposable
             }
 
             // Onion-skin ghosts: previous (past) and next (future) frame silhouettes, far layers first, then the pinned reference pose.
-            if (OnionSkinActive)
+            if (OnionSkinActive && !_alphaCapture)
             {
                 bool refEnabled = _settings.OnionSkinReferenceEnabled;
                 bool any = _meshes.Any(item => item.Visible && (item.OnionPast.Count > 0 || (refEnabled && item.OnionReference != null)));
@@ -2783,7 +2795,7 @@ public sealed class Renderer : IDisposable
             }
 
             // Face Orientation overlay (Blender style): front faces blue, back faces red.
-            if (_settings.FaceOrientation)
+            if (_settings.FaceOrientation && !_alphaCapture)
             {
                 _cl.SetPipeline(_faceOrientationPipeline);
                 _cl.SetGraphicsResourceSet(0, _sceneSet);
@@ -2797,7 +2809,7 @@ public sealed class Renderer : IDisposable
             }
 
             // Wireframe overlay: original polygon edges when available so quads show no diagonals.
-            if (_settings.Wireframe)
+            if (_settings.Wireframe && !_alphaCapture)
             {
                 Pipeline? wireBound = null;
                 foreach (var item in _meshes)
@@ -2831,7 +2843,7 @@ public sealed class Renderer : IDisposable
             }
 
             // Selected mesh highlight: an accent wireframe over the chosen mesh.
-            if (_selectedMeshIndex >= 0 && _selectedMeshIndex < _meshes.Count)
+            if (!_alphaCapture && _selectedMeshIndex >= 0 && _selectedMeshIndex < _meshes.Count)
             {
                 var selectedItem = _meshes[_selectedMeshIndex];
                 if (selectedItem.Visible)
@@ -2859,7 +2871,7 @@ public sealed class Renderer : IDisposable
             }
 
             // Ground grid
-            if (_settings.ShowGrid && _gridBuffer != null && _gridVertexCount > 0)
+            if (_settings.ShowGrid && _gridBuffer != null && _gridVertexCount > 0 && !_alphaCapture)
             {
                 _cl.SetPipeline(_gridPipeline);
                 _cl.SetGraphicsResourceSet(0, _sceneSet);
@@ -2872,7 +2884,7 @@ public sealed class Renderer : IDisposable
         // When bloom is on, render the background and the emissive meshes into a small target:
         // only emitters (mesh lights, emissive materials) and the sky feed the bloom source, so
         // the mesh never adds artifacts unless its material emits light.
-        if (_settings.BloomIntensity > 0.001f && _flareTargetFb != null)
+        if (_settings.BloomIntensity > 0.001f && _flareTargetFb != null && !_alphaCapture)
         {
             _cl.SetFramebuffer(_flareTargetFb);
             _cl.SetViewport(0, new Viewport(0, 0, _flareTargetW, _flareTargetH, 0, 1));
@@ -2910,14 +2922,19 @@ public sealed class Renderer : IDisposable
 
         // Overlays (always on top): measurement ruler, then the viewing angle indicator.
         // Each overlay uses its own vertex buffer so the second upload cannot overwrite the first.
-        if (BuildMeasurementOverlay())
-            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _measureBuffer!);
-        if (_settings.ShowLights && BuildLightsOverlay())
-            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _overlayBuffer!);
-        if (_settings.ShowViewGizmo && BuildGizmoOverlay())
-            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!, gizmo: true);
-        if (BuildHighlightOverlay())
-            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _highlightBuffer!);
+        if (!_alphaCapture)
+        {
+            if (BuildMeasurementOverlay())
+                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _measureBuffer!);
+            if (_settings.ShowLights && BuildLightsOverlay())
+                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _overlayBuffer!);
+            if (_settings.ShowViewGizmo && BuildGizmoOverlay())
+                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!, gizmo: true);
+            if (BuildHighlightOverlay())
+                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _highlightBuffer!);
+            if (BuildPoseOverlay())
+                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _poseBuffer!);
+        }
 
         _cl.End();
         _device.SubmitCommands(_cl);
@@ -3347,6 +3364,149 @@ public sealed class Renderer : IDisposable
         return total > 0;
     }
 
+    // ------------------------------------------------------------------ Transform mode (pose editing handles)
+
+    /// <summary>Sets the bone handles drawn in Transform mode. Pass null or an empty list to clear them.
+    /// Modified handles (pose differs from the reference pose) are drawn in red.</summary>
+    public void SetPoseHandles(IReadOnlyList<int>? nodes, int selected = -1, int hover = -1, IReadOnlyList<int>? modified = null)
+    {
+        _poseHandles.Clear();
+        if (nodes != null) _poseHandles.AddRange(nodes);
+        _poseSelectedNode = _poseHandles.Contains(selected) ? selected : -1;
+        _poseHoverNode = _poseHandles.Contains(hover) ? hover : -1;
+        _poseModified.Clear();
+        if (modified != null) foreach (int node in modified) _poseModified.Add(node);
+        _dirty = true;
+    }
+
+    /// <summary>Marks which pose handles are drawn in red because their bone differs from the reference pose.</summary>
+    public void SetPoseModified(IReadOnlyList<int>? nodes)
+    {
+        _poseModified.Clear();
+        if (nodes != null) foreach (int node in nodes) _poseModified.Add(node);
+        _dirty = true;
+    }
+
+    public bool HasPoseHandles => _poseHandles.Count > 0;
+
+    /// <summary>Highlights the handle under the mouse in Transform mode (-1 clears it).</summary>
+    public void SetPoseHover(int nodeIndex)
+    {
+        int next = _poseHandles.Contains(nodeIndex) ? nodeIndex : -1;
+        if (next == _poseHoverNode) return;
+        _poseHoverNode = next;
+        _dirty = true;
+    }
+
+    /// <summary>World position of a node in the pose that was applied last.</summary>
+    public bool TryGetNodeWorldPosition(int nodeIndex, out Vector3 position)
+    {
+        position = default;
+        return _animator != null && _animator.TryGetNodeWorldPosition(nodeIndex, out position);
+    }
+
+    /// <summary>Projects a world point to viewport pixel coordinates (0,0 top-left). False when the point is behind the camera.</summary>
+    public bool TryProjectToScreen(Vector3 world, out float pixelX, out float pixelY)
+    {
+        pixelX = pixelY = 0f;
+        if (_width < 4 || _height < 4) return false;
+        var clip = Vector4.Transform(new Vector4(world, 1f), _camera.ViewProjection);
+        if (clip.W <= 1e-6f) return false;
+        float ndcX = clip.X / clip.W;
+        float ndcY = clip.Y / clip.W;
+        pixelX = (ndcX * 0.5f + 0.5f) * _width;
+        pixelY = (0.5f - ndcY * 0.5f) * _height;
+        return float.IsFinite(pixelX) && float.IsFinite(pixelY);
+    }
+
+    /// <summary>Returns the bone handle nearest to a viewport click, or -1 when none is within the radius.</summary>
+    public int PickPoseHandle(float pixelX, float pixelY, float radiusPx = 16f)
+    {
+        if (_poseHandles.Count == 0 || _animator == null) return -1;
+        int best = -1;
+        float bestDist = radiusPx * radiusPx;
+        float bestDepth = float.PositiveInfinity;
+        foreach (int node in _poseHandles)
+        {
+            if (!_animator.TryGetNodeWorldPosition(node, out var world)) continue;
+            if (!TryProjectToScreen(world, out float px, out float py)) continue;
+            float dx = px - pixelX, dy = py - pixelY;
+            float dist = dx * dx + dy * dy;
+            if (dist > radiusPx * radiusPx) continue;
+            float depth = Vector3.Dot(world - _camera.Position, _camera.Forward);
+            bool better = best < 0 || dist < bestDist - 4f || (MathF.Abs(dist - bestDist) <= 4f && depth < bestDepth);
+            if (better)
+            {
+                best = node;
+                bestDist = dist;
+                bestDepth = depth;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Intersects the picking ray under a viewport pixel with a plane (world point and normal).</summary>
+    public bool TryRayPlane(float pixelX, float pixelY, Vector3 planePoint, Vector3 planeNormal, out Vector3 world)
+    {
+        world = default;
+        if (_width < 4 || _height < 4) return false;
+        if (!_camera.GetRay(pixelX, pixelY, _width, _height, out var origin, out var dir)) return false;
+        float denom = Vector3.Dot(dir, planeNormal);
+        if (MathF.Abs(denom) < 1e-7f) return false;
+        float t = Vector3.Dot(planePoint - origin, planeNormal) / denom;
+        world = origin + dir * t;
+        return float.IsFinite(world.X) && float.IsFinite(world.Y) && float.IsFinite(world.Z);
+    }
+
+    private bool BuildPoseOverlay()
+    {
+        _overlayLineCount = 0;
+        _overlayTriCount = 0;
+        if (_poseHandles.Count == 0 || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
+        float radius = MathF.Max(_scene.Bounds.Radius * 0.016f, 1e-4f);
+        var lineColor = new Vector4(0.35f, 0.85f, 1f, 0.75f);
+        var modifiedLineColor = new Vector4(1f, 0.27f, 0.27f, 0.80f);
+        var normalColor = new Vector4(0.55f, 0.9f, 1f, 0.95f);
+        var modifiedColor = new Vector4(1f, 0.27f, 0.27f, 1f);
+        var hoverColor = new Vector4(1f, 1f, 1f, 1f);
+        var selectedColor = new Vector4(1f, 0.80f, 0.20f, 1f);
+        _overlayScratch.Clear();
+        // Bone lines between a handle and its parent handle.
+        foreach (int node in _poseHandles)
+        {
+            if (node < 0 || node >= _scene.Nodes.Count) continue;
+            int parent = _scene.Nodes[node].Parent;
+            if (parent < 0 || !_poseHandles.Contains(parent)) continue;
+            if (!_animator.TryGetNodeWorldPosition(node, out var a) || !_animator.TryGetNodeWorldPosition(parent, out var b)) continue;
+            bool modified = _poseModified.Contains(node) || _poseModified.Contains(parent);
+            AddOverlayLine(a, b, modified ? modifiedLineColor : lineColor);
+        }
+        _overlayLineCount = (uint)_overlayScratch.Count;
+        foreach (int node in _poseHandles)
+        {
+            if (!_animator.TryGetNodeWorldPosition(node, out var pos)) continue;
+            bool selected = node == _poseSelectedNode;
+            bool hover = node == _poseHoverNode;
+            bool modified = _poseModified.Contains(node);
+            float r = selected ? radius * 1.45f : hover ? radius * 1.3f : radius;
+            var color = selected ? selectedColor : hover ? hoverColor : modified ? modifiedColor : normalColor;
+            if (selected || hover) AddOverlaySphere(pos, r * 1.9f, new Vector4(color.X, color.Y, color.Z, 0.22f));
+            AddOverlaySphere(pos, r, color);
+        }
+        _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
+        int total = _overlayScratch.Count;
+        if (total == 0) return false;
+        if (_poseBuffer == null || _poseCapacity < total)
+        {
+            _poseBuffer?.Dispose();
+            _poseCapacity = Math.Max(1024, total * 2);
+            _poseBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_poseCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+        }
+        var data = _overlayScratch.ToArray();
+        _device.UpdateBuffer(_poseBuffer, 0, data);
+        return true;
+    }
+
     private bool BuildGizmoOverlay()
     {
         _overlayLineCount = 0;
@@ -3761,8 +3921,8 @@ public sealed class Renderer : IDisposable
 
     // ------------------------------------------------------------------ Screenshot
 
-    /// <summary>Renders the current view off-screen and saves it as a PNG file.</summary>
-    public void SaveScreenshot(string filePath)
+    /// <summary>Renders the current view off-screen and saves it as a PNG file. With transparent, the background and overlays are skipped.</summary>
+    public void SaveScreenshot(string filePath, bool transparent = false)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(Renderer));
         uint w = Math.Max(1, _width), h = Math.Max(1, _height);
@@ -3770,6 +3930,7 @@ public sealed class Renderer : IDisposable
         var depth = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _depthFormat, TextureUsage.DepthStencil));
         var fb = _factory.CreateFramebuffer(new FramebufferDescription(depth, color));
         var staging = _factory.CreateTexture(TextureDescription.Texture2D(w, h, 1, 1, _colorFormat, TextureUsage.Staging));
+        _alphaCapture = transparent;
         try
         {
             _camera.Update(w / (float)h);
@@ -3784,12 +3945,15 @@ public sealed class Renderer : IDisposable
             var mapped = _device.Map(staging, MapMode.Read);
             var pixels = new byte[w * h * 4];
             bool bgra = _colorFormat == PixelFormat.B8_G8_R8_A8_UNorm;
+            // Transparent captures skip the post pass, and on Vulkan that pass is what normalizes Y.
+            bool flipY = _alphaCapture && _backend == RenderBackend.Vulkan;
             unsafe
             {
                 byte* srcBase = (byte*)mapped.Data;
                 for (uint y = 0; y < h; y++)
                 {
-                    byte* row = srcBase + y * mapped.RowPitch;
+                    uint srcRow = flipY ? h - 1 - y : y;
+                    byte* row = srcBase + srcRow * mapped.RowPitch;
                     int dst = (int)(y * w * 4);
                     if (bgra)
                     {
@@ -3815,10 +3979,230 @@ public sealed class Renderer : IDisposable
         }
         finally
         {
+            _alphaCapture = false;
             staging.Dispose();
             fb.Dispose();
             depth.Dispose();
             color.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Renders a full 360° turn of the current view as an animated GIF. The camera yaw is restored afterwards.
+    /// </summary>
+    public void SaveTurntableGif(string filePath, int frames = 36, int fps = 12, int width = 640, int height = 640, bool transparent = false)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(Renderer));
+        frames = Math.Clamp(frames, 4, 180);
+        fps = Math.Clamp(fps, 1, 60);
+        width = Math.Clamp(width, 64, 2048);
+        height = Math.Clamp(height, 64, 2048);
+        float yaw = _camera.Yaw;
+        var pixels = new byte[width * height * 4];
+        _alphaCapture = transparent;
+        try
+        {
+            using var gif = new Image<Rgba32>(width, height);
+            gif.Metadata.GetGifMetadata().RepeatCount = 0;
+            int delay = Math.Max(2, (int)MathF.Round(100f / fps));
+            bool first = true;
+            for (int i = 0; i < frames; i++)
+            {
+                _camera.Yaw = yaw + i * MathF.PI * 2f / frames;
+                Array.Clear(pixels);
+                if (!RenderToMemory(width, height, pixels, width * 4))
+                    throw new InvalidOperationException("Could not render the turntable frame.");
+                using var frameImage = Image.LoadPixelData<Rgba32>(pixels, width, height);
+                // GIF has 1-bit transparency: flatten semi-transparent edges to avoid dark halos.
+                if (transparent) CleanTransparentFrame(frameImage);
+                if (first)
+                {
+                    var root = gif.Frames.RootFrame;
+                    for (int y = 0; y < height; y++)
+                        for (int x = 0; x < width; x++)
+                            root[x, y] = frameImage[x, y];
+                    var meta = root.Metadata.GetGifMetadata();
+                    meta.FrameDelay = delay;
+                    // Clear every frame first so old pixels do not show through transparent areas.
+                    if (transparent) meta.DisposalMethod = GifDisposalMethod.RestoreToBackground;
+                    first = false;
+                }
+                else
+                {
+                    var added = gif.Frames.AddFrame(frameImage.Frames.RootFrame);
+                    var meta = added.Metadata.GetGifMetadata();
+                    meta.FrameDelay = delay;
+                    if (transparent) meta.DisposalMethod = GifDisposalMethod.RestoreToBackground;
+                }
+            }
+            gif.SaveAsGif(filePath);
+        }
+        finally
+        {
+            _camera.Yaw = yaw;
+            _alphaCapture = false;
+            _camera.Update(_width / (float)Math.Max(1u, _height));
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Snaps a rendered frame to hard 1-bit alpha for GIF output: opaque pixels keep their color, the rest become transparent.</summary>
+    private static void CleanTransparentFrame(Image<Rgba32> frame)
+    {
+        frame.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < accessor.Height; y++)
+            {
+                Span<Rgba32> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    Rgba32 p = row[x];
+                    if (p.A >= 128)
+                    {
+                        // Edge pixels were blended over transparent black, so undo the premultiplication.
+                        float inv = 255f / p.A;
+                        row[x] = new Rgba32(
+                            (byte)MathF.Min(255f, p.R * inv),
+                            (byte)MathF.Min(255f, p.G * inv),
+                            (byte)MathF.Min(255f, p.B * inv),
+                            255);
+                    }
+                    else
+                    {
+                        row[x] = new Rgba32(0, 0, 0, 0);
+                    }
+                }
+            }
+        });
+    }
+
+    /// <summary>
+    /// Renders a full 360° turn as a single PNG sprite sheet: frames laid out in a grid, transparent background.
+    /// The camera yaw is restored afterwards.
+    /// </summary>
+    public void SaveTurntableSheet(string filePath, int frames = 36, int columns = 6, int frameSize = 256, bool transparent = true)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(Renderer));
+        frames = Math.Clamp(frames, 4, 180);
+        columns = Math.Clamp(columns, 1, frames);
+        frameSize = Math.Clamp(frameSize, 32, 1024);
+        int rows = (frames + columns - 1) / columns;
+        float yaw = _camera.Yaw;
+        var pixels = new byte[frameSize * frameSize * 4];
+        _alphaCapture = transparent;
+        try
+        {
+            using var sheet = new Image<Rgba32>(columns * frameSize, rows * frameSize);
+            for (int i = 0; i < frames; i++)
+            {
+                _camera.Yaw = yaw + i * MathF.PI * 2f / frames;
+                Array.Clear(pixels);
+                if (!RenderToMemory(frameSize, frameSize, pixels, frameSize * 4))
+                    throw new InvalidOperationException("Could not render the sprite sheet frame.");
+                int ox = (i % columns) * frameSize, oy = (i / columns) * frameSize;
+                for (int y = 0; y < frameSize; y++)
+                {
+                    int src = y * frameSize * 4;
+                    for (int x = 0; x < frameSize; x++)
+                    {
+                        byte r = pixels[src + x * 4], g = pixels[src + x * 4 + 1], b = pixels[src + x * 4 + 2], a = pixels[src + x * 4 + 3];
+                        if (transparent && a > 0 && a < 255)
+                        {
+                            // Transparent captures are blended over transparent black; PNG expects straight alpha.
+                            float inv = 255f / a;
+                            r = (byte)MathF.Min(255f, r * inv);
+                            g = (byte)MathF.Min(255f, g * inv);
+                            b = (byte)MathF.Min(255f, b * inv);
+                        }
+                        sheet[ox + x, oy + y] = new Rgba32(r, g, b, a);
+                    }
+                }
+            }
+            sheet.SaveAsPng(filePath);
+        }
+        finally
+        {
+            _camera.Yaw = yaw;
+            _alphaCapture = false;
+            _camera.Update(_width / (float)Math.Max(1u, _height));
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Renders a full 360° turn as an MP4 video (H.264). The camera yaw is restored afterwards.</summary>
+    public void SaveTurntableVideo(string filePath, int frames = 72, int fps = 24, int width = 640, int height = 640)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(Renderer));
+        frames = Math.Clamp(frames, 4, 600);
+        fps = Math.Clamp(fps, 1, 60);
+        width = Math.Clamp(width - width % 2, 64, 1920);
+        height = Math.Clamp(height - height % 2, 64, 1920);
+        float yaw = _camera.Yaw;
+        var pixels = new byte[width * height * 4];
+        _alphaCapture = false;
+        try
+        {
+            using var writer = Mp4Writer.Create(filePath, width, height, fps);
+            for (int i = 0; i < frames; i++)
+            {
+                _camera.Yaw = yaw + i * MathF.PI * 2f / frames;
+                Array.Clear(pixels);
+                if (!RenderToMemory(width, height, pixels, width * 4))
+                    throw new InvalidOperationException("Could not render the video frame.");
+                writer.WriteFrame(pixels, width * 4);
+            }
+            writer.Finish();
+        }
+        finally
+        {
+            _camera.Yaw = yaw;
+            _camera.Update(_width / (float)Math.Max(1u, _height));
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Renders the selected animation as an MP4 video (H.264) and restores the playback state afterwards.</summary>
+    public void SaveAnimationVideo(string filePath, int width = 640, int height = 640, int fps = 30)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(Renderer));
+        if (_scene == null || _animator == null || _animationIndex < 0 || _animationIndex >= _scene.Animations.Count)
+            throw new InvalidOperationException("No animation is selected.");
+        var anim = _scene.Animations[_animationIndex];
+        if (!anim.Playable || anim.Duration <= 1e-5) throw new InvalidOperationException("The selected animation is empty.");
+        fps = Math.Clamp(fps, 1, 60);
+        width = Math.Clamp(width - width % 2, 64, 1920);
+        height = Math.Clamp(height - height % 2, 64, 1920);
+        int frames = Math.Clamp((int)Math.Ceiling(anim.Duration * fps), 1, 3600);
+        int savedIndex = _animationIndex;
+        double savedTime = _animationTime;
+        bool savedPlaying = _animationPlaying;
+        _animationPlaying = false;
+        var pixels = new byte[width * height * 4];
+        _alphaCapture = false;
+        try
+        {
+            using var writer = Mp4Writer.Create(filePath, width, height, fps);
+            for (int i = 0; i < frames; i++)
+            {
+                double t = Math.Min((double)i / fps, anim.Duration);
+                _animFrameAccumulator = 0;
+                _animationTime = t;
+                _animator.Apply(savedIndex, t);
+                Array.Clear(pixels);
+                if (!RenderToMemory(width, height, pixels, width * 4))
+                    throw new InvalidOperationException("Could not render the video frame.");
+                writer.WriteFrame(pixels, width * 4);
+            }
+            writer.Finish();
+        }
+        finally
+        {
+            _animationIndex = savedIndex;
+            _animationTime = savedTime;
+            _animationPlaying = savedPlaying;
+            _animator.Apply(savedIndex, savedTime);
+            _camera.Update(_width / (float)Math.Max(1u, _height));
+            _dirty = true;
         }
     }
 
@@ -3860,12 +4244,15 @@ public sealed class Renderer : IDisposable
             try
             {
                 bool bgra = _colorFormat == PixelFormat.B8_G8_R8_A8_UNorm;
+                // Transparent captures skip the post pass, and on Vulkan that pass is what normalizes Y.
+                bool flipY = _alphaCapture && _backend == RenderBackend.Vulkan;
                 unsafe
                 {
                     byte* srcBase = (byte*)mapped.Data;
                     for (int y = 0; y < height; y++)
                     {
-                        byte* row = srcBase + (uint)y * mapped.RowPitch;
+                        uint srcRow = flipY ? (uint)(height - 1 - y) : (uint)y;
+                        byte* row = srcBase + srcRow * mapped.RowPitch;
                         int dst = y * destinationStride;
                         if (bgra)
                         {
@@ -3909,6 +4296,7 @@ public sealed class Renderer : IDisposable
             _overlayBuffer?.Dispose();
             _measureBuffer?.Dispose();
             _highlightBuffer?.Dispose();
+            _poseBuffer?.Dispose();
             _gizmoBuffer?.Dispose();
             _cl.Dispose();
             _sceneSet.Dispose();

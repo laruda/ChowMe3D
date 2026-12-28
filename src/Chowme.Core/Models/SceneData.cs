@@ -164,16 +164,44 @@ public sealed class NodeData
     public List<int> Children { get; } = new();
 }
 
+/// <summary>A vector key with its interpolation to the next key. Cubic uses the Hermite tangents (value units per tick).</summary>
 public sealed class VectorKeyData
 {
     public double Time { get; set; }
     public Vector3 Value { get; set; }
+    public KeyInterpolation Interpolation { get; set; } = KeyInterpolation.Linear;
+    /// <summary>Incoming tangent of cubic curves, in value units per tick. The key weight multiplies it.</summary>
+    public Vector3 InTangent { get; set; }
+    /// <summary>Outgoing tangent of cubic curves, in value units per tick. The key weight multiplies it.</summary>
+    public Vector3 OutTangent { get; set; }
+    public float InWeight { get; set; } = 1f;
+    public float OutWeight { get; set; } = 1f;
+    /// <summary>When true the cubic tangents come from the neighboring keys (Auto) instead of InTangent/OutTangent.</summary>
+    public bool AutoTangent { get; set; }
+    /// <summary>True when the key uses the Weight tangent type (weights are edited in the curve view).</summary>
+    public bool WeightedTangent { get; set; }
 }
 
+/// <summary>A quaternion rotation key. Step holds the value until the next key; the other modes interpolate.</summary>
 public sealed class QuaternionKeyData
 {
     public double Time { get; set; }
     public Quaternion Value { get; set; }
+    public KeyInterpolation Interpolation { get; set; } = KeyInterpolation.Linear;
+}
+
+/// <summary>A scalar curve key with interpolation and cubic Hermite tangents (value units per tick).</summary>
+public sealed class ScalarKeyData
+{
+    public double Time { get; set; }
+    public float Value { get; set; }
+    public KeyInterpolation Interpolation { get; set; } = KeyInterpolation.Linear;
+    public float InTangent { get; set; }
+    public float OutTangent { get; set; }
+    public float InWeight { get; set; } = 1f;
+    public float OutWeight { get; set; } = 1f;
+    public bool AutoTangent { get; set; }
+    public bool WeightedTangent { get; set; }
 }
 
 public sealed class AnimationChannelData
@@ -182,6 +210,33 @@ public sealed class AnimationChannelData
     public VectorKeyData[] PositionKeys { get; set; } = Array.Empty<VectorKeyData>();
     public QuaternionKeyData[] RotationKeys { get; set; } = Array.Empty<QuaternionKeyData>();
     public VectorKeyData[] ScalingKeys { get; set; } = Array.Empty<VectorKeyData>();
+    /// <summary>How rotation is stored and evaluated. Quaternion is the default and reads RotationKeys.</summary>
+    public RotationMode RotationMode { get; set; } = RotationMode.Quaternion;
+    /// <summary>Euler rotation curves in degrees (X, Y, Z) used when RotationMode is Euler.</summary>
+    public VectorKeyData[] EulerKeys { get; set; } = Array.Empty<VectorKeyData>();
+    /// <summary>Progression curve in degrees used when RotationMode is ProgressiveQuaternion.</summary>
+    public ScalarKeyData[] ProgressionKeys { get; set; } = Array.Empty<ScalarKeyData>();
+}
+
+public sealed class MorphKeyData
+{
+    public double Time { get; set; }
+    public float Value { get; set; }
+    public KeyInterpolation Interpolation { get; set; } = KeyInterpolation.Linear;
+    public float InTangent { get; set; }
+    public float OutTangent { get; set; }
+    public float InWeight { get; set; } = 1f;
+    public float OutWeight { get; set; } = 1f;
+    public bool AutoTangent { get; set; }
+    public bool WeightedTangent { get; set; }
+}
+
+/// <summary>Animated morph target weight curve. MeshIndex points into <see cref="ModelScene.Meshes"/>.</summary>
+public sealed class MorphChannelData
+{
+    public int MeshIndex { get; set; } = -1;
+    public int TargetIndex { get; set; } = -1;
+    public MorphKeyData[] Keys { get; set; } = Array.Empty<MorphKeyData>();
 }
 
 public sealed class AnimationData
@@ -191,8 +246,14 @@ public sealed class AnimationData
     public double Duration { get; set; }
     /// <summary>Keyframe time units per second. Kept for sampling.</summary>
     public double TicksPerSecond { get; set; } = 1;
+    /// <summary>Frame rate of the clip for the editor timeline and crop/export settings; 0 uses TicksPerSecond.</summary>
+    public double Fps { get; set; }
+    /// <summary>True when the clip is meant to loop (used by the Animation Editor preview).</summary>
+    public bool Loop { get; set; } = true;
     public List<AnimationChannelData> Channels { get; } = new();
-    public bool Playable => Channels.Count > 0 && Duration > 0.00001;
+    /// <summary>Animated morph target weights (blend shape animation).</summary>
+    public List<MorphChannelData> MorphChannels { get; } = new();
+    public bool Playable => (Channels.Count > 0 || MorphChannels.Count > 0) && Duration > 0.00001;
 }
 
 /// <summary>Avatar metadata read from the VRM 0.x or VRMC_vrm 1.0 extension.</summary>

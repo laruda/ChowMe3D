@@ -14,6 +14,7 @@ public sealed class SceneAnimator
     private readonly Matrix4x4[] _normalMatrices;
     private readonly Matrix4x4[] _skinMatrices;
     private readonly Dictionary<int, AnimationChannelData>?[] _channelMaps;
+    private readonly float[]?[] _baseMorphWeights;
 
     public int AnimationIndex { get; private set; } = -1;
     public double Time { get; private set; }
@@ -40,6 +41,9 @@ public sealed class SceneAnimator
         int maxBones = scene.Meshes.Where(m => m.Skin != null).Select(m => m.Skin!.BoneNodes.Length).DefaultIfEmpty(0).Max();
         _skinMatrices = new Matrix4x4[maxBones];
         _channelMaps = new Dictionary<int, AnimationChannelData>?[scene.Animations.Count];
+        _baseMorphWeights = new float[]?[scene.Meshes.Count];
+        for (int i = 0; i < scene.Meshes.Count; i++)
+            _baseMorphWeights[i] = scene.Meshes[i].MorphTargets.Count > 0 ? (float[])scene.Meshes[i].MorphWeights.Clone() : null;
         Apply(-1, 0);
     }
 
@@ -82,9 +86,9 @@ public sealed class SceneAnimator
                 Quaternion r = node.BaseRotation;
                 Vector3 s = node.BaseScale;
 
-                if (ch.PositionKeys.Length > 0) p = SampleVector(ch.PositionKeys, tick);
-                if (ch.RotationKeys.Length > 0) r = SampleRotation(ch.RotationKeys, tick);
-                if (ch.ScalingKeys.Length > 0) s = SampleVector(ch.ScalingKeys, tick);
+                if (ch.PositionKeys.Length > 0) p = AnimationSampler.SampleVector(ch.PositionKeys, tick);
+                if (AnimationSampler.HasRotation(ch)) r = AnimationSampler.SampleRotation(ch, tick);
+                if (ch.ScalingKeys.Length > 0) s = AnimationSampler.SampleVector(ch.ScalingKeys, tick);
 
                 _local[i] = Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(r) * Matrix4x4.CreateTranslation(p);
             }
@@ -94,10 +98,11 @@ public sealed class SceneAnimator
             }
         }
 
-        for (int i = 0; i < _scene.Nodes.Count; i++)
+        // Parents do not have to come before their children (export wrapper roots are appended last).
+        foreach (int i in AnimationRetargeter.TopologicalOrder(_scene))
         {
             int parent = _scene.Nodes[i].Parent;
-            _globals[i] = parent >= 0 && parent < i
+            _globals[i] = parent >= 0 && parent < _scene.Nodes.Count
                 ? _local[i] * _globals[parent]
                 : Matrix4x4.CreateScale(_scene.RescaleFactor) * _local[i];
 
@@ -107,10 +112,35 @@ public sealed class SceneAnimator
                 _normalMatrices[i] = _globals[i];
         }
 
-        foreach (var mesh in _scene.Meshes)
+        // Restore the user morph weights, then apply the animation morph curves.
+        for (int mi = 0; mi < _scene.Meshes.Count; mi++)
         {
+            var mesh = _scene.Meshes[mi];
+            if (mesh.MorphTargets.Count == 0) continue;
+            if (mesh.MorphWeights.Length != mesh.MorphTargets.Count) mesh.MorphWeights = new float[mesh.MorphTargets.Count];
+            var baseWeights = _baseMorphWeights[mi];
+            if (baseWeights != null && baseWeights.Length == mesh.MorphWeights.Length)
+                Array.Copy(baseWeights, mesh.MorphWeights, baseWeights.Length);
+        }
+        var morphMeshes = new HashSet<int>();
+        if (anim != null && anim.MorphChannels.Count > 0)
+        {
+            foreach (var mc in anim.MorphChannels)
+            {
+                if (mc.MeshIndex < 0 || mc.MeshIndex >= _scene.Meshes.Count || mc.Keys.Length == 0) continue;
+                var mesh = _scene.Meshes[mc.MeshIndex];
+                if (mc.TargetIndex < 0 || mc.TargetIndex >= mesh.MorphTargets.Count) continue;
+                if (mesh.MorphWeights.Length != mesh.MorphTargets.Count) mesh.MorphWeights = new float[mesh.MorphTargets.Count];
+                mesh.MorphWeights[mc.TargetIndex] = AnimationSampler.SampleMorph(mc.Keys, tick);
+                morphMeshes.Add(mc.MeshIndex);
+            }
+        }
+
+        for (int mi = 0; mi < _scene.Meshes.Count; mi++)
+        {
+            var mesh = _scene.Meshes[mi];
             // The base pose bakes every mesh once; animation evaluation only touches skinned/rigidly animated meshes.
-            if (animationIndex >= 0 && !mesh.IsSkinned && !mesh.Animated) continue;
+            if (animationIndex >= 0 && !mesh.IsSkinned && !mesh.Animated && !morphMeshes.Contains(mi)) continue;
             UpdateMesh(mesh);
             mesh.Dirty = true;
         }
@@ -234,49 +264,4 @@ public sealed class SceneAnimator
         return len > 1e-12f && float.IsFinite(len) ? v / MathF.Sqrt(len) : fallback;
     }
 
-    private static Vector3 SampleVector(VectorKeyData[] keys, double t)
-    {
-        if (keys.Length == 1 || t <= keys[0].Time) return keys[0].Value;
-        int last = keys.Length - 1;
-        if (t >= keys[last].Time) return keys[last].Value;
-
-        int lo = 0, hi = last;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) >> 1;
-            if (keys[mid].Time <= t) lo = mid; else hi = mid;
-        }
-
-        var a = keys[lo];
-        var b = keys[hi];
-        double span = b.Time - a.Time;
-        float f = span > 1e-12 ? (float)((t - a.Time) / span) : 0f;
-        return Vector3.Lerp(a.Value, b.Value, f);
-    }
-
-    private static Quaternion SampleRotation(QuaternionKeyData[] keys, double t)
-    {
-        if (keys.Length == 1 || t <= keys[0].Time) return SafeQuat(keys[0].Value);
-        int last = keys.Length - 1;
-        if (t >= keys[last].Time) return SafeQuat(keys[last].Value);
-
-        int lo = 0, hi = last;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) >> 1;
-            if (keys[mid].Time <= t) lo = mid; else hi = mid;
-        }
-
-        var a = keys[lo];
-        var b = keys[hi];
-        double span = b.Time - a.Time;
-        float f = span > 1e-12 ? (float)((t - a.Time) / span) : 0f;
-        return Quaternion.Normalize(Quaternion.Slerp(SafeQuat(a.Value), SafeQuat(b.Value), f));
-    }
-
-    private static Quaternion SafeQuat(Quaternion q)
-    {
-        float len = q.LengthSquared();
-        return len > 1e-12f && float.IsFinite(len) ? Quaternion.Normalize(q) : Quaternion.Identity;
-    }
 }

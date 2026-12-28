@@ -17,11 +17,11 @@ public static class AnimationComposer
             if (ch.NodeIndex < 0) continue;
             var newChannel = new AnimationChannelData { NodeIndex = ch.NodeIndex };
             if (ch.PositionKeys.Length > 0)
-                newChannel.PositionKeys = new[] { new VectorKeyData { Time = 0, Value = SampleVector(ch.PositionKeys, tick) } };
-            if (ch.RotationKeys.Length > 0)
-                newChannel.RotationKeys = new[] { new QuaternionKeyData { Time = 0, Value = SampleRotation(ch.RotationKeys, tick) } };
+                newChannel.PositionKeys = new[] { new VectorKeyData { Time = 0, Value = AnimationSampler.SampleVector(ch.PositionKeys, tick) } };
+            if (AnimationSampler.HasRotation(ch))
+                newChannel.RotationKeys = new[] { new QuaternionKeyData { Time = 0, Value = AnimationSampler.SampleRotation(ch, tick) } };
             if (ch.ScalingKeys.Length > 0)
-                newChannel.ScalingKeys = new[] { new VectorKeyData { Time = 0, Value = SampleVector(ch.ScalingKeys, tick) } };
+                newChannel.ScalingKeys = new[] { new VectorKeyData { Time = 0, Value = AnimationSampler.SampleVector(ch.ScalingKeys, tick) } };
             if (newChannel.PositionKeys.Length > 0 || newChannel.RotationKeys.Length > 0 || newChannel.ScalingKeys.Length > 0)
                 result.Channels.Add(newChannel);
         }
@@ -56,7 +56,7 @@ public static class AnimationComposer
             var node = scene.Nodes[nodeIndex];
             var channel = new AnimationChannelData { NodeIndex = nodeIndex };
             bool hasPos = (ca?.PositionKeys.Length ?? 0) > 0 || (cb?.PositionKeys.Length ?? 0) > 0;
-            bool hasRot = (ca?.RotationKeys.Length ?? 0) > 0 || (cb?.RotationKeys.Length ?? 0) > 0;
+            bool hasRot = (ca != null && AnimationSampler.HasRotation(ca)) || (cb != null && AnimationSampler.HasRotation(cb));
             bool hasScl = (ca?.ScalingKeys.Length ?? 0) > 0 || (cb?.ScalingKeys.Length ?? 0) > 0;
             var posKeys = hasPos ? new VectorKeyData[frames + 1] : null;
             var rotKeys = hasRot ? new QuaternionKeyData[frames + 1] : null;
@@ -66,20 +66,20 @@ public static class AnimationComposer
                 double t = f / fps;
                 if (hasPos)
                 {
-                    Vector3 pa = ca != null && ca.PositionKeys.Length > 0 ? SampleVector(ca.PositionKeys, t * a.TicksPerSecond) : node.BasePosition;
-                    Vector3 pb = cb != null && cb.PositionKeys.Length > 0 ? SampleVector(cb.PositionKeys, t * b.TicksPerSecond) : node.BasePosition;
+                    Vector3 pa = ca != null && ca.PositionKeys.Length > 0 ? AnimationSampler.SampleVector(ca.PositionKeys, t * a.TicksPerSecond) : node.BasePosition;
+                    Vector3 pb = cb != null && cb.PositionKeys.Length > 0 ? AnimationSampler.SampleVector(cb.PositionKeys, t * b.TicksPerSecond) : node.BasePosition;
                     posKeys![f] = new VectorKeyData { Time = f, Value = Vector3.Lerp(pa, pb, (float)factor) };
                 }
                 if (hasRot)
                 {
-                    Quaternion ra = ca != null && ca.RotationKeys.Length > 0 ? SampleRotation(ca.RotationKeys, t * a.TicksPerSecond) : SafeQuat(node.BaseRotation);
-                    Quaternion rb = cb != null && cb.RotationKeys.Length > 0 ? SampleRotation(cb.RotationKeys, t * b.TicksPerSecond) : SafeQuat(node.BaseRotation);
+                    Quaternion ra = ca != null && AnimationSampler.HasRotation(ca) ? AnimationSampler.SampleRotation(ca, t * a.TicksPerSecond) : SafeQuat(node.BaseRotation);
+                    Quaternion rb = cb != null && AnimationSampler.HasRotation(cb) ? AnimationSampler.SampleRotation(cb, t * b.TicksPerSecond) : SafeQuat(node.BaseRotation);
                     rotKeys![f] = new QuaternionKeyData { Time = f, Value = Quaternion.Normalize(Quaternion.Slerp(ra, rb, (float)factor)) };
                 }
                 if (hasScl)
                 {
-                    Vector3 sa = ca != null && ca.ScalingKeys.Length > 0 ? SampleVector(ca.ScalingKeys, t * a.TicksPerSecond) : node.BaseScale;
-                    Vector3 sb = cb != null && cb.ScalingKeys.Length > 0 ? SampleVector(cb.ScalingKeys, t * b.TicksPerSecond) : node.BaseScale;
+                    Vector3 sa = ca != null && ca.ScalingKeys.Length > 0 ? AnimationSampler.SampleVector(ca.ScalingKeys, t * a.TicksPerSecond) : node.BaseScale;
+                    Vector3 sb = cb != null && cb.ScalingKeys.Length > 0 ? AnimationSampler.SampleVector(cb.ScalingKeys, t * b.TicksPerSecond) : node.BaseScale;
                     sclKeys![f] = new VectorKeyData { Time = f, Value = Vector3.Lerp(sa, sb, (float)factor) };
                 }
             }
@@ -91,40 +91,84 @@ public static class AnimationComposer
         return result.Channels.Count > 0 ? result : null;
     }
 
-    private static Vector3 SampleVector(VectorKeyData[] keys, double t)
+    /// <summary>
+    /// Plays <paramref name="a"/> and then <paramref name="b"/>, overlapping them with a crossfade of
+    /// <paramref name="blendSeconds"/> at the junction so the pose does not jump.
+    /// Missing channels fall back to the node rest pose.
+    /// </summary>
+    public static AnimationData? JoinWithCrossfade(ModelScene? scene, AnimationData? a, AnimationData? b, double blendSeconds, string name,
+        double fps = AnimationRetargeter.DefaultFps)
     {
-        if (keys.Length == 1 || t <= keys[0].Time) return keys[0].Value;
-        int last = keys.Length - 1;
-        if (t >= keys[last].Time) return keys[last].Value;
-        int lo = 0, hi = last;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) >> 1;
-            if (keys[mid].Time <= t) lo = mid; else hi = mid;
-        }
-        var ka = keys[lo];
-        var kb = keys[hi];
-        double span = kb.Time - ka.Time;
-        float f = span > 1e-12 ? (float)((t - ka.Time) / span) : 0f;
-        return Vector3.Lerp(ka.Value, kb.Value, f);
-    }
+        if (a == null || b == null || !a.Playable || !b.Playable) return null;
+        if (a.Duration <= 1e-5 || b.Duration <= 1e-5) return null;
+        fps = Math.Clamp(fps, 1, 240);
+        double blend = Math.Clamp(double.IsFinite(blendSeconds) ? blendSeconds : 0, 0, Math.Min(a.Duration, b.Duration));
+        double bStart = a.Duration - blend;
+        double total = a.Duration + b.Duration - blend;
+        if (total <= 1e-5) return null;
+        int frames = Math.Max(2, (int)Math.Ceiling(total * fps));
 
-    private static Quaternion SampleRotation(QuaternionKeyData[] keys, double t)
-    {
-        if (keys.Length == 1 || t <= keys[0].Time) return SafeQuat(keys[0].Value);
-        int last = keys.Length - 1;
-        if (t >= keys[last].Time) return SafeQuat(keys[last].Value);
-        int lo = 0, hi = last;
-        while (hi - lo > 1)
+        var mapA = new Dictionary<int, AnimationChannelData>();
+        foreach (var ch in a.Channels)
+            if (ch.NodeIndex >= 0 && (scene == null || ch.NodeIndex < scene.Nodes.Count)) mapA.TryAdd(ch.NodeIndex, ch);
+        var mapB = new Dictionary<int, AnimationChannelData>();
+        foreach (var ch in b.Channels)
+            if (ch.NodeIndex >= 0 && (scene == null || ch.NodeIndex < scene.Nodes.Count)) mapB.TryAdd(ch.NodeIndex, ch);
+
+        var restPos = Vector3.Zero;
+        var restRot = Quaternion.Identity;
+        var restScl = Vector3.One;
+        var result = new AnimationData { Name = name, TicksPerSecond = fps, Duration = frames / fps };
+        foreach (int nodeIndex in mapA.Keys.Union(mapB.Keys).OrderBy(i => i))
         {
-            int mid = (lo + hi) >> 1;
-            if (keys[mid].Time <= t) lo = mid; else hi = mid;
+            mapA.TryGetValue(nodeIndex, out var ca);
+            mapB.TryGetValue(nodeIndex, out var cb);
+            var node = scene != null && nodeIndex >= 0 && nodeIndex < scene.Nodes.Count ? scene.Nodes[nodeIndex] : null;
+            if (node != null)
+            {
+                restPos = node.BasePosition;
+                restRot = SafeQuat(node.BaseRotation);
+                restScl = node.BaseScale;
+            }
+            var channel = new AnimationChannelData { NodeIndex = nodeIndex };
+            bool hasPos = (ca?.PositionKeys.Length ?? 0) > 0 || (cb?.PositionKeys.Length ?? 0) > 0;
+            bool hasRot = (ca != null && AnimationSampler.HasRotation(ca)) || (cb != null && AnimationSampler.HasRotation(cb));
+            bool hasScl = (ca?.ScalingKeys.Length ?? 0) > 0 || (cb?.ScalingKeys.Length ?? 0) > 0;
+            var posKeys = hasPos ? new VectorKeyData[frames + 1] : null;
+            var rotKeys = hasRot ? new QuaternionKeyData[frames + 1] : null;
+            var sclKeys = hasScl ? new VectorKeyData[frames + 1] : null;
+            for (int f = 0; f <= frames; f++)
+            {
+                double t = (double)f / fps;
+                double raw = blend > 1e-9 ? Math.Clamp((t - bStart) / blend, 0, 1) : (t >= bStart ? 1 : 0);
+                float w = (float)(raw * raw * (3 - 2 * raw));
+                double ta = Math.Clamp(t, 0, a.Duration) * a.TicksPerSecond;
+                double tb = Math.Clamp(t - bStart, 0, b.Duration) * b.TicksPerSecond;
+                if (hasPos)
+                {
+                    Vector3 pa = ca != null && ca.PositionKeys.Length > 0 ? AnimationSampler.SampleVector(ca.PositionKeys, ta) : restPos;
+                    Vector3 pb = cb != null && cb.PositionKeys.Length > 0 ? AnimationSampler.SampleVector(cb.PositionKeys, tb) : restPos;
+                    posKeys![f] = new VectorKeyData { Time = f, Value = Vector3.Lerp(pa, pb, w) };
+                }
+                if (hasRot)
+                {
+                    Quaternion ra = ca != null && AnimationSampler.HasRotation(ca) ? AnimationSampler.SampleRotation(ca, ta) : restRot;
+                    Quaternion rb = cb != null && AnimationSampler.HasRotation(cb) ? AnimationSampler.SampleRotation(cb, tb) : restRot;
+                    rotKeys![f] = new QuaternionKeyData { Time = f, Value = Quaternion.Normalize(Quaternion.Slerp(ra, rb, w)) };
+                }
+                if (hasScl)
+                {
+                    Vector3 sa = ca != null && ca.ScalingKeys.Length > 0 ? AnimationSampler.SampleVector(ca.ScalingKeys, ta) : restScl;
+                    Vector3 sb = cb != null && cb.ScalingKeys.Length > 0 ? AnimationSampler.SampleVector(cb.ScalingKeys, tb) : restScl;
+                    sclKeys![f] = new VectorKeyData { Time = f, Value = Vector3.Lerp(sa, sb, w) };
+                }
+            }
+            if (posKeys != null) channel.PositionKeys = posKeys;
+            if (rotKeys != null) channel.RotationKeys = rotKeys;
+            if (sclKeys != null) channel.ScalingKeys = sclKeys;
+            result.Channels.Add(channel);
         }
-        var ka = keys[lo];
-        var kb = keys[hi];
-        double span = kb.Time - ka.Time;
-        float f = span > 1e-12 ? (float)((t - ka.Time) / span) : 0f;
-        return Quaternion.Normalize(Quaternion.Slerp(SafeQuat(ka.Value), SafeQuat(kb.Value), f));
+        return result.Channels.Count > 0 ? result : null;
     }
 
     private static Quaternion SafeQuat(Quaternion q)

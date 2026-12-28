@@ -71,6 +71,21 @@ public sealed class AppSettings
     public bool YoinkExportBatch { get; set; }
     public bool YoinkExportNoPrompt { get; set; }
     public string YoinkExportDirectory { get; set; } = "";
+    public string ExportProfile { get; set; } = "Default";
+    public string ExportAxis { get; set; } = "yup";
+    public string ExportForward { get; set; } = "negz";
+    public double ExportScale { get; set; } = 1.0;
+    public string ExportNaming { get; set; } = "default";
+    public bool ExportStripBonePrefixes { get; set; }
+    public bool ExportPruneWeights { get; set; }
+    public bool ExportTextures { get; set; }
+    public string ExportTexturePack { get; set; } = "none";
+    public bool ExportFlipNormalGreen { get; set; }
+    public int ExportLods { get; set; }
+    public bool ExportColliders { get; set; }
+    public bool ExportSeparateRootMotion { get; set; }
+    public bool ExportRealTangents { get; set; }
+    public bool TransparentScreenshot { get; set; }
     public Dictionary<string, string> Shortcuts { get; set; } = new();
     public Dictionary<string, string> LinuxShortcuts { get; set; } = new();
 
@@ -86,6 +101,12 @@ public sealed class AppSettings
 
     /// <summary>JSON file with the Yoink keyboard shortcuts; created with the defaults when missing.</summary>
     public static string YoinkShortcutsPath => Path.Combine(DataDirectory, "yoink-shortcuts.json");
+
+    /// <summary>JSON file with the saved Yoink editor poses (pose library).</summary>
+    public static string YoinkPoseLibraryPath => Path.Combine(DataDirectory, "yoink-poses.json");
+
+    /// <summary>JSON file with the custom game export profiles.</summary>
+    public static string ExportProfilesPath => Path.Combine(DataDirectory, "export-profiles.json");
 
     private static string SettingsDirectory => DataDirectory;
 
@@ -165,6 +186,14 @@ public sealed class AppSettings
                     if (loaded.YoinkExportFps != "60") loaded.YoinkExportFps = "30";
                     if (loaded.YoinkExportMode != "added" && loaded.YoinkExportMode != "selected") loaded.YoinkExportMode = "all";
                     loaded.YoinkExportDirectory ??= "";
+                    loaded.ExportProfile ??= "Default";
+                    if (string.IsNullOrWhiteSpace(loaded.ExportProfile)) loaded.ExportProfile = "Default";
+                    if (loaded.ExportAxis != "zup") loaded.ExportAxis = "yup";
+                    if (loaded.ExportForward != "posz" && loaded.ExportForward != "posx") loaded.ExportForward = "negz";
+                    loaded.ExportScale = double.IsFinite(loaded.ExportScale) && loaded.ExportScale > 0 ? Math.Clamp(loaded.ExportScale, 0.0001, 10000.0) : 1.0;
+                    if (loaded.ExportNaming != "unity") loaded.ExportNaming = "default";
+                    if (loaded.ExportTexturePack != "orm" && loaded.ExportTexturePack != "metallic") loaded.ExportTexturePack = "none";
+                    loaded.ExportLods = Math.Clamp(loaded.ExportLods, 0, 2);
                     if (loaded.MeasureUnit != "cm" && loaded.MeasureUnit != "ft") loaded.MeasureUnit = "cm";
                     return loaded;
                 }

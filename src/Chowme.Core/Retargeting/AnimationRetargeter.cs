@@ -111,9 +111,9 @@ public static class AnimationRetargeter
                     Vector3 p = node.BasePosition;
                     Quaternion r = node.BaseRotation;
                     Vector3 s = node.BaseScale;
-                    if (ch.PositionKeys.Length > 0) p = SampleVector(ch.PositionKeys, srcTick);
-                    if (ch.RotationKeys.Length > 0) r = SampleRotation(ch.RotationKeys, srcTick);
-                    if (ch.ScalingKeys.Length > 0) s = SampleVector(ch.ScalingKeys, srcTick);
+                    if (ch.PositionKeys.Length > 0) p = AnimationSampler.SampleVector(ch.PositionKeys, srcTick);
+                    if (AnimationSampler.HasRotation(ch)) r = AnimationSampler.SampleRotation(ch, srcTick);
+                    if (ch.ScalingKeys.Length > 0) s = AnimationSampler.SampleVector(ch.ScalingKeys, srcTick);
                     local = Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(SafeQuat(r)) * Matrix4x4.CreateTranslation(p);
                 }
                 else
@@ -234,18 +234,18 @@ public static class AnimationRetargeter
                 {
                     double outTime = f / tps;
                     double srcTick = SourceTime(outTime) * anim.TicksPerSecond;
-                    keys[f] = new VectorKeyData { Time = f, Value = SampleVector(ch.PositionKeys, srcTick) };
+                    keys[f] = new VectorKeyData { Time = f, Value = AnimationSampler.SampleVector(ch.PositionKeys, srcTick) };
                 }
                 newChannel.PositionKeys = keys;
             }
-            if (ch.RotationKeys.Length > 0)
+            if (AnimationSampler.HasRotation(ch))
             {
                 var keys = new QuaternionKeyData[frames + 1];
                 for (int f = 0; f <= frames; f++)
                 {
                     double outTime = f / tps;
                     double srcTick = SourceTime(outTime) * anim.TicksPerSecond;
-                    keys[f] = new QuaternionKeyData { Time = f, Value = SampleRotation(ch.RotationKeys, srcTick) };
+                    keys[f] = new QuaternionKeyData { Time = f, Value = AnimationSampler.SampleRotation(ch, srcTick) };
                 }
                 newChannel.RotationKeys = keys;
             }
@@ -256,7 +256,7 @@ public static class AnimationRetargeter
                 {
                     double outTime = f / tps;
                     double srcTick = SourceTime(outTime) * anim.TicksPerSecond;
-                    keys[f] = new VectorKeyData { Time = f, Value = SampleVector(ch.ScalingKeys, srcTick) };
+                    keys[f] = new VectorKeyData { Time = f, Value = AnimationSampler.SampleVector(ch.ScalingKeys, srcTick) };
                 }
                 newChannel.ScalingKeys = keys;
             }
@@ -295,27 +295,35 @@ public static class AnimationRetargeter
             {
                 var keys = new VectorKeyData[frames + 1];
                 for (int f = 0; f <= frames; f++)
-                    keys[f] = new VectorKeyData { Time = f, Value = SampleVector(ch.PositionKeys, TimeAt(f) * tps) };
+                    keys[f] = new VectorKeyData { Time = f, Value = AnimationSampler.SampleVector(ch.PositionKeys, TimeAt(f) * tps) };
                 newChannel.PositionKeys = keys;
             }
-            if (ch.RotationKeys.Length > 0)
+            if (AnimationSampler.HasRotation(ch))
             {
                 var keys = new QuaternionKeyData[frames + 1];
                 for (int f = 0; f <= frames; f++)
-                    keys[f] = new QuaternionKeyData { Time = f, Value = SampleRotation(ch.RotationKeys, TimeAt(f) * tps) };
+                    keys[f] = new QuaternionKeyData { Time = f, Value = AnimationSampler.SampleRotation(ch, TimeAt(f) * tps) };
                 newChannel.RotationKeys = keys;
             }
             if (ch.ScalingKeys.Length > 0)
             {
                 var keys = new VectorKeyData[frames + 1];
                 for (int f = 0; f <= frames; f++)
-                    keys[f] = new VectorKeyData { Time = f, Value = SampleVector(ch.ScalingKeys, TimeAt(f) * tps) };
+                    keys[f] = new VectorKeyData { Time = f, Value = AnimationSampler.SampleVector(ch.ScalingKeys, TimeAt(f) * tps) };
                 newChannel.ScalingKeys = keys;
             }
             if (newChannel.PositionKeys.Length > 0 || newChannel.RotationKeys.Length > 0 || newChannel.ScalingKeys.Length > 0)
                 result.Channels.Add(newChannel);
         }
-        return result.Channels.Count > 0 ? result : null;
+        foreach (var mc in anim.MorphChannels)
+        {
+            if (mc.Keys.Length == 0) continue;
+            var keys = new MorphKeyData[frames + 1];
+            for (int f = 0; f <= frames; f++)
+                keys[f] = new MorphKeyData { Time = f, Value = AnimationSampler.SampleMorph(mc.Keys, TimeAt(f) * tps) };
+            result.MorphChannels.Add(new MorphChannelData { MeshIndex = mc.MeshIndex, TargetIndex = mc.TargetIndex, Keys = keys });
+        }
+        return result.Channels.Count > 0 || result.MorphChannels.Count > 0 ? result : null;
     }
 
     /// <summary>Adds a constant offset to the Hips (root) position keys of an animation.</summary>
@@ -408,42 +416,6 @@ public static class AnimationRetargeter
             return Vector3.Distance(hipsPos, restGlobals[headNode].Translation);
         }
         return 0f;
-    }
-
-    private static Vector3 SampleVector(VectorKeyData[] keys, double t)
-    {
-        if (keys.Length == 1 || t <= keys[0].Time) return keys[0].Value;
-        int last = keys.Length - 1;
-        if (t >= keys[last].Time) return keys[last].Value;
-        int lo = 0, hi = last;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) >> 1;
-            if (keys[mid].Time <= t) lo = mid; else hi = mid;
-        }
-        var a = keys[lo];
-        var b = keys[hi];
-        double span = b.Time - a.Time;
-        float f = span > 1e-12 ? (float)((t - a.Time) / span) : 0f;
-        return Vector3.Lerp(a.Value, b.Value, f);
-    }
-
-    private static Quaternion SampleRotation(QuaternionKeyData[] keys, double t)
-    {
-        if (keys.Length == 1 || t <= keys[0].Time) return SafeQuat(keys[0].Value);
-        int last = keys.Length - 1;
-        if (t >= keys[last].Time) return SafeQuat(keys[last].Value);
-        int lo = 0, hi = last;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) >> 1;
-            if (keys[mid].Time <= t) lo = mid; else hi = mid;
-        }
-        var a = keys[lo];
-        var b = keys[hi];
-        double span = b.Time - a.Time;
-        float f = span > 1e-12 ? (float)((t - a.Time) / span) : 0f;
-        return Quaternion.Normalize(Quaternion.Slerp(SafeQuat(a.Value), SafeQuat(b.Value), f));
     }
 
     private static Quaternion SafeQuat(Quaternion q)

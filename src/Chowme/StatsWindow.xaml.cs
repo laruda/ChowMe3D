@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,6 +16,7 @@ public partial class StatsWindow : Window
 {
     private readonly ModelScene _scene;
     private TextBlock? _edgesValue;
+    private QaReport? _qa;
     private bool _closed;
 
     public StatsWindow(ModelScene scene)
@@ -29,6 +31,7 @@ public partial class StatsWindow : Window
         NoteText.Text = Loc.T("stats.note");
 
         BuildRows();
+        BuildQaSection();
         ViewportHost.LogDiag($"stats-rows rows={StatsGrid.RowDefinitions.Count} file={_scene.FileName}");
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Closed += (_, _) => _closed = true;
@@ -121,6 +124,92 @@ public partial class StatsWindow : Window
         }
         if (_scene.Meshes.Count > shown)
             AddRow("…", $"+{_scene.Meshes.Count - shown}");
+    }
+
+    private void BuildQaSection()
+    {
+        QaHeader.Text = Loc.T("qa.title");
+        QaNote.Text = Loc.T("qa.note");
+        ExportQaBtn.Content = Loc.T("qa.export");
+        try
+        {
+            _qa = AssetQa.Analyze(_scene);
+        }
+        catch
+        {
+            _qa = null;
+            QaNote.Text = Loc.T("qa.note");
+            return;
+        }
+        var warnBrush = new SolidColorBrush(Color.FromRgb(255, 179, 107));
+        warnBrush.Freeze();
+        var normalBrush = (Brush)FindResource("TextDimBrush");
+        foreach (var check in _qa.Checks)
+        {
+            int row = QaGrid.RowDefinitions.Count;
+            QaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new TextBlock
+            {
+                Text = Loc.T("qa.check." + check.Id),
+                FontSize = 11.5,
+                Foreground = normalBrush,
+                Margin = new Thickness(0, 1, 10, 1),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var value = new TextBlock
+            {
+                Text = Loc.T(check.Status == QaStatus.Warn ? "qa.warn" : "qa.ok") + " · " + check.Value,
+                FontSize = 11.5,
+                Foreground = check.Status == QaStatus.Warn ? warnBrush : normalBrush,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                TextAlignment = TextAlignment.Right,
+                ToolTip = string.IsNullOrEmpty(check.Detail) ? null : check.Detail,
+                Margin = new Thickness(0, 1, 0, 1)
+            };
+            Grid.SetRow(label, row);
+            Grid.SetColumn(label, 0);
+            Grid.SetRow(value, row);
+            Grid.SetColumn(value, 1);
+            QaGrid.Children.Add(label);
+            QaGrid.Children.Add(value);
+        }
+        ViewportHost.LogDiag($"stats-qa checks={_qa.Checks.Count} warnings={_qa.Checks.Count(c => c.Status == QaStatus.Warn)}");
+    }
+
+    private void OnExportQaClick(object sender, RoutedEventArgs e)
+    {
+        if (_qa == null) return;
+        try
+        {
+            var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("qa.export.title"),
+                Filter = Loc.T("qa.export.filter"),
+                DefaultExt = ".txt",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = Path.GetFileNameWithoutExtension(_scene.FileName) + "_qa.txt",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            bool json = dlg.FilterIndex == 2 || path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+            if (json)
+            {
+                if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) path += ".json";
+                File.WriteAllText(path, _qa.ToJson());
+            }
+            else
+            {
+                if (!path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) path += ".txt";
+                File.WriteAllText(path, _qa.ToText(id => Loc.T("qa.check." + id), Loc.T("qa.ok"), Loc.T("qa.warn")));
+            }
+            QaNote.Text = Loc.F("qa.saved", path);
+        }
+        catch (Exception ex)
+        {
+            QaNote.Text = Loc.F("qa.saveFailed", ex.Message);
+        }
     }
 
     private static long EstimateBc7Bytes(int width, int height)

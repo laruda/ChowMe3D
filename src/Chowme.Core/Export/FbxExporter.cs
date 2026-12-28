@@ -9,7 +9,7 @@ namespace Chowme.Core;
 /// <summary>
 /// Writes a model scene (geometry, materials, skeleton, skinning, morph targets and animations) as a text FBX 7.4 file.
 /// Morph targets (shape keys) are written as BlendShape deformers with one BlendShapeChannel per shape.
-/// AnimationData has no morph channels yet, so morph curves are not written.
+/// AnimationData.MorphChannels are written as DeformPercent curves on those BlendShapeChannels.
 /// </summary>
 public static class FbxExporter
 {
@@ -61,6 +61,7 @@ public static class FbxExporter
         private readonly Dictionary<TextureData, string> _textureFiles = new();
         private readonly List<(long Id, long MaterialId, string Property, string File)> _textureConnections = new();
         private readonly Dictionary<int, Matrix4x4> _restGlobals = new();
+        private readonly Dictionary<(int MeshIndex, int TargetIndex), long> _morphChannelIds = new();
 
         private sealed class ExportNode
         {
@@ -493,6 +494,7 @@ public static class FbxExporter
                 Line(_objects, 1, "}");
                 Line(_connections, 1, $"C: \"OO\",{channelId},{blendShapeId}");
                 Line(_connections, 1, $"C: \"OO\",{shapeId},{channelId}");
+                _morphChannelIds[(em.MeshIndex, ti)] = channelId;
             }
         }
 
@@ -759,42 +761,76 @@ public static class FbxExporter
                             xs[i] = euler.X; ys[i] = euler.Y; zs[i] = euler.Z;
                             times[i] = KeyTimeTicks(key.Time, anim.TicksPerSecond);
                         }
-                        WriteCurveNode(modelId, layerId, "R", "Lcl Rotation", times, xs, ys, zs);
+                        bool rotationStep = channel.RotationKeys.All(k => k.Interpolation == KeyInterpolation.Step);
+                        WriteCurveNode(modelId, layerId, "R", "Lcl Rotation", times, xs, ys, zs, step: rotationStep);
                     }
 
                     if (channel.PositionKeys.Length > 0)
                     {
-                        int count = channel.PositionKeys.Length;
+                        var keys = channel.PositionKeys;
+                        int count = keys.Length;
                         var xs = new double[count];
                         var ys = new double[count];
                         var zs = new double[count];
                         var times = new long[count];
                         for (int i = 0; i < count; i++)
                         {
-                            var key = channel.PositionKeys[i];
+                            var key = keys[i];
                             xs[i] = key.Value.X; ys[i] = key.Value.Y; zs[i] = key.Value.Z;
                             times[i] = KeyTimeTicks(key.Time, anim.TicksPerSecond);
                         }
-                        WriteCurveNode(modelId, layerId, "T", "Lcl Translation", times, xs, ys, zs);
+                        WriteVectorCurveNode(modelId, layerId, "T", "Lcl Translation", times, keys, anim.TicksPerSecond, xs, ys, zs);
                     }
 
                     if (channel.ScalingKeys.Length > 0)
                     {
-                        int count = channel.ScalingKeys.Length;
+                        var keys = channel.ScalingKeys;
+                        int count = keys.Length;
                         var xs = new double[count];
                         var ys = new double[count];
                         var zs = new double[count];
                         var times = new long[count];
                         for (int i = 0; i < count; i++)
                         {
-                            var key = channel.ScalingKeys[i];
+                            var key = keys[i];
                             xs[i] = key.Value.X; ys[i] = key.Value.Y; zs[i] = key.Value.Z;
                             times[i] = KeyTimeTicks(key.Time, anim.TicksPerSecond);
                         }
-                        WriteCurveNode(modelId, layerId, "S", "Lcl Scaling", times, xs, ys, zs);
+                        WriteVectorCurveNode(modelId, layerId, "S", "Lcl Scaling", times, keys, anim.TicksPerSecond, xs, ys, zs);
                     }
                 }
+
+                foreach (var morph in anim.MorphChannels)
+                {
+                    if (morph.Keys.Length == 0) continue;
+                    if (!_morphChannelIds.TryGetValue((morph.MeshIndex, morph.TargetIndex), out long channelId)) continue;
+                    int count = morph.Keys.Length;
+                    var times = new long[count];
+                    var values = new double[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        times[i] = KeyTimeTicks(morph.Keys[i].Time, anim.TicksPerSecond);
+                        values[i] = Math.Clamp(morph.Keys[i].Value, 0f, 1f) * 100.0;
+                    }
+                    WriteMorphCurve(channelId, layerId, times, values);
+                }
             }
+        }
+
+        private void WriteMorphCurve(long channelId, long layerId, long[] times, double[] values)
+        {
+            long nodeId = NewId();
+            Count("AnimationCurveNode");
+            Line(_objects, 1, $"AnimationCurveNode: {nodeId}, \"AnimCurveNode::DeformPercent\", \"\" {{");
+            Line(_objects, 2, "Properties70:  {");
+            Line(_objects, 3, "P: \"d|X\", \"Number\", \"\", \"A\",0");
+            Line(_objects, 3, "P: \"d|Y\", \"Number\", \"\", \"A\",0");
+            Line(_objects, 3, "P: \"d|Z\", \"Number\", \"\", \"A\",0");
+            Line(_objects, 2, "}");
+            Line(_objects, 1, "}");
+            Line(_connections, 1, $"C: \"OP\",{nodeId},{channelId},\"DeformPercent\"");
+            Line(_connections, 1, $"C: \"OO\",{nodeId},{layerId}");
+            WriteCurve(nodeId, "d|X", times, values);
         }
 
         private static long KeyTimeTicks(double keyTime, double ticksPerSecond)
@@ -803,7 +839,25 @@ public static class FbxExporter
             return (long)Math.Round(seconds * FbxTicksPerSecond);
         }
 
-        private void WriteCurveNode(long modelId, long layerId, string kind, string modelProperty, long[] times, double[] xs, double[] ys, double[] zs)
+        private void WriteVectorCurveNode(long modelId, long layerId, string kind, string modelProperty, long[] times,
+            VectorKeyData[] keys, double ticksPerSecond, double[] xs, double[] ys, double[] zs)
+        {
+            bool allStep = AnimationCurveExport.AllStep(keys);
+            bool cubic = !allStep && AnimationCurveExport.HasCubic(keys);
+            double[][]? ins = null;
+            double[][]? outs = null;
+            if (cubic)
+            {
+                ins = new double[3][];
+                outs = new double[3][];
+                for (int axis = 0; axis < 3; axis++)
+                    AnimationCurveExport.VectorTangents(keys, ticksPerSecond, axis, out ins[axis], out outs[axis]);
+            }
+            WriteCurveNode(modelId, layerId, kind, modelProperty, times, xs, ys, zs, allStep, cubic, ins, outs);
+        }
+
+        private void WriteCurveNode(long modelId, long layerId, string kind, string modelProperty, long[] times, double[] xs, double[] ys, double[] zs,
+            bool step = false, bool cubic = false, double[][]? inTangents = null, double[][]? outTangents = null)
         {
             long nodeId = NewId();
             Count("AnimationCurveNode");
@@ -817,12 +871,17 @@ public static class FbxExporter
             Line(_connections, 1, $"C: \"OP\",{nodeId},{modelId},\"{modelProperty}\"");
             Line(_connections, 1, $"C: \"OO\",{nodeId},{layerId}");
 
-            WriteCurve(nodeId, "d|X", times, xs);
-            WriteCurve(nodeId, "d|Y", times, ys);
-            WriteCurve(nodeId, "d|Z", times, zs);
+            WriteCurve(nodeId, "d|X", times, xs, step, cubic, inTangents?[0], outTangents?[0]);
+            WriteCurve(nodeId, "d|Y", times, ys, step, cubic, inTangents?[1], outTangents?[1]);
+            WriteCurve(nodeId, "d|Z", times, zs, step, cubic, inTangents?[2], outTangents?[2]);
         }
 
-        private void WriteCurve(long curveNodeId, string channel, long[] times, double[] values)
+        private const long CurveFlagLinear = 24836;
+        private const long CurveFlagStep = 24834;
+        private const long CurveFlagCubic = 24584;
+
+        private void WriteCurve(long curveNodeId, string channel, long[] times, double[] values,
+            bool step = false, bool cubic = false, double[]? inTangents = null, double[]? outTangents = null)
         {
             if (times.Length == 0) return;
             long curveId = NewId();
@@ -848,15 +907,44 @@ public static class FbxExporter
             }
             sb.Append("\n        }");
             Line(_objects, 2, sb.ToString());
-            Line(_objects, 2, "KeyAttrFlags: *1 {");
-            Line(_objects, 3, "a: 24836");
-            Line(_objects, 2, "}");
-            Line(_objects, 2, "KeyAttrDataFloat: *4 {");
-            Line(_objects, 3, "a: 0,0,0,0");
-            Line(_objects, 2, "}");
-            Line(_objects, 2, "KeyAttrRefCount: *1 {");
-            Line(_objects, 3, $"a: {times.Length}");
-            Line(_objects, 2, "}");
+            bool hasTangents = cubic && inTangents != null && outTangents != null
+                && inTangents.Length == times.Length && outTangents.Length == times.Length;
+            if (hasTangents)
+            {
+                // One attribute entry per key: explicit cubic tangents (out slope, in slope, weight 1, weight 1) in value units per second.
+                var flags = new StringBuilder(times.Length * 8 + 32);
+                flags.Append("KeyAttrFlags: *").Append(times.Length).Append(" {\n            a: ");
+                var data = new StringBuilder(times.Length * 40 + 32);
+                data.Append("KeyAttrDataFloat: *").Append(times.Length * 4).Append(" {\n            a: ");
+                var refs = new StringBuilder(times.Length * 4 + 32);
+                refs.Append("KeyAttrRefCount: *").Append(times.Length).Append(" {\n            a: ");
+                for (int i = 0; i < times.Length; i++)
+                {
+                    if (i > 0) { flags.Append(','); data.Append(','); refs.Append(','); }
+                    flags.Append(CurveFlagCubic.ToString(Inv));
+                    data.Append(Num(outTangents![i])).Append(',').Append(Num(inTangents![i])).Append(",1,1");
+                    refs.Append('1');
+                }
+                flags.Append("\n        }");
+                data.Append("\n        }");
+                refs.Append("\n        }");
+                Line(_objects, 2, flags.ToString());
+                Line(_objects, 2, data.ToString());
+                Line(_objects, 2, refs.ToString());
+            }
+            else
+            {
+                long flag = step ? CurveFlagStep : CurveFlagLinear;
+                Line(_objects, 2, "KeyAttrFlags: *1 {");
+                Line(_objects, 3, $"a: {flag.ToString(Inv)}");
+                Line(_objects, 2, "}");
+                Line(_objects, 2, "KeyAttrDataFloat: *4 {");
+                Line(_objects, 3, "a: 0,0,0,0");
+                Line(_objects, 2, "}");
+                Line(_objects, 2, "KeyAttrRefCount: *1 {");
+                Line(_objects, 3, $"a: {times.Length}");
+                Line(_objects, 2, "}");
+            }
             Line(_objects, 1, "}");
             Line(_connections, 1, $"C: \"OP\",{curveId},{curveNodeId},\"{channel}\"");
         }

@@ -443,6 +443,17 @@ public partial class MainWindow : Window
         SetTip(OnionPinButton, "insp.model.anim.onion.pin.tip");
         SetTip(OnionSilhouetteCheck, "insp.model.anim.onion.silhouette.tip");
         ScreenshotText.Text = Loc.T("tb.screenshot");
+        TransparentText.Text = Loc.T("tb.transparent");
+        ToolTipService.SetToolTip(TransparentToggle, Loc.T("tb.transparent.tip"));
+        TurntableText.Text = Loc.T("tb.turntable");
+        ToolTipService.SetToolTip(TurntableButton, Loc.T("tb.turntable.tip"));
+        SheetText.Text = Loc.T("tb.sheet");
+        ToolTipService.SetToolTip(SheetButton, Loc.T("tb.sheet.tip"));
+        VideoText.Text = Loc.T("tb.video");
+        ToolTipService.SetToolTip(VideoButton, Loc.T("tb.video.tip"));
+        VideoTurntableItem.Header = Loc.T("tb.video.turntable");
+        VideoAnimItem.Header = Loc.T("tb.video.anim");
+        TransparentToggle.IsChecked = _settings.TransparentScreenshot;
         PresentText.Text = Loc.T("tb.present");
         StatsButtonText.Text = Loc.T("tb.stats");
         ToolTipService.SetToolTip(StatsButton, Loc.T("tb.stats.tip"));
@@ -2435,12 +2446,166 @@ public partial class MainWindow : Window
             if (dlg.ShowDialog(this) != true) return;
             string path = dlg.FileName;
             if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) path += ".png";
-            CurrentViewport.SaveScreenshot(path);
+            CurrentViewport.SaveScreenshot(path, TransparentToggle.IsChecked == true);
             ShowToast(Loc.F("toast.screenshot", path));
         }
         catch (Exception ex)
         {
             ShowToast(Loc.F("toast.screenshot.fail", ex.Message));
+        }
+    }
+
+    private void OnTransparentScreenshotClick(object sender, RoutedEventArgs e)
+    {
+        _settings.TransparentScreenshot = TransparentToggle.IsChecked == true;
+        _settings.Save();
+    }
+
+    private void OnTurntableClick(object sender, RoutedEventArgs e)
+    {
+        var scene = CurrentScene ?? AnyScene;
+        if (scene == null || !CurrentViewport.HasScene)
+        {
+            ShowToast(Loc.T("status.noScene"));
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DefaultScreenshotDirectory);
+            string baseName = Path.GetFileNameWithoutExtension(scene.FileName);
+            var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("dlg.saveTurntable.title"),
+                Filter = Loc.T("dlg.gifFilter"),
+                DefaultExt = ".gif",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"{baseName}_turntable.gif",
+                InitialDirectory = AppSettings.DefaultScreenshotDirectory
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            if (!path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) path += ".gif";
+            CurrentViewport.SaveTurntableGif(path, 36, 12, 640, 640, TransparentToggle.IsChecked == true);
+            ShowToast(Loc.F("toast.turntable", path));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.F("toast.turntable.fail", ex.Message));
+        }
+    }
+
+    private void OnSheetClick(object sender, RoutedEventArgs e)
+    {
+        var scene = CurrentScene ?? AnyScene;
+        if (scene == null || !CurrentViewport.HasScene)
+        {
+            ShowToast(Loc.T("status.noScene"));
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DefaultScreenshotDirectory);
+            string baseName = Path.GetFileNameWithoutExtension(scene.FileName);
+            var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("dlg.saveSheet.title"),
+                Filter = Loc.T("dlg.pngFilter"),
+                DefaultExt = ".png",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"{baseName}_sheet.png",
+                InitialDirectory = AppSettings.DefaultScreenshotDirectory
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) path += ".png";
+            CurrentViewport.SaveTurntableSheet(path, 36, 6, 256, true);
+            ShowToast(Loc.F("toast.sheet", path));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.F("toast.sheet.fail", ex.Message));
+        }
+    }
+
+    private void OnVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (VideoButton.ContextMenu == null) return;
+        VideoButton.ContextMenu.PlacementTarget = VideoButton;
+        VideoButton.ContextMenu.IsOpen = true;
+    }
+
+    private void OnTurntableVideoClick(object sender, RoutedEventArgs e)
+    {
+        var scene = CurrentScene ?? AnyScene;
+        if (scene == null || !CurrentViewport.HasScene)
+        {
+            ShowToast(Loc.T("status.noScene"));
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DefaultScreenshotDirectory);
+            string baseName = Path.GetFileNameWithoutExtension(scene.FileName);
+            var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("dlg.saveVideo.title"),
+                Filter = Loc.T("dlg.mp4Filter"),
+                DefaultExt = ".mp4",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"{baseName}_turntable.mp4",
+                InitialDirectory = AppSettings.DefaultScreenshotDirectory
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            if (!path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) path += ".mp4";
+            CurrentViewport.SaveTurntableVideo(path);
+            ShowToast(Loc.F("toast.video", path));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.F("toast.video.fail", ex.Message));
+        }
+    }
+
+    private void OnAnimVideoClick(object sender, RoutedEventArgs e)
+    {
+        var scene = CurrentScene ?? AnyScene;
+        if (scene == null || !CurrentViewport.HasScene)
+        {
+            ShowToast(Loc.T("status.noScene"));
+            return;
+        }
+        if (CurrentViewport.AnimationIndex < 0 || CurrentViewport.AnimationDuration <= 0.001)
+        {
+            ShowToast(Loc.T("status.video.noAnim"));
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DefaultScreenshotDirectory);
+            string baseName = Path.GetFileNameWithoutExtension(scene.FileName);
+            var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("dlg.saveVideo.title"),
+                Filter = Loc.T("dlg.mp4Filter"),
+                DefaultExt = ".mp4",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"{baseName}_anim.mp4",
+                InitialDirectory = AppSettings.DefaultScreenshotDirectory
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string path = dlg.FileName;
+            if (!path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) path += ".mp4";
+            CurrentViewport.SaveAnimationVideo(path);
+            ShowToast(Loc.F("toast.video", path));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.F("toast.video.fail", ex.Message));
         }
     }
 

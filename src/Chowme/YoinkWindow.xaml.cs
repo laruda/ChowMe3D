@@ -31,7 +31,27 @@ public partial class YoinkWindow : Window
         public int Index { get; init; }
         public string Name { get; init; } = "";
         public double Duration { get; init; }
-        public override string ToString() => $"{Name} ({Duration:0.0}s)";
+        public SourceEntry? Source { get; init; }
+        public string SourceLabel { get; init; } = "";
+        public override string ToString() => SourceLabel.Length == 0
+            ? $"{Name} ({Duration:0.0}s)"
+            : $"{Name} ({Duration:0.0}s) · {SourceLabel}";
+    }
+
+    /// <summary>One loaded source model with its animations and its own bone mapping to the target.</summary>
+    private sealed class SourceEntry
+    {
+        public ModelScene Scene { get; init; } = null!;
+        public string Path { get; init; } = "";
+        public Dictionary<HumanBoneId, int> Map { get; } = new();
+        public int ShapeAssigned { get; set; }
+    }
+
+    private sealed class SourceListItem
+    {
+        public SourceEntry Entry { get; init; } = null!;
+        public string Label { get; init; } = "";
+        public override string ToString() => Label;
     }
 
     private sealed class TargetAnimItem
@@ -54,6 +74,7 @@ public partial class YoinkWindow : Window
     /// <summary>An animation taken from the source and retargeted onto the target. Can be removed at any time.</summary>
     private sealed class AddedTake
     {
+        public SourceEntry? Source { get; init; }
         public int SourceIndex { get; init; }
         public string Name { get; set; } = "";
         public AnimationData Animation { get; set; } = null!;
@@ -91,9 +112,11 @@ public partial class YoinkWindow : Window
         public List<AddedTake> Takes = new();
         public int SelectedIndex = -1;
         public string? SelectedName;
+        /// <summary>Deep copies of edited target animations (index in _originalAnims) restored by Ctrl+Z.</summary>
+        public List<(int Index, AnimationData Copy)> OriginalClones = new();
     }
 
-    private sealed class ModeOption
+    internal sealed class ModeOption
     {
         public string Value { get; init; } = "all";
         public string Label { get; init; } = "";
@@ -104,7 +127,9 @@ public partial class YoinkWindow : Window
     private readonly RenderBackend _backend;
     private readonly ViewportHost _preview;
     private ModelScene? _target;
-    private ModelScene? _source;
+    private readonly List<SourceEntry> _sources = new();
+    private SourceEntry? _activeSource;
+    private ModelScene? _source => _activeSource?.Scene;
     private readonly List<AnimationData> _originalAnims = new();
     private readonly List<AddedTake> _addedTakes = new();
     private AddedTake? _draft; // source take shown only in the preview; never added nor exported
@@ -112,7 +137,8 @@ public partial class YoinkWindow : Window
     private int _mappingVersion;
     private int _syncTakeVersion = -1;
     private readonly Dictionary<HumanBoneId, int> _targetMap = new();
-    private readonly Dictionary<HumanBoneId, int> _sourceMap = new();
+    private readonly Dictionary<HumanBoneId, int> _emptySourceMap = new();
+    private Dictionary<HumanBoneId, int> _sourceMap => _activeSource?.Map ?? _emptySourceMap;
     private readonly List<MappingRow> _rows = new();
     private List<BoneOption> _targetOptions = new();
     private List<BoneOption> _sourceOptions = new();
@@ -120,7 +146,6 @@ public partial class YoinkWindow : Window
     private bool _updatingMapping;
     private bool _suppressBoneSelection;
     private bool _updatingTargetList;
-    private bool _buildingExportModes;
     private bool _targetAttached;
     private bool _pendingPreview;
     private int _pendingPreviewIndex = -1;
@@ -135,6 +160,10 @@ public partial class YoinkWindow : Window
     private const string TargetAnimMoveFormat = "Chowme.Yoink.TargetAnimMove";
     private static readonly Brush SoftRedBrush = CreateSoftRedBrush();
     private readonly List<UndoState> _undoStack = new();
+    private bool _poseEditing;
+    private PoseEditSession? _poseSession;
+    private int _poseSelectedNode = -1;
+    private bool _poseUndoTaken;
     private Point _dragStartPoint;
     private int _dragAnimIndex = -1;
     private string _animFilter = "";
@@ -149,7 +178,13 @@ public partial class YoinkWindow : Window
         brush.Freeze();
         return brush;
     }
-    private int _shapeAssignedSource;
+    private int _shapeAssignedSource
+    {
+        get => _activeSource?.ShapeAssigned ?? 0;
+        set { if (_activeSource != null) _activeSource.ShapeAssigned = value; }
+    }
+    private bool _updatingSourceList;
+    private SourceEntry? _dragAnimSource;
     private bool _loadingAdjust;
     private AddedTake? _panelTake;
     private bool _updatingTimeline;
@@ -162,6 +197,10 @@ public partial class YoinkWindow : Window
     private List<string> _shortcutWarnings = new();
     private bool _exporting;
     private bool _skipClosePrompt;
+    private bool _editingMode;
+    private EngineExportWindow? _exportWindow;
+    private int _exportStartFrame;
+    private int _exportEndFrame;
 
     public YoinkWindow(AppSettings appSettings, RenderBackend backend)
     {
@@ -169,9 +208,6 @@ public partial class YoinkWindow : Window
         _backend = backend;
         InitializeComponent();
         _shortcuts = YoinkShortcuts.LoadOrCreate(AppSettings.YoinkShortcutsPath, out _shortcutWarnings);
-        ExportBatchCheck.IsChecked = _appSettings.YoinkExportBatch;
-        ExportNoPromptCheck.IsChecked = _appSettings.YoinkExportNoPrompt;
-
         // Default size is large; shrink it only when the screen work area is smaller.
         var workArea = SystemParameters.WorkArea;
         Width = Math.Min(Width, Math.Max(MinWidth, workArea.Width - 40));
@@ -204,6 +240,10 @@ public partial class YoinkWindow : Window
         _preview.SetTimeMaster(_sourcePreview);
         _preview.CameraMoved += OnPreviewCameraMoved;
         _sourcePreview.CameraMoved += OnPreviewCameraMoved;
+        _preview.PoseEditStart = OnPoseEditStart;
+        _preview.PoseEditDrag = OnPoseEditDrag;
+        _preview.PoseEditEnd = OnPoseEditEnd;
+        _preview.PoseHover = OnPoseHover;
 
         SourceInitialized += OnSourceInitialized;
         StateChanged += (_, _) => UpdateWindowButtons();
@@ -285,23 +325,35 @@ public partial class YoinkWindow : Window
         SyncToggle.ToolTip = Loc.T("yoink.preview.sync.tip");
         TargetPreviewLabel.Text = Loc.T("yoink.preview.target");
         SourcePreviewLabel.Text = Loc.T("yoink.preview.source");
-        ExportText.Text = Loc.T("yoink.export");
-        ExportButton.ToolTip = Loc.T("yoink.export.tip");
-        ExportSelectedText.Text = Loc.T("yoink.export.selectedAdded");
-        ExportSelectedButton.ToolTip = Loc.T("yoink.export.selectedAdded.tip");
-        ExportModeLabel.Text = Loc.T("yoink.export.mode");
-        RebuildExportModes();
-        ExportFormatLabel.Text = Loc.T("yoink.export.format");
-        ExportFpsLabel.Text = Loc.T("yoink.export.fps");
-        ExportStartLabel.Text = Loc.T("yoink.export.start");
-        ExportEndLabel.Text = Loc.T("yoink.export.end");
-        ExportBatchText.Text = Loc.T("yoink.export.batch");
-        ToolTipService.SetToolTip(ExportBatchCheck, Loc.T("yoink.export.batch.tip"));
-        ExportNoPromptText.Text = Loc.T("yoink.export.noPrompt");
-        ToolTipService.SetToolTip(ExportNoPromptCheck, Loc.T("yoink.export.noPrompt.tip"));
-        ToolTipService.SetToolTip(ExportStartBox, Loc.T("yoink.export.range.tip"));
-        ToolTipService.SetToolTip(ExportEndBox, Loc.T("yoink.export.range.tip"));
-        RebuildExportFormats();
+        OpenExportText.Text = Loc.T("yoink.export");
+        OpenExportButton.ToolTip = Loc.T("yoink.export.tip");
+        CompareAnimText.Text = Loc.T("yoink.compare");
+        ToolTipService.SetToolTip(CompareAnimButton, Loc.T("yoink.compare.tip"));
+        JoinBlendLabel.Text = Loc.T("yoink.join.blend");
+        JoinText.Text = Loc.T("yoink.join.button");
+        ToolTipService.SetToolTip(JoinButton, Loc.T("yoink.join.tip"));
+        LoopCheckText.Text = Loc.T("yoink.loop.button");
+        ToolTipService.SetToolTip(LoopCheckButton, Loc.T("yoink.loop.tip"));
+        CloseLoopText.Text = Loc.T("yoink.loop.close");
+        ToolTipService.SetToolTip(CloseLoopButton, Loc.T("yoink.loop.close.tip"));
+        ModeSetupText.Text = Loc.T("yoink.mode.setup");
+        ModeEditingText.Text = Loc.T("yoink.mode.editing");
+        ToolTipService.SetToolTip(ModeSetupToggle, Loc.T("yoink.mode.tip"));
+        ToolTipService.SetToolTip(ModeEditingToggle, Loc.T("yoink.mode.tip"));
+        EditingTitle.Text = Loc.T("yoink.editing.title");
+        EditingHint.Text = Loc.T("yoink.editing.hint");
+        PoseToolLabel.Text = Loc.T("yoink.editing.tool");
+        BlendLabel.Text = Loc.T("yoink.blend.ab");
+        TransformText.Text = Loc.T("yoink.transform.button");
+        ToolTipService.SetToolTip(TransformToggle, Loc.T("yoink.transform.tip"));
+        ToolTipService.SetToolTip(PoseToolCombo, Loc.T("yoink.transform.mode.tip"));
+        RebuildPoseTools();
+        OpenAnimationEditorText.Text = Loc.T("yoink.editor.open");
+        ToolTipService.SetToolTip(OpenAnimationEditorButton, Loc.T("yoink.editor.open.tip"));
+        ToolTipService.SetToolTip(LoadSourceButton, Loc.T("yoink.source.add"));
+        RemoveSourceText.Text = Loc.T("yoink.source.remove");
+        ToolTipService.SetToolTip(RemoveSourceButton, Loc.T("yoink.source.remove.tip"));
+        ToolTipService.SetToolTip(SourceList, Loc.T("yoink.source.list.tip"));
         AdjustTitle.Text = Loc.T("yoink.adjust.title");
         AdjustTitle.ToolTip = Loc.T("yoink.adjust.tip");
         SpeedLabel.Text = Loc.T("yoink.adjust.speed");
@@ -341,86 +393,13 @@ public partial class YoinkWindow : Window
         ToolTipService.SetToolTip(AbButton, Loc.T("yoink.ab.tip"));
         UpdateAbButton();
         LoadTargetText.Text = Loc.T(_target == null ? "yoink.loadTarget" : "yoink.changeTarget");
-        LoadSourceText.Text = Loc.T(_source == null ? "yoink.loadSource" : "yoink.changeSource");
+        LoadSourceText.Text = Loc.T("yoink.source.add");
         UpdateMappingCount();
         UpdateTargetCount();
         UpdateInfo();
         UpdatePlayButton();
         UpdateTestButton();
         UpdateWindowButtons();
-    }
-
-    private void RebuildExportModes()
-    {
-        string current = (ExportModeCombo.SelectedItem as ModeOption)?.Value ?? _appSettings.YoinkExportMode;
-        _buildingExportModes = true;
-        try
-        {
-            var modes = new List<ModeOption>
-            {
-                new() { Value = "all", Label = Loc.T("yoink.export.mode.all") },
-                new() { Value = "added", Label = Loc.T("yoink.export.mode.added") },
-                new() { Value = "selected", Label = Loc.T("yoink.export.mode.selected") }
-            };
-            ExportModeCombo.ItemsSource = modes;
-            ExportModeCombo.SelectedIndex = Math.Max(0, modes.FindIndex(m => m.Value == current));
-        }
-        finally
-        {
-            _buildingExportModes = false;
-        }
-    }
-
-    private void RebuildExportFormats()
-    {
-        string currentFormat = (ExportFormatCombo.SelectedItem as ModeOption)?.Value ?? _appSettings.YoinkExportFormat;
-        string currentFps = (ExportFpsCombo.SelectedItem as ModeOption)?.Value ?? _appSettings.YoinkExportFps;
-        _buildingExportModes = true;
-        try
-        {
-            var formats = new List<ModeOption>
-            {
-                new() { Value = "fbx", Label = "FBX" },
-                new() { Value = "glb", Label = "GLB" },
-                new() { Value = "vrm", Label = "VRM" }
-            };
-            ExportFormatCombo.ItemsSource = formats;
-            ExportFormatCombo.SelectedIndex = Math.Max(0, formats.FindIndex(m => m.Value == currentFormat));
-            var fpsOptions = new List<ModeOption>
-            {
-                new() { Value = "30", Label = "30" },
-                new() { Value = "60", Label = "60" }
-            };
-            ExportFpsCombo.ItemsSource = fpsOptions;
-            ExportFpsCombo.SelectedIndex = Math.Max(0, fpsOptions.FindIndex(m => m.Value == currentFps));
-        }
-        finally
-        {
-            _buildingExportModes = false;
-        }
-    }
-
-    private void OnExportModeChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_buildingExportModes) return;
-        if (ExportModeCombo.SelectedItem is ModeOption mode) RememberExportSettings(mode.Value, null, null, null);
-    }
-
-    /// <summary>Remembers the chosen export format and FPS so the next Yoink session starts with them.</summary>
-    private void OnExportSettingChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_buildingExportModes) return;
-        RememberExportSettings(null, (ExportFormatCombo.SelectedItem as ModeOption)?.Value, (ExportFpsCombo.SelectedItem as ModeOption)?.Value, null);
-    }
-
-    private void OnExportBatchChanged(object sender, RoutedEventArgs e) => RememberExportSettings(null, null, null, ExportBatchCheck.IsChecked == true);
-
-    private void OnExportNoPromptChanged(object sender, RoutedEventArgs e)
-    {
-        bool value = ExportNoPromptCheck.IsChecked == true;
-        if (_appSettings.YoinkExportNoPrompt == value) return;
-        _appSettings.YoinkExportNoPrompt = value;
-        _appSettings.Save();
     }
 
     /// <summary>Folder used when the export dialog is skipped or as its starting folder: last used export folder, then the target model folder.</summary>
@@ -446,14 +425,59 @@ public partial class YoinkWindow : Window
         _appSettings.Save();
     }
 
-    private void RememberExportSettings(string? mode, string? format, string? fps, bool? batch)
+    // ------------------------------------------------------------------ Export window and Yoink modes
+
+    /// <summary>Reads the current engine export options saved by the export window.</summary>
+    private ExportOptions BuildExportOptions() => ExportSettingsAdapter.Read(_appSettings);
+
+    /// <summary>Opens the export window with the export settings and the engine export settings.</summary>
+    private void OnOpenExportClick(object sender, RoutedEventArgs e)
     {
-        bool changed = false;
-        if (mode != null && _appSettings.YoinkExportMode != mode) { _appSettings.YoinkExportMode = mode; changed = true; }
-        if (format != null && _appSettings.YoinkExportFormat != format) { _appSettings.YoinkExportFormat = format; changed = true; }
-        if (fps != null && _appSettings.YoinkExportFps != fps) { _appSettings.YoinkExportFps = fps; changed = true; }
-        if (batch != null && _appSettings.YoinkExportBatch != batch.Value) { _appSettings.YoinkExportBatch = batch.Value; changed = true; }
-        if (changed) _appSettings.Save();
+        if (_exporting) return;
+        var window = new EngineExportWindow(_appSettings) { Owner = this };
+        window.ExportRequested += onlySelected => { _ = onlySelected ? ExportSelectedAddedAsync() : ExportAsync(); };
+        window.SetStatus(_target == null ? Loc.T("yoink.export.needTarget") : "");
+        window.SetCanExportSelected(_target != null && SelectedAddedIndex() >= 0);
+        _exportWindow = window;
+        try
+        {
+            window.ShowDialog();
+        }
+        finally
+        {
+            _exportStartFrame = window.StartFrame;
+            _exportEndFrame = window.EndFrame;
+            _exportWindow = null;
+        }
+    }
+
+    /// <summary>Shows an export status message in Yoink and, when open, in the export window.</summary>
+    private void ReportExportStatus(string text)
+    {
+        StatusText.Text = text;
+        _exportWindow?.SetStatus(text);
+    }
+
+    /// <summary>Switches the left column between setup (models, mapping, animations) and Animation Editing tools.</summary>
+    private void OnModeToggleClick(object sender, RoutedEventArgs e)
+    {
+        bool editing = ReferenceEquals(sender, ModeEditingToggle) ? ModeEditingToggle.IsChecked == true : ModeSetupToggle.IsChecked != true;
+        SetEditingMode(editing);
+    }
+
+    private void SetEditingMode(bool editing)
+    {
+        _editingMode = editing;
+        if (ModeSetupToggle.IsChecked != !editing) ModeSetupToggle.IsChecked = !editing;
+        if (ModeEditingToggle.IsChecked != editing) ModeEditingToggle.IsChecked = editing;
+        SetupPanel.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        EditingPanel.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        TargetManagePanel.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        if (!editing && _poseEditing)
+        {
+            TransformToggle.IsChecked = false;
+            SetPoseEditMode(false, silent: true);
+        }
     }
 
     private OpenFileDialog CreateOpenDialog()
@@ -594,43 +618,140 @@ public partial class YoinkWindow : Window
     private async void OnLoadSourceClick(object sender, RoutedEventArgs e)
     {
         var dlg = CreateOpenDialog();
+        dlg.Multiselect = true;
+        dlg.Title = Loc.T("yoink.source.add");
         if (dlg.ShowDialog(this) != true) return;
-        await LoadSourceAsync(dlg.FileName);
+        await LoadSourcesAsync(dlg.FileNames);
     }
 
-    private async Task LoadSourceAsync(string path)
+    private static string SafeFullPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        try { return Path.GetFullPath(path); } catch { return path; }
+    }
+
+    /// <summary>Loads one or more source models. Files already loaded are skipped and the last new one becomes active.</summary>
+    private async Task LoadSourcesAsync(IEnumerable<string> paths)
     {
         SetDropHighlight(SourceCard, false);
-        StatusText.Text = Loc.F("yoink.status.loading", Path.GetFileName(path));
+        var files = paths.Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p) && FileFormats.IsSupported(p)).ToList();
+        if (files.Count == 0) return;
+        StatusText.Text = Loc.F("yoink.status.loading", Path.GetFileName(files[0]));
+        SourceEntry? last = null;
         try
         {
-            var scene = await Task.Run(() => ModelLoader.Load(path));
-            _source = scene;
-            _addedTakes.Clear();
-            _undoStack.Clear();
-            if (_abMode == 2) { _abMode = 0; UpdateAbButton(); }
-            _draft = null;
-            _syncTake = null;
-            _panelTake = null;
-            LoadAdjustPanel(null);
-            _sourcePreview.SetHighlightNode(-1);
-            RebuildTargetAnimations();
-            AttachSourcePreview();
-            RememberDirectory(path);
-            AutoMap();
-            string? autoProfileStatus = TryAutoApplyProfile();
-            RefreshMappingRows();
-            RefreshAnimList();
-            RefreshTargetAnimList();
-            UpdateInfo();
-            UpdateStatus();
-            if (autoProfileStatus != null) StatusText.Text = autoProfileStatus;
+            foreach (string path in files)
+            {
+                string full = SafeFullPath(path);
+                var existing = _sources.FirstOrDefault(s => string.Equals(SafeFullPath(s.Path), full, StringComparison.OrdinalIgnoreCase));
+                if (existing != null) { last = existing; continue; }
+                var scene = await Task.Run(() => ModelLoader.Load(path));
+                var entry = new SourceEntry { Scene = scene, Path = path };
+                foreach (var (bone, node) in HumanoidRigDetector.Detect(scene)) entry.Map[bone] = node;
+                entry.ShapeAssigned = RigShapeMapper.Assign(scene, entry.Map);
+                _sources.Add(entry);
+                last = entry;
+                RememberDirectory(path);
+            }
         }
         catch (Exception ex)
         {
             ErrorLog.Write("Yoink: could not load source model", ex);
             StatusText.Text = Loc.F("yoink.error.load", ex.Message);
+            if (_sources.Count == 0) return;
         }
+        if (last != null) _activeSource = last;
+        if (_abMode == 2 && _addedTakes.Count == 0) { _abMode = 0; UpdateAbButton(); }
+        _draft = null;
+        _syncTake = null;
+        _panelTake = null;
+        LoadAdjustPanel(null);
+        _sourcePreview.SetHighlightNode(-1);
+        RefreshSourceList();
+        AttachSourcePreview();
+        string? autoProfileStatus = TryAutoApplyProfile();
+        RefreshMappingRows();
+        RefreshAnimList();
+        RefreshTargetAnimList(SelectedTargetIndex);
+        UpdateInfo();
+        UpdateStatus();
+        if (autoProfileStatus != null) StatusText.Text = autoProfileStatus;
+    }
+
+    private void RefreshSourceList()
+    {
+        var items = new List<SourceListItem>();
+        foreach (var entry in _sources)
+        {
+            int playable = entry.Scene.Animations.Count(a => a.Playable);
+            string label = Loc.F("yoink.source.item", Path.GetFileName(entry.Scene.FileName), playable);
+            if (ReferenceEquals(entry, _activeSource)) label = "● " + label;
+            items.Add(new SourceListItem { Entry = entry, Label = label });
+        }
+        _updatingSourceList = true;
+        try
+        {
+            SourceList.ItemsSource = items;
+            SourceList.SelectedItem = items.FirstOrDefault(i => ReferenceEquals(i.Entry, _activeSource));
+            SourceList.Visibility = _sources.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            RemoveSourceButton.IsEnabled = _activeSource != null;
+        }
+        finally
+        {
+            _updatingSourceList = false;
+        }
+    }
+
+    private void OnSourceSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingSourceList) return;
+        if (SourceList.SelectedItem is not SourceListItem item || ReferenceEquals(item.Entry, _activeSource)) return;
+        SetActiveSource(item.Entry);
+    }
+
+    /// <summary>Switches the source used for the bone mapping, the mapping preview and the animation list highlight.</summary>
+    private void SetActiveSource(SourceEntry entry)
+    {
+        ClearDraft();
+        _activeSource = entry;
+        _syncTake = null;
+        _panelTake = null;
+        LoadAdjustPanel(null);
+        _preview.SetHighlightNode(-1);
+        _sourcePreview.SetHighlightNode(-1);
+        RefreshSourceList();
+        AttachSourcePreview();
+        RefreshMappingRows();
+        RefreshAnimList();
+        RefreshTargetAnimList(SelectedTargetIndex);
+        UpdateInfo();
+        UpdateStatus();
+    }
+
+    private void OnRemoveSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeSource == null) return;
+        var entry = _activeSource;
+        string name = entry.Scene.FileName;
+        int removedTakes = _addedTakes.RemoveAll(t => ReferenceEquals(t.Source, entry));
+        _sources.Remove(entry);
+        _undoStack.Clear();
+        _activeSource = _sources.Count > 0 ? _sources[^1] : null;
+        _syncTake = null;
+        _panelTake = null;
+        LoadAdjustPanel(null);
+        _preview.SetHighlightNode(-1);
+        _sourcePreview.SetHighlightNode(-1);
+        if (_abMode == 2 && _addedTakes.Count == 0) { _abMode = 0; UpdateAbButton(); }
+        RebuildTargetAnimations();
+        RefreshSourceList();
+        AttachSourcePreview();
+        RefreshMappingRows();
+        RefreshAnimList();
+        RefreshTargetAnimList(SelectedTargetIndex);
+        UpdateInfo();
+        UpdateStatus();
+        StatusText.Text = Loc.F("yoink.source.removed", name, removedTakes);
     }
 
     // ------------------------------------------------------------------ Drag and drop on the model cards
@@ -682,56 +803,89 @@ public partial class YoinkWindow : Window
 
     private async void OnSourceDrop(object sender, DragEventArgs e) => await HandleCardDropAsync(sender, e, false);
 
+    private static List<string> SupportedFiles(DragEventArgs e)
+    {
+        var result = new List<string>();
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return result;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return result;
+        foreach (string file in files)
+            if (!string.IsNullOrWhiteSpace(file) && File.Exists(file) && FileFormats.IsSupported(file)) result.Add(file);
+        return result;
+    }
+
     private async Task HandleCardDropAsync(object sender, DragEventArgs e, bool isTarget)
     {
         if (sender is Border card) SetDropHighlight(card, false);
         if (isTarget) SetDropHighlight(TargetCard, false);
         e.Handled = true;
-        if (isTarget && TryGetSourceAnimIndex(e, out int droppedIndex))
+        if (isTarget && TryGetSourceAnim(e, out var droppedEntry, out int droppedIndex) && droppedEntry != null)
         {
-            AddSourceAnimByIndex(droppedIndex);
+            AddSourceAnim(droppedEntry, droppedIndex);
             return;
         }
-        string? path = FirstSupportedFile(e);
-        if (path == null)
+        var supported = SupportedFiles(e);
+        if (supported.Count == 0)
         {
             StatusText.Text = Loc.T("yoink.drop.unsupported");
             return;
         }
-        if (isTarget) await LoadTargetAsync(path);
-        else await LoadSourceAsync(path);
+        if (isTarget)
+        {
+            // First file becomes the target; extra dropped files load as animation sources.
+            await LoadTargetAsync(supported[0]);
+            if (supported.Count > 1) await LoadSourcesAsync(supported.Skip(1));
+        }
+        else
+        {
+            await LoadSourcesAsync(supported);
+        }
     }
 
     // ------------------------------------------------------------------ Dragging a source animation onto the target
 
     private static bool HasSourceAnim(DragEventArgs e) => e.Data.GetDataPresent(SourceAnimFormat);
 
-    private static bool TryGetSourceAnimIndex(DragEventArgs e, out int index)
+    /// <summary>Drag payload: index of the source in <see cref="_sources"/> and index of its animation, as "source:animation".</summary>
+    private bool TryGetSourceAnim(DragEventArgs e, out SourceEntry? entry, out int index)
     {
+        entry = null;
         index = -1;
         if (!e.Data.GetDataPresent(SourceAnimFormat)) return false;
         string? text = e.Data.GetData(SourceAnimFormat) as string;
-        return int.TryParse(text, out index) && index >= 0;
+        if (string.IsNullOrEmpty(text)) return false;
+        int split = text.IndexOf(':');
+        if (split <= 0) return false;
+        if (!int.TryParse(text.AsSpan(0, split), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sourceIndex)) return false;
+        if (!int.TryParse(text.AsSpan(split + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out index)) return false;
+        if (sourceIndex < 0 || sourceIndex >= _sources.Count || index < 0) return false;
+        entry = _sources[sourceIndex];
+        return true;
     }
 
     private void OnAnimListMouseDown(object sender, MouseButtonEventArgs e)
     {
         _dragStartPoint = e.GetPosition(AnimList);
         var container = ItemsControl.ContainerFromElement(AnimList, e.OriginalSource as DependencyObject) as ListBoxItem;
-        _dragAnimIndex = (container?.DataContext as AnimItem)?.Index ?? -1;
+        var item = container?.DataContext as AnimItem;
+        _dragAnimIndex = item?.Index ?? -1;
+        _dragAnimSource = item?.Source;
     }
 
     private void OnAnimListMouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _dragAnimIndex < 0) return;
+        if (e.LeftButton != MouseButtonState.Pressed || _dragAnimIndex < 0 || _dragAnimSource == null) return;
         Point position = e.GetPosition(AnimList);
         if (Math.Abs(position.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(position.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         int index = _dragAnimIndex;
+        var entry = _dragAnimSource;
         _dragAnimIndex = -1;
-        if (_source == null || _target == null || index < 0 || index >= _source.Animations.Count) return;
-        if (!_source.Animations[index].Playable) return;
-        var data = new DataObject(SourceAnimFormat, index.ToString(CultureInfo.InvariantCulture));
+        _dragAnimSource = null;
+        if (_target == null || index < 0 || index >= entry.Scene.Animations.Count) return;
+        if (!entry.Scene.Animations[index].Playable) return;
+        int sourceIndex = _sources.IndexOf(entry);
+        if (sourceIndex < 0) return;
+        var data = new DataObject(SourceAnimFormat, FormattableString.Invariant($"{sourceIndex}:{index}"));
         DragDrop.DoDragDrop(AnimList, data, DragDropEffects.Copy);
     }
 
@@ -759,7 +913,7 @@ public partial class YoinkWindow : Window
 
     private void OnTargetAnimListDragOver(object sender, DragEventArgs e)
     {
-        bool sourceAnim = _target != null && _source != null && HasSourceAnim(e);
+        bool sourceAnim = _target != null && _sources.Count > 0 && HasSourceAnim(e);
         bool moveAdded = _target != null && e.Data.GetDataPresent(TargetAnimMoveFormat);
         e.Effects = sourceAnim ? DragDropEffects.Copy : moveAdded ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
@@ -768,9 +922,9 @@ public partial class YoinkWindow : Window
     private void OnTargetAnimListDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (TryGetSourceAnimIndex(e, out int index))
+        if (TryGetSourceAnim(e, out var droppedEntry, out int index) && droppedEntry != null)
         {
-            AddSourceAnimByIndex(index);
+            AddSourceAnim(droppedEntry, index);
             return;
         }
         if (!e.Data.GetDataPresent(TargetAnimMoveFormat)) return;
@@ -785,12 +939,12 @@ public partial class YoinkWindow : Window
     }
 
     /// <summary>Adds a source animation dropped on the target card or target list.</summary>
-    private void AddSourceAnimByIndex(int index)
+    private void AddSourceAnim(SourceEntry entry, int index)
     {
-        if (_source == null || index < 0 || index >= _source.Animations.Count) return;
-        var anim = _source.Animations[index];
+        if (index < 0 || index >= entry.Scene.Animations.Count) return;
+        var anim = entry.Scene.Animations[index];
         if (!anim.Playable) return;
-        AddTakes(new[] { new AnimItem { Index = index, Name = anim.Name, Duration = anim.Duration } });
+        AddTakes(new[] { new AnimItem { Index = index, Name = anim.Name, Duration = anim.Duration, Source = entry } });
     }
 
     private void RememberDirectory(string path)
@@ -806,18 +960,17 @@ public partial class YoinkWindow : Window
     private void AutoMap()
     {
         _targetMap.Clear();
-        _sourceMap.Clear();
         _shapeAssignedTarget = 0;
-        _shapeAssignedSource = 0;
         if (_target != null)
         {
             foreach (var (bone, node) in HumanoidRigDetector.Detect(_target)) _targetMap[bone] = node;
             _shapeAssignedTarget = RigShapeMapper.Assign(_target, _targetMap);
         }
-        if (_source != null)
+        foreach (var entry in _sources)
         {
-            foreach (var (bone, node) in HumanoidRigDetector.Detect(_source)) _sourceMap[bone] = node;
-            _shapeAssignedSource = RigShapeMapper.Assign(_source, _sourceMap);
+            entry.Map.Clear();
+            foreach (var (bone, node) in HumanoidRigDetector.Detect(entry.Scene)) entry.Map[bone] = node;
+            entry.ShapeAssigned = RigShapeMapper.Assign(entry.Scene, entry.Map);
         }
     }
 
@@ -1370,7 +1523,7 @@ public partial class YoinkWindow : Window
     {
         _mappingVersion++;
         _syncTake = null;
-        if ((_addedTakes.Count > 0 || _draft != null) && _target != null && _source != null)
+        if ((_addedTakes.Count > 0 || _draft != null) && _target != null && _sources.Count > 0)
             RegenerateAddedTakes();
         foreach (var take in _addedTakes) take.NeedsExport = true;
         if (_target != null && (_addedTakes.Count > 0 || _draft != null || SelectedTargetIndex >= 0))
@@ -1382,8 +1535,9 @@ public partial class YoinkWindow : Window
     /// <summary>Retargets a source animation with the take settings (speed, trim, loop, offset and root offset).</summary>
     private AnimationData? RetargetTake(AddedTake take, AnimationData sourceAnim)
     {
-        if (_target == null || _source == null) return null;
-        var generated = AnimationRetargeter.Retarget(_target, _source, sourceAnim, _targetMap, _sourceMap, AnimationRetargeter.DefaultFps);
+        var entry = take.Source;
+        if (_target == null || entry == null) return null;
+        var generated = AnimationRetargeter.Retarget(_target, entry.Scene, sourceAnim, _targetMap, entry.Map, AnimationRetargeter.DefaultFps);
         if (generated == null) return null;
         var result = AnimationRetargeter.AdjustTime(generated, take.Speed, take.TrimStart, take.TrimEnd,
             take.Loop ? Math.Max(1, take.Repetitions) : 1, take.TimeOffset) ?? generated;
@@ -1395,20 +1549,21 @@ public partial class YoinkWindow : Window
 
     private void RegenerateAddedTakes()
     {
-        if (_target == null || _source == null) return;
+        if (_target == null) return;
         _syncTake = null;
         foreach (var take in _addedTakes)
         {
-            if (take.SourceIndex < 0 || take.SourceIndex >= _source.Animations.Count) continue;
-            var sourceAnim = _source.Animations[take.SourceIndex];
+            var entry = take.Source;
+            if (entry == null || take.SourceIndex < 0 || take.SourceIndex >= entry.Scene.Animations.Count) continue;
+            var sourceAnim = entry.Scene.Animations[take.SourceIndex];
             if (!sourceAnim.Playable) continue;
             var generated = RetargetTake(take, sourceAnim);
             if (generated == null) continue;
             take.Animation = generated;
         }
-        if (_draft != null && _draft.SourceIndex >= 0 && _draft.SourceIndex < _source.Animations.Count)
+        if (_draft?.Source != null && _draft.SourceIndex >= 0 && _draft.SourceIndex < _draft.Source.Scene.Animations.Count)
         {
-            var draftSource = _source.Animations[_draft.SourceIndex];
+            var draftSource = _draft.Source.Scene.Animations[_draft.SourceIndex];
             if (draftSource.Playable)
             {
                 var generated = RetargetTake(_draft, draftSource);
@@ -1418,15 +1573,17 @@ public partial class YoinkWindow : Window
         RebuildTargetAnimations();
     }
 
-    private int MappedPairCount()
+    private int MappedPairCount() => MappedPairCount(_activeSource);
+
+    /// <summary>Number of humanoid bones mapped on both sides for one source model.</summary>
+    private int MappedPairCount(SourceEntry? entry)
     {
+        if (entry == null || _target == null) return 0;
         int count = 0;
         foreach (var id in Enum.GetValues<HumanBoneId>())
         {
-            if (!_targetMap.ContainsKey(id) || !_sourceMap.ContainsKey(id)) continue;
-            int t = _targetMap[id], s = _sourceMap[id];
-            if (_target != null && _source != null && t >= 0 && t < _target.Nodes.Count && s >= 0 && s < _source.Nodes.Count)
-                count++;
+            if (!_targetMap.TryGetValue(id, out int t) || !entry.Map.TryGetValue(id, out int s)) continue;
+            if (t >= 0 && t < _target.Nodes.Count && s >= 0 && s < entry.Scene.Nodes.Count) count++;
         }
         return count;
     }
@@ -1523,6 +1680,7 @@ public partial class YoinkWindow : Window
 
     private static AddedTake CloneTake(AddedTake take) => new()
     {
+        Source = take.Source,
         SourceIndex = take.SourceIndex,
         Name = take.Name,
         Animation = take.Animation,
@@ -1561,6 +1719,8 @@ public partial class YoinkWindow : Window
         foreach (var (bone, node) in state.SourceMap) _sourceMap[bone] = node;
         _addedTakes.Clear();
         _addedTakes.AddRange(state.Takes.Select(CloneTake));
+        foreach (var (idx, copy) in state.OriginalClones)
+            if (idx >= 0 && idx < _originalAnims.Count) _originalAnims[idx] = copy;
         _panelTake = null;
         if (_abMode == 2 && _addedTakes.Count == 0) { _abMode = 0; UpdateAbButton(); }
         if (_abMode == 1 && _originalAnims.Count == 0) { _abMode = 0; UpdateAbButton(); }
@@ -1682,19 +1842,28 @@ public partial class YoinkWindow : Window
     private void RefreshAnimList()
     {
         int previous = SelectedAnim?.Index ?? -1;
-        var playable = _source == null
-            ? new List<AnimItem>()
-            : _source.Animations
-                .Select((a, i) => (Anim: a, Index: i))
-                .Where(x => x.Anim.Playable)
-                .Select(x => new AnimItem { Index = x.Index, Name = x.Anim.Name, Duration = x.Anim.Duration })
-                .ToList();
+        SourceEntry? previousSource = SelectedAnim?.Source;
+        string? previousName = SelectedAnim?.Name;
+        var playable = new List<AnimItem>();
+        bool many = _sources.Count > 1;
+        foreach (var entry in _sources)
+        {
+            string label = many ? Path.GetFileName(entry.Scene.FileName) : "";
+            var anims = entry.Scene.Animations;
+            for (int i = 0; i < anims.Count; i++)
+            {
+                if (!anims[i].Playable) continue;
+                playable.Add(new AnimItem { Index = i, Name = anims[i].Name, Duration = anims[i].Duration, Source = entry, SourceLabel = label });
+            }
+        }
         string query = _animFilter.Trim();
         _animItems = query.Length == 0
             ? playable
             : playable.Where(x => x.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
         AnimList.ItemsSource = _animItems;
-        int select = _animItems.FindIndex(x => x.Index == previous);
+        int select = _animItems.FindIndex(x => ReferenceEquals(x.Source, previousSource) && x.Index == previous);
+        if (select < 0 && previousName != null)
+            select = _animItems.FindIndex(x => ReferenceEquals(x.Source, previousSource) && string.Equals(x.Name, previousName, StringComparison.OrdinalIgnoreCase));
         AnimList.SelectedIndex = select >= 0 ? select : (_animItems.Count > 0 ? 0 : -1);
         if (_animItems.Count == 0)
             AnimsEmptyText.Text = Loc.T(playable.Count > 0 ? "yoink.filter.empty" : "yoink.anims.empty");
@@ -1749,25 +1918,25 @@ public partial class YoinkWindow : Window
             StatusText.Text = Loc.T("yoink.test.back");
             return;
         }
-        if (_target == null || _source == null)
+        if (_target == null || _sources.Count == 0)
         {
             StatusText.Text = Loc.T("yoink.export.needBoth");
             return;
         }
-        if (SelectedAnim is not { } item)
+        if (SelectedAnim is not { Source: not null } item)
         {
             StatusText.Text = Loc.T("yoink.anims.empty");
             return;
         }
-        if (MappedPairCount() == 0)
+        if (MappedPairCount(item.Source) == 0)
         {
             StatusText.Text = Loc.T("yoink.export.noBones");
             return;
         }
-        if (item.Index < 0 || item.Index >= _source.Animations.Count) return;
-        var sourceAnim = _source.Animations[item.Index];
+        if (item.Index < 0 || item.Index >= item.Source.Scene.Animations.Count) return;
+        var sourceAnim = item.Source.Scene.Animations[item.Index];
         if (!sourceAnim.Playable) return;
-        var draft = new AddedTake { SourceIndex = item.Index, Name = UniqueAnimName(sourceAnim.Name, null) };
+        var draft = new AddedTake { Source = item.Source, SourceIndex = item.Index, Name = UniqueAnimName(sourceAnim.Name, null) };
         ReadPanelIntoTake(draft);
         var generated = RetargetTake(draft, sourceAnim);
         if (generated == null)
@@ -1814,14 +1983,9 @@ public partial class YoinkWindow : Window
     /// <summary>Retargets the given source animations and adds them to the target's animation list.</summary>
     private void AddTakes(IEnumerable<AnimItem> items)
     {
-        if (_target == null || _source == null)
+        if (_target == null || _sources.Count == 0)
         {
             StatusText.Text = Loc.T("yoink.export.needBoth");
-            return;
-        }
-        if (MappedPairCount() == 0)
-        {
-            StatusText.Text = Loc.T("yoink.export.noBones");
             return;
         }
         var snapshot = CaptureUndoState();
@@ -1829,21 +1993,25 @@ public partial class YoinkWindow : Window
         int selectAdded = -1;
         int addedCount = 0;
         bool anyNew = false;
+        bool anyMapped = false;
         foreach (var item in items)
         {
-            if (item.Index < 0 || item.Index >= _source.Animations.Count) continue;
-            var sourceAnim = _source.Animations[item.Index];
+            var entry = item.Source;
+            if (entry == null || item.Index < 0 || item.Index >= entry.Scene.Animations.Count) continue;
+            var sourceAnim = entry.Scene.Animations[item.Index];
             if (!sourceAnim.Playable) continue;
-            int existing = _addedTakes.FindIndex(t => t.SourceIndex == item.Index);
+            if (MappedPairCount(entry) == 0) continue;
+            anyMapped = true;
+            int existing = _addedTakes.FindIndex(t => ReferenceEquals(t.Source, entry) && t.SourceIndex == item.Index);
             AddedTake take;
             if (existing >= 0)
             {
                 take = _addedTakes[existing];
-                selectAdded = existing;
+                selectAdded = Math.Max(selectAdded, existing);
             }
             else
             {
-                take = new AddedTake { SourceIndex = item.Index, Name = UniqueAnimName(sourceAnim.Name, null) };
+                take = new AddedTake { Source = entry, SourceIndex = item.Index, Name = UniqueAnimName(sourceAnim.Name, null) };
                 ReadPanelIntoTake(take);
             }
             var generated = RetargetTake(take, sourceAnim);
@@ -1854,12 +2022,13 @@ public partial class YoinkWindow : Window
             {
                 _addedTakes.Add(take);
                 anyNew = true;
+                selectAdded = _addedTakes.Count - 1;
             }
             addedCount++;
         }
         if (addedCount == 0)
         {
-            StatusText.Text = Loc.T("yoink.export.noAnim");
+            StatusText.Text = Loc.T(anyMapped ? "yoink.export.noAnim" : "yoink.export.noBones");
             return;
         }
         if (anyNew) PushUndoState(snapshot);
@@ -1917,10 +2086,12 @@ public partial class YoinkWindow : Window
             {
                 var take = _addedTakes[j];
                 string tip;
-                if (take.SourceIndex >= 0 && _source != null && take.SourceIndex < _source.Animations.Count)
+                var takeSource = take.Source;
+                if (takeSource != null && take.SourceIndex >= 0 && take.SourceIndex < takeSource.Scene.Animations.Count)
                 {
-                    var srcAnim = _source.Animations[take.SourceIndex];
+                    var srcAnim = takeSource.Scene.Animations[take.SourceIndex];
                     tip = Loc.F("yoink.targetAnims.tip.source", srcAnim.Name, srcAnim.Duration);
+                    if (_sources.Count > 1) tip += "\n" + takeSource.Scene.FileName;
                 }
                 else
                 {
@@ -2015,9 +2186,8 @@ public partial class YoinkWindow : Window
         MoveUpAddedButton.IsEnabled = addedIndex > 0;
         MoveDownAddedButton.IsEnabled = addedIndex >= 0 && addedIndex < _addedTakes.Count - 1;
         DuplicateAddedButton.IsEnabled = addedIndex >= 0;
-        ApplySettingsButton.IsEnabled = addedIndex >= 0 && _addedTakes.Where((_, i) => i != addedIndex).Any(t => t.SourceIndex >= 0);
-        ResetAddedButton.IsEnabled = addedIndex >= 0 && _addedTakes[addedIndex].SourceIndex >= 0;
-        ExportSelectedButton.IsEnabled = addedIndex >= 0;
+        ApplySettingsButton.IsEnabled = addedIndex >= 0 && _addedTakes.Where((_, i) => i != addedIndex).Any(t => t.Source != null);
+        ResetAddedButton.IsEnabled = addedIndex >= 0 && _addedTakes[addedIndex].Source != null;
     }
 
     /// <summary>Index of the selected added take in <see cref="_addedTakes"/>, or -1 when an original or nothing is selected.</summary>
@@ -2130,14 +2300,14 @@ public partial class YoinkWindow : Window
     private void OnApplySettingsToAllClick(object sender, RoutedEventArgs e)
     {
         int index = SelectedAddedIndex();
-        if (index < 0 || _target == null || _source == null) return;
+        if (index < 0 || _target == null || _sources.Count == 0) return;
         var from = _addedTakes[index];
         var targets = new List<AddedTake>();
         for (int i = 0; i < _addedTakes.Count; i++)
         {
             if (i == index) continue;
-            // Pose and blend takes have no source animation, so retarget settings do not apply to them.
-            if (_addedTakes[i].SourceIndex < 0) continue;
+            // Pose, blend and join takes have no source animation, so retarget settings do not apply to them.
+            if (_addedTakes[i].Source == null) continue;
             targets.Add(_addedTakes[i]);
         }
         if (targets.Count == 0)
@@ -2167,7 +2337,7 @@ public partial class YoinkWindow : Window
         int index = SelectedAddedIndex();
         if (index < 0 || _target == null) return;
         var take = _addedTakes[index];
-        if (take.SourceIndex < 0) return;
+        if (take.Source == null) return;
         PushUndo();
         take.Speed = 1;
         take.TrimStart = 0;
@@ -2176,9 +2346,10 @@ public partial class YoinkWindow : Window
         take.Repetitions = 1;
         take.TimeOffset = 0;
         take.RootOffset = Vector3.Zero;
-        if (_source != null && take.SourceIndex < _source.Animations.Count && _source.Animations[take.SourceIndex].Playable)
+        var resetEntry = take.Source;
+        if (resetEntry != null && take.SourceIndex < resetEntry.Scene.Animations.Count && resetEntry.Scene.Animations[take.SourceIndex].Playable)
         {
-            var generated = RetargetTake(take, _source.Animations[take.SourceIndex]);
+            var generated = RetargetTake(take, resetEntry.Scene.Animations[take.SourceIndex]);
             if (generated != null) take.Animation = generated;
         }
         take.NeedsExport = true;
@@ -2191,17 +2362,8 @@ public partial class YoinkWindow : Window
     /// <summary>Deep copy of an animation with a new name, used when duplicating an added take.</summary>
     private static AnimationData CloneAnimation(AnimationData source, string name)
     {
-        var copy = new AnimationData { Name = name, Duration = source.Duration, TicksPerSecond = source.TicksPerSecond };
-        foreach (var channel in source.Channels)
-        {
-            copy.Channels.Add(new AnimationChannelData
-            {
-                NodeIndex = channel.NodeIndex,
-                PositionKeys = channel.PositionKeys.Select(k => new VectorKeyData { Time = k.Time, Value = k.Value }).ToArray(),
-                RotationKeys = channel.RotationKeys.Select(k => new QuaternionKeyData { Time = k.Time, Value = k.Value }).ToArray(),
-                ScalingKeys = channel.ScalingKeys.Select(k => new VectorKeyData { Time = k.Time, Value = k.Value }).ToArray()
-            });
-        }
+        var copy = AnimationCloner.Clone(source);
+        copy.Name = name;
         return copy;
     }
 
@@ -2209,77 +2371,82 @@ public partial class YoinkWindow : Window
 
     private void AttachSourcePreview()
     {
-        if (_source == null) return;
+        if (_activeSource == null)
+        {
+            _sourceAttached = false;
+            UpdatePreviewLayout();
+            return;
+        }
         if (!SourcePreviewHost.Children.Contains(_sourcePreview))
             SourcePreviewHost.Children.Add(_sourcePreview);
-        _sourcePreview.SetScene(_source);
+        _sourcePreview.SetScene(_activeSource.Scene);
         _sourceAttached = true;
         _sourceNeedsFit = true;
         _sourceNeedsOrientationSync = true;
         UpdatePreviewLayout();
     }
 
-    /// <summary>Source animation shown beside the target: the tested/added take's source, or a source animation with the same name.</summary>
-    private int CompareSourceAnimationIndex()
+    /// <summary>Source shown beside the target: the tested/added take's source, or a source animation with the same name.</summary>
+    private (SourceEntry? Entry, int Index) CompareSourceSelection()
     {
-        if (_source == null) return -1;
-        int index = -1;
-        if (_draft != null)
-        {
-            index = _draft.SourceIndex;
-        }
-        else if (TargetAnimList.SelectedItem is TargetAnimItem { Added: true } item)
+        if (_draft != null) return (_draft.Source, _draft.SourceIndex);
+        if (TargetAnimList.SelectedItem is TargetAnimItem { Added: true } item)
         {
             int added = item.Index - _originalAnims.Count;
-            if (added >= 0 && added < _addedTakes.Count) index = _addedTakes[added].SourceIndex;
+            if (added >= 0 && added < _addedTakes.Count)
+            {
+                var take = _addedTakes[added];
+                var takeEntry = take.Source;
+                if (takeEntry != null && take.SourceIndex >= 0 && take.SourceIndex < takeEntry.Scene.Animations.Count
+                    && takeEntry.Scene.Animations[take.SourceIndex].Playable)
+                    return (takeEntry, take.SourceIndex);
+                return (null, -1);
+            }
         }
         else if (TargetAnimList.SelectedItem is TargetAnimItem targetItem)
         {
-            index = _source.Animations.FindIndex(a => a.Playable && string.Equals(a.Name, targetItem.Name, StringComparison.OrdinalIgnoreCase));
+            foreach (var entry in _sources)
+            {
+                int index = entry.Scene.Animations.FindIndex(a => a.Playable && string.Equals(a.Name, targetItem.Name, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0) return (entry, index);
+            }
         }
-        if (index < 0 || index >= _source.Animations.Count || !_source.Animations[index].Playable) return -1;
-        return index;
+        return (null, -1);
     }
 
     /// <summary>True while the target must play the retargeted source animation, in step with the source.</summary>
-    private bool SyncActive => SyncToggle.IsChecked == true && _source != null;
+    private bool SyncActive => SyncToggle.IsChecked == true && _sources.Count > 0;
 
-    /// <summary>Source animation that the target plays while Sync is on.</summary>
-    private int SyncSourceAnimationIndex()
+    /// <summary>Source and animation that the target plays while Sync is on.</summary>
+    private (SourceEntry? Entry, int Index) SyncSourceSelection()
     {
-        if (_source == null) return -1;
-        int index = -1;
-        if (_draft != null)
-        {
-            index = _draft.SourceIndex;
-        }
-        else if (TargetAnimList.SelectedItem is TargetAnimItem { Added: true } addedItem)
+        if (_draft != null) return (_draft.Source, _draft.SourceIndex);
+        if (TargetAnimList.SelectedItem is TargetAnimItem { Added: true } addedItem)
         {
             int added = addedItem.Index - _originalAnims.Count;
-            if (added >= 0 && added < _addedTakes.Count) index = _addedTakes[added].SourceIndex;
+            if (added >= 0 && added < _addedTakes.Count) return (_addedTakes[added].Source, _addedTakes[added].SourceIndex);
         }
-        if (index < 0 && AnimList.SelectedItem is AnimItem sourceItem) index = sourceItem.Index;
-        if (index < 0 || index >= _source.Animations.Count || !_source.Animations[index].Playable) return -1;
-        return index;
+        if (AnimList.SelectedItem is AnimItem sourceItem) return (sourceItem.Source, sourceItem.Index);
+        return (null, -1);
     }
 
     /// <summary>Builds the retargeted copy of the given source animation that the target shows during Sync.</summary>
-    private void EnsureSyncTake(int sourceIndex)
+    private void EnsureSyncTake(SourceEntry? entry, int sourceIndex)
     {
-        if (_target == null || _source == null)
+        if (_target == null || entry == null)
         {
             _syncTake = null;
             return;
         }
-        if (_syncTake != null && _syncTake.SourceIndex == sourceIndex && _syncTakeVersion == _mappingVersion) return;
+        if (_syncTake != null && ReferenceEquals(_syncTake.Source, entry) && _syncTake.SourceIndex == sourceIndex && _syncTakeVersion == _mappingVersion) return;
         _syncTake = null;
-        if (sourceIndex < 0 || sourceIndex >= _source.Animations.Count) return;
-        var sourceAnim = _source.Animations[sourceIndex];
+        if (sourceIndex < 0 || sourceIndex >= entry.Scene.Animations.Count) return;
+        var sourceAnim = entry.Scene.Animations[sourceIndex];
         if (!sourceAnim.Playable) return;
-        var generated = AnimationRetargeter.Retarget(_target, _source, sourceAnim, _targetMap, _sourceMap, AnimationRetargeter.DefaultFps);
+        var generated = AnimationRetargeter.Retarget(_target, entry.Scene, sourceAnim, _targetMap, entry.Map, AnimationRetargeter.DefaultFps);
         if (generated == null) return;
         generated.Name = UniqueAnimName(sourceAnim.Name, null);
-        _syncTake = new AddedTake { SourceIndex = sourceIndex, Name = generated.Name, Animation = generated };
+        _syncTake = new AddedTake { Source = entry, SourceIndex = sourceIndex, Name = generated.Name, Animation = generated };
         _syncTakeVersion = _mappingVersion;
         RebuildTargetAnimations();
     }
@@ -2308,13 +2475,14 @@ public partial class YoinkWindow : Window
         ApplyTimeMaster();
 
         bool sync = SyncActive;
-        int syncSourceIndex = sync ? SyncSourceAnimationIndex() : -1;
-        bool syncReady = sync && syncSourceIndex >= 0 && _target != null && MappedPairCount() > 0;
-        bool draftMatchesSync = syncReady && _draft != null && _draft.SourceIndex == syncSourceIndex;
+        var (syncEntry, syncSourceIndex) = sync ? SyncSourceSelection() : ((SourceEntry?)null, -1);
+        bool syncReady = sync && syncEntry != null && syncSourceIndex >= 0 && _target != null && MappedPairCount(syncEntry) > 0;
+        bool draftMatchesSync = syncReady && _draft != null && ReferenceEquals(_draft.Source, syncEntry) && _draft.SourceIndex == syncSourceIndex;
         if (syncReady && !draftMatchesSync)
-            EnsureSyncTake(syncSourceIndex);
+            EnsureSyncTake(syncEntry, syncSourceIndex);
         // Drop the retargeted take whenever it is no longer valid (no mapping, no target, changed mapping or source).
-        if (_syncTake != null && (!syncReady || draftMatchesSync || _syncTakeVersion != _mappingVersion || _syncTake.SourceIndex != syncSourceIndex))
+        if (_syncTake != null && (!syncReady || draftMatchesSync || _syncTakeVersion != _mappingVersion
+            || !ReferenceEquals(_syncTake.Source, syncEntry) || _syncTake.SourceIndex != syncSourceIndex))
         {
             _syncTake = null;
             RebuildTargetAnimations();
@@ -2379,33 +2547,54 @@ public partial class YoinkWindow : Window
             }
         }
 
-        if (_sourceAttached && _source != null)
+        if (_sourceAttached)
         {
-            int sourceIndex = sync ? syncSourceIndex : CompareSourceAnimationIndex();
+            var (compareEntry, compareIndex) = sync ? (syncEntry, syncSourceIndex) : CompareSourceSelection();
+            var displayEntry = compareEntry ?? _activeSource;
+            int sourceIndex = compareEntry != null ? compareIndex : -1;
             bool playSource = sourceIndex >= 0 && (previewIndex >= 0 || sync);
-            if (_sourcePreview.IsRendererReady && !ReferenceEquals(_sourcePreview.Scene, _source))
+            if (displayEntry != null)
             {
-                _sourcePreview.SetScene(_source);
-                _sourcePreview.FitView();
-            }
-            if (_sourcePreview.IsRendererReady)
-            {
-                _pendingSourcePreview = false;
-                _sourcePreview.Loop = true;
-                _sourcePreview.RefreshAnimations(sourceIndex, playSource);
-                if (playSource && sync)
-                    AlignSyncedTime();
-                else if (playSource && _preview.AnimationTime > 0)
-                    _sourcePreview.SetAnimationTime(Math.Min(_preview.AnimationTime, _sourcePreview.AnimationDuration));
+                bool sceneChanged = !ReferenceEquals(_sourcePreview.Scene, displayEntry.Scene);
+                if (_sourcePreview.IsRendererReady && sceneChanged)
+                {
+                    _sourcePreview.SetScene(displayEntry.Scene);
+                    _sourcePreview.FitView();
+                    if (_preview.HasScene) _sourcePreview.SyncCameraOrientationFrom(_preview);
+                }
+                if (_sourcePreview.IsRendererReady)
+                {
+                    _pendingSourcePreview = false;
+                    _sourcePreview.Loop = true;
+                    _sourcePreview.RefreshAnimations(sourceIndex, playSource);
+                    if (playSource && sync)
+                        AlignSyncedTime();
+                    else if (playSource && _preview.AnimationTime > 0)
+                        _sourcePreview.SetAnimationTime(Math.Min(_preview.AnimationTime, _sourcePreview.AnimationDuration));
+                }
+                else
+                {
+                    _pendingSourcePreview = true;
+                    _pendingSourceIndex = sourceIndex;
+                    _pendingSourcePlay = playSource;
+                    if (sceneChanged)
+                    {
+                        _sourceNeedsFit = true;
+                        _sourceNeedsOrientationSync = true;
+                    }
+                }
             }
             else
             {
-                _pendingSourcePreview = true;
-                _pendingSourceIndex = sourceIndex;
-                _pendingSourcePlay = playSource;
+                _sourcePreview.SetScene(null);
             }
         }
 
+        if (_poseEditing)
+        {
+            if (_poseSession == null && EditableTargetIndex() < 0) SetPoseEditMode(false, silent: true);
+            else RefreshPoseHandles();
+        }
         UpdatePlayButton();
         UpdatePreviewInfo();
         UpdateTimeline();
@@ -2479,7 +2668,7 @@ public partial class YoinkWindow : Window
 
     private void UpdatePreviewLayout()
     {
-        bool hasSource = _source != null;
+        bool hasSource = _activeSource != null;
         bool showSource = hasSource && CompareToggle.IsChecked == true;
         CompareToggle.Visibility = hasSource ? Visibility.Visible : Visibility.Collapsed;
         SyncToggle.Visibility = hasSource ? Visibility.Visible : Visibility.Collapsed;
@@ -2547,10 +2736,10 @@ public partial class YoinkWindow : Window
         else
             PreviewInfo.Text = Loc.T("yoink.preview.noAnim");
 
-        int sourceIndex = SyncActive ? SyncSourceAnimationIndex() : CompareSourceAnimationIndex();
-        if (_source != null && sourceIndex >= 0)
+        var (infoEntry, sourceIndex) = SyncActive ? SyncSourceSelection() : CompareSourceSelection();
+        if (infoEntry != null && sourceIndex >= 0 && sourceIndex < infoEntry.Scene.Animations.Count)
         {
-            var anim = _source.Animations[sourceIndex];
+            var anim = infoEntry.Scene.Animations[sourceIndex];
             SourcePreviewInfo.Text = $"{anim.Name} · {anim.Duration:0.0}s";
         }
         else
@@ -2659,10 +2848,11 @@ public partial class YoinkWindow : Window
         if (_loadingAdjust || _panelTake == null) return;
         var take = _panelTake;
         ReadPanelIntoTake(take);
-        if (_target == null || _source == null) return;
-        if (take.SourceIndex >= 0 && take.SourceIndex < _source.Animations.Count)
+        var adjustEntry = take.Source;
+        if (adjustEntry == null) return;
+        if (take.SourceIndex >= 0 && take.SourceIndex < adjustEntry.Scene.Animations.Count)
         {
-            var src = _source.Animations[take.SourceIndex];
+            var src = adjustEntry.Scene.Animations[take.SourceIndex];
             if (src.Playable)
             {
                 var generated = RetargetTake(take, src);
@@ -2716,7 +2906,7 @@ public partial class YoinkWindow : Window
         StatusText.Text = Loc.F("yoink.targetAnims.renamed", unique);
     }
 
-    private sealed class RenameDialog : Window
+    internal sealed class RenameDialog : Window
     {
         private readonly TextBox _box;
         public string? Result { get; private set; }
@@ -2855,6 +3045,378 @@ public partial class YoinkWindow : Window
         StatusText.Text = Loc.F("yoink.added", name);
     }
 
+    private void OnCompareAnimationsClick(object sender, RoutedEventArgs e)
+    {
+        if (_target == null)
+        {
+            StatusText.Text = Loc.T("yoink.export.needTarget");
+            return;
+        }
+        int total = _originalAnims.Count + _addedTakes.Count;
+        if (BlendACombo.SelectedItem is not BlendItem a || BlendBCombo.SelectedItem is not BlendItem b
+            || a.Index < 0 || a.Index >= total || b.Index < 0 || b.Index >= total)
+        {
+            StatusText.Text = Loc.T("yoink.compare.need");
+            return;
+        }
+        RebuildTargetAnimations();
+        if (a.Index >= _target.Animations.Count || b.Index >= _target.Animations.Count)
+        {
+            StatusText.Text = Loc.T("yoink.compare.need");
+            return;
+        }
+        var cmp = AnimationComparer.Compare(_target.Animations[a.Index], _target.Animations[b.Index]);
+        StatusText.Text = Loc.F("yoink.compare.result", cmp.NodesCompared, cmp.MeanRotationDeg, cmp.MaxRotationDeg, cmp.MeanPosition, cmp.MaxPosition);
+    }
+
+    /// <summary>Checks whether the selected target animation loops: compares its first and last frame.</summary>
+    private void OnLoopCheckClick(object sender, RoutedEventArgs e)
+    {
+        if (_target == null || TargetAnimList.SelectedItem is not TargetAnimItem item)
+        {
+            StatusText.Text = Loc.T("yoink.loop.need");
+            return;
+        }
+        RebuildTargetAnimations();
+        if (item.Index < 0 || item.Index >= _target.Animations.Count)
+        {
+            StatusText.Text = Loc.T("yoink.loop.need");
+            return;
+        }
+        var check = LoopCloser.Check(_target.Animations[item.Index]);
+        if (check == null)
+        {
+            StatusText.Text = Loc.T("yoink.loop.need");
+            return;
+        }
+        string verdict = Loc.T(check.Closes ? "yoink.loop.ok" : "yoink.loop.bad");
+        StatusText.Text = Loc.F("yoink.loop.result", check.NodesChecked, check.MeanRotationDeg, check.MaxRotationDeg, check.MeanPosition, check.MaxPosition, verdict);
+    }
+
+    /// <summary>Adds a copy of the selected target animation with its last frame equal to the first one.</summary>
+    private void OnCloseLoopClick(object sender, RoutedEventArgs e)
+    {
+        if (_target == null || TargetAnimList.SelectedItem is not TargetAnimItem item)
+        {
+            StatusText.Text = Loc.T("yoink.loop.need");
+            return;
+        }
+        RebuildTargetAnimations();
+        if (item.Index < 0 || item.Index >= _target.Animations.Count)
+        {
+            StatusText.Text = Loc.T("yoink.loop.need");
+            return;
+        }
+        string name = UniqueAnimName(Loc.T("yoink.loop.name"), null);
+        var closed = LoopCloser.CloseLoop(_target.Animations[item.Index], name);
+        if (closed == null)
+        {
+            StatusText.Text = Loc.T("yoink.loop.need");
+            return;
+        }
+        PushUndo();
+        ClearDraft();
+        _addedTakes.Add(new AddedTake { SourceIndex = -1, Name = name, Animation = closed });
+        RebuildTargetAnimations();
+        if (_abMode != 0) { _abMode = 0; UpdateAbButton(); }
+        RefreshTargetAnimList(_originalAnims.Count + _addedTakes.Count - 1);
+        StatusText.Text = Loc.F("yoink.loop.fixed", name);
+    }
+
+    /// <summary>Joins A and B into one added animation with a crossfade between them.</summary>
+    private void OnJoinClick(object sender, RoutedEventArgs e)
+    {
+        if (_target == null)
+        {
+            StatusText.Text = Loc.T("yoink.export.needTarget");
+            return;
+        }
+        int total = _originalAnims.Count + _addedTakes.Count;
+        if (BlendACombo.SelectedItem is not BlendItem a || BlendBCombo.SelectedItem is not BlendItem b
+            || a.Index < 0 || a.Index >= total || b.Index < 0 || b.Index >= total)
+        {
+            StatusText.Text = Loc.T("yoink.join.need");
+            return;
+        }
+        RebuildTargetAnimations();
+        if (a.Index >= _target.Animations.Count || b.Index >= _target.Animations.Count)
+        {
+            StatusText.Text = Loc.T("yoink.join.need");
+            return;
+        }
+        double blendSeconds = Math.Max(0, ParseField(JoinBlendBox, 0.25));
+        string name = UniqueAnimName(Loc.T("yoink.join.name"), null);
+        var joined = AnimationComposer.JoinWithCrossfade(_target, _target.Animations[a.Index], _target.Animations[b.Index], blendSeconds, name);
+        if (joined == null)
+        {
+            StatusText.Text = Loc.T("yoink.join.need");
+            return;
+        }
+        PushUndo();
+        ClearDraft();
+        _addedTakes.Add(new AddedTake { SourceIndex = -1, Name = name, Animation = joined });
+        RebuildTargetAnimations();
+        if (_abMode != 0) { _abMode = 0; UpdateAbButton(); }
+        RefreshTargetAnimList(_originalAnims.Count + _addedTakes.Count - 1);
+        StatusText.Text = Loc.F("yoink.added", name);
+    }
+
+    // ------------------------------------------------------------------ Transform mode (pose editing)
+
+    private void RebuildPoseTools()
+    {
+        string current = PoseToolValue();
+        var items = new List<ModeOption>
+        {
+            new() { Value = "ik", Label = Loc.T("yoink.transform.mode.ik") },
+            new() { Value = "fk", Label = Loc.T("yoink.transform.mode.fk") },
+            new() { Value = "move", Label = Loc.T("yoink.transform.mode.move") },
+            new() { Value = "scale", Label = Loc.T("yoink.transform.mode.scale") }
+        };
+        PoseToolCombo.ItemsSource = items;
+        PoseToolCombo.SelectedItem = items.FirstOrDefault(i => i.Value == current) ?? items[0];
+    }
+
+    /// <summary>Handle tool in Animation Editing: ik, fk, move or scale.</summary>
+    private string PoseToolValue() => (PoseToolCombo?.SelectedItem as ModeOption)?.Value ?? "ik";
+
+    private string PoseToolName() => Loc.T(PoseToolValue() switch
+    {
+        "fk" => "yoink.transform.mode.fk",
+        "move" => "yoink.transform.mode.move",
+        "scale" => "yoink.transform.mode.scale",
+        _ => "yoink.transform.mode.ik"
+    });
+
+    private void OnPoseToolChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PoseToolCombo?.SelectedItem == null) return;
+        if (_poseEditing && _poseSelectedNode >= 0)
+            StatusText.Text = Loc.F("yoink.transform.selected", BoneDisplayName(_poseSelectedNode), PoseToolName());
+    }
+
+    /// <summary>Target animation that Transform mode can edit now, or -1 when the preview shows something else
+    /// (rest pose, test draft or a Sync retarget).</summary>
+    private int EditableTargetIndex()
+    {
+        if (_target == null || _draft != null) return -1;
+        int selected = SelectedTargetIndex;
+        if (selected < 0 || selected >= _target.Animations.Count || !_target.Animations[selected].Playable) return -1;
+        if (_preview.AnimationIndex != selected) return -1;
+        return selected;
+    }
+
+    private void OnTransformToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (TransformToggle.IsChecked != true)
+        {
+            SetPoseEditMode(false, silent: true);
+            return;
+        }
+        if (EditableTargetIndex() < 0 || PoseHandleNodes().Count == 0)
+        {
+            TransformToggle.IsChecked = false;
+            StatusText.Text = Loc.T("yoink.transform.need");
+            return;
+        }
+        SetPoseEditMode(true);
+    }
+
+    private void SetPoseEditMode(bool enabled, bool silent = false)
+    {
+        _poseEditing = enabled;
+        _poseSession = null;
+        _poseSelectedNode = -1;
+        _poseUndoTaken = false;
+        _preview.PoseEditMode = enabled;
+        if (TransformToggle.IsChecked != enabled) TransformToggle.IsChecked = enabled;
+        if (enabled)
+        {
+            _preview.PauseAnimation();
+            RefreshPoseHandles();
+            UpdatePlayButton();
+            if (!silent) StatusText.Text = Loc.T("yoink.transform.on");
+        }
+        else
+        {
+            _preview.Renderer?.SetPoseHandles(null);
+            _preview.Renderer?.SetPoseHover(-1);
+            if (!silent) StatusText.Text = Loc.T("yoink.transform.off");
+        }
+    }
+
+    /// <summary>Bone handles shown in Transform mode: the mapped humanoid bones of the target, in rig-definition order.</summary>
+    private List<int> PoseHandleNodes()
+    {
+        var nodes = new List<int>();
+        if (_target == null) return nodes;
+        var seen = new HashSet<int>();
+        foreach (var def in HumanoidRigDetector.AllBones)
+        {
+            if (_targetMap.TryGetValue(def.Id, out int node) && node >= 0 && node < _target.Nodes.Count && seen.Add(node))
+                nodes.Add(node);
+        }
+        return nodes;
+    }
+
+    private string BoneDisplayName(int node)
+    {
+        if (_target != null && node >= 0 && node < _target.Nodes.Count)
+        {
+            foreach (var def in HumanoidRigDetector.AllBones)
+            {
+                if (!_targetMap.TryGetValue(def.Id, out int mapped) || mapped != node) continue;
+                string localized = Loc.T(def.NameKey);
+                if (!string.IsNullOrEmpty(localized) && localized != def.NameKey) return localized;
+                break;
+            }
+            string name = _target.Nodes[node].Name;
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        return $"#{node}";
+    }
+
+    private void RefreshPoseHandles()
+    {
+        var renderer = _preview.Renderer;
+        if (!_poseEditing || renderer == null)
+        {
+            renderer?.SetPoseHandles(null);
+            return;
+        }
+        renderer.SetPoseHandles(PoseHandleNodes(), _poseSelectedNode, -1);
+    }
+
+    private void OnPoseHover(float x, float y)
+    {
+        if (!_poseEditing || _preview.Renderer == null) return;
+        int node = _preview.Renderer.PickPoseHandle(x, y);
+        _preview.Renderer.SetPoseHover(node);
+    }
+
+    /// <summary>Transform mode press: grabs the bone handle under the cursor and starts a pose edit session.</summary>
+    private bool OnPoseEditStart(float x, float y)
+    {
+        if (!_poseEditing || _target == null || _preview.Renderer == null) return false;
+        int index = EditableTargetIndex();
+        if (index < 0)
+        {
+            StatusText.Text = Loc.T("yoink.transform.need");
+            return false;
+        }
+        int node = _preview.Renderer.PickPoseHandle(x, y);
+        if (node < 0) return false;
+        _preview.PauseAnimation();
+        _poseSelectedNode = node;
+        _poseUndoTaken = false;
+        double time = Math.Clamp(_preview.AnimationTime, 0, _target.Animations[index].Duration);
+        _poseSession = new PoseEditSession(_target, _target.Animations[index], time, _targetMap, node);
+        _preview.Renderer.SetPoseHandles(PoseHandleNodes(), node, node);
+        StatusText.Text = Loc.F("yoink.transform.selected", BoneDisplayName(node), PoseToolName());
+        UpdatePlayButton();
+        UpdateTimeline();
+        return true;
+    }
+
+    /// <summary>Transform mode drag: IK bends the chain to the mouse, FK rotates the grabbed bone,
+    /// Move translates it and Scale resizes it.</summary>
+    private void OnPoseEditDrag(float x, float y, float totalDx, float totalDy)
+    {
+        if (!_poseEditing || _poseSession == null || _target == null || _preview.Renderer == null) return;
+        int index = _preview.AnimationIndex;
+        if (index < 0 || index >= _target.Animations.Count) return;
+        if (!_poseUndoTaken)
+        {
+            _poseUndoTaken = true;
+            PushPoseEditUndo(index);
+        }
+        var camera = _preview.Renderer.Camera;
+        string tool = PoseToolValue();
+        Vector3 planePoint = tool is "fk" or "scale" ? _poseSession.TipWorldPosition : _poseSession.NodeWorldPosition;
+        if (!_preview.Renderer.TryRayPlane(x, y, planePoint, camera.Forward, out var target)) return;
+        switch (tool)
+        {
+            case "fk": _poseSession.ApplyFk(target); break;
+            case "move": _poseSession.ApplyMove(target); break;
+            case "scale": _poseSession.ApplyScale(target); break;
+            default: _poseSession.ApplyIk(target); break;
+        }
+        _preview.RefreshAnimations(index, false);
+        _preview.SetAnimationTime(Math.Min(_poseSession.ReferenceTime, _preview.AnimationDuration));
+        _preview.Renderer.SetPoseHandles(PoseHandleNodes(), _poseSelectedNode, _poseSelectedNode);
+        UpdatePlayButton();
+        UpdateTimeline();
+    }
+
+    private void OnPoseEditEnd()
+    {
+        if (_poseSession == null) return;
+        bool edited = _poseUndoTaken;
+        _poseSession = null;
+        _poseUndoTaken = false;
+        _preview.Renderer?.SetPoseHandles(PoseHandleNodes(), _poseSelectedNode, -1);
+        if (edited && _poseSelectedNode >= 0)
+            StatusText.Text = Loc.F("yoink.transform.selected", BoneDisplayName(_poseSelectedNode), PoseToolName());
+    }
+
+    /// <summary>Pushes an undo snapshot with a deep copy of the animation that Transform mode is about to edit.</summary>
+    private void PushPoseEditUndo(int index)
+    {
+        if (_target == null || index < 0 || index >= _target.Animations.Count) return;
+        var state = CaptureUndoState();
+        if (index < _originalAnims.Count)
+        {
+            state.OriginalClones.Add((index, AnimationCloner.Clone(_target.Animations[index])));
+        }
+        else
+        {
+            int addedIndex = index - _originalAnims.Count;
+            if (addedIndex >= 0 && addedIndex < _addedTakes.Count && addedIndex < state.Takes.Count)
+            {
+                _addedTakes[addedIndex].NeedsExport = true;
+                var copy = CloneTake(_addedTakes[addedIndex]);
+                copy.Animation = AnimationCloner.Clone(_addedTakes[addedIndex].Animation);
+                state.Takes[addedIndex] = copy;
+            }
+        }
+        PushUndoState(state);
+    }
+
+    // ------------------------------------------------------------------ Animation Editor
+
+    /// <summary>Opens the Animation Editor for the selected target animation. Edits are applied on close with undo.</summary>
+    private void OnOpenAnimationEditorClick(object sender, RoutedEventArgs e)
+    {
+        if (_target == null || SelectedTargetIndex < 0 || SelectedTargetIndex >= _target.Animations.Count ||
+            !_target.Animations[SelectedTargetIndex].Playable)
+        {
+            StatusText.Text = Loc.T("yoink.editor.needAnim");
+            return;
+        }
+        if (_exporting) return;
+        int index = SelectedTargetIndex;
+        var session = new AnimationEditSession(_target, _target.Animations[index]);
+        var window = new AnimationEditorWindow(session, _target, _backend) { Owner = this };
+        window.ShowDialog();
+        if (!session.HasChanges) return;
+        var edited = session.Animation;
+        PushPoseEditUndo(index);
+        if (index < _originalAnims.Count)
+        {
+            _originalAnims[index] = edited;
+        }
+        else
+        {
+            int addedIndex = index - _originalAnims.Count;
+            if (addedIndex < 0 || addedIndex >= _addedTakes.Count) return;
+            _addedTakes[addedIndex].Animation = edited;
+            _addedTakes[addedIndex].NeedsExport = true;
+        }
+        RebuildTargetAnimations();
+        RefreshTargetAnimList(index, edited.Name);
+        StatusText.Text = Loc.F("yoink.editor.applied", edited.Name);
+    }
+
     // ------------------------------------------------------------------ Timeline
 
     private double TimelineDuration()
@@ -2920,7 +3482,7 @@ public partial class YoinkWindow : Window
     private void UpdateInfo()
     {
         LoadTargetText.Text = Loc.T(_target == null ? "yoink.loadTarget" : "yoink.changeTarget");
-        LoadSourceText.Text = Loc.T(_source == null ? "yoink.loadSource" : "yoink.changeSource");
+        LoadSourceText.Text = Loc.T("yoink.source.add");
 
         if (_target == null)
         {
@@ -2933,14 +3495,16 @@ public partial class YoinkWindow : Window
             TargetInfo.Text = text;
         }
 
-        if (_source == null)
+        if (_sources.Count == 0)
         {
             SourceInfo.Text = Loc.T("yoink.source.empty");
         }
         else
         {
-            int playable = _source.Animations.Count(a => a.Playable);
-            string text = Loc.F("yoink.source.loaded", _source.FileName, playable);
+            int playable = _sources.Sum(s => s.Scene.Animations.Count(a => a.Playable));
+            string text = _sources.Count == 1
+                ? Loc.F("yoink.source.loaded", _sources[0].Scene.FileName, playable)
+                : Loc.F("yoink.source.loadedMulti", _sources.Count, playable);
             if (playable == 0) text += "\n" + Loc.T("yoink.source.noAnims");
             SourceInfo.Text = text;
         }
@@ -2948,32 +3512,35 @@ public partial class YoinkWindow : Window
 
     private void UpdateStatus()
     {
-        if (_target == null || _source == null)
+        if (_target == null || _sources.Count == 0)
         {
             StatusText.Text = Loc.T("yoink.status.ready");
             return;
         }
-        if (!_source.Animations.Any(a => a.Playable))
+        if (!_sources.Any(s => s.Scene.Animations.Any(a => a.Playable)))
         {
             StatusText.Text = Loc.T("yoink.source.noAnims");
             return;
         }
         string status = Loc.F("yoink.mapping.count", MappedPairCount(), HumanoidRigDetector.AllBones.Length);
-        int shapeCount = _shapeAssignedTarget + _shapeAssignedSource;
+        int shapeCount = _shapeAssignedTarget + _sources.Sum(s => s.ShapeAssigned);
         if (shapeCount > 0) status += " · " + Loc.F("yoink.mapping.shape", shapeCount);
         StatusText.Text = status;
     }
 
-    private async void OnExportClick(object sender, RoutedEventArgs e)
+    private async Task ExportAsync()
     {
+        if (_exporting) return;
+        var window = _exportWindow;
         if (_target == null)
         {
-            StatusText.Text = Loc.T("yoink.export.needTarget");
+            ReportExportStatus(Loc.T("yoink.export.needTarget"));
             return;
         }
 
         // Export mode: all (originals + added), only added, or only the selected target animation.
-        string mode = (ExportModeCombo.SelectedItem as ModeOption)?.Value ?? "all";
+        string mode = window?.ExportMode ?? _appSettings.YoinkExportMode;
+        if (mode.Length == 0) mode = "all";
         var anims = new List<AnimationData>();
         var exportedTakes = new List<AddedTake>();
         if (mode == "added")
@@ -2982,7 +3549,7 @@ public partial class YoinkWindow : Window
                 if (take.Animation.Playable) { anims.Add(take.Animation); exportedTakes.Add(take); }
             if (anims.Count == 0)
             {
-                StatusText.Text = Loc.T("yoink.export.noAdded");
+                ReportExportStatus(Loc.T("yoink.export.noAdded"));
                 return;
             }
         }
@@ -2991,7 +3558,7 @@ public partial class YoinkWindow : Window
             int selected = SelectedTargetIndex;
             if (selected < 0 || selected >= _target.Animations.Count || !_target.Animations[selected].Playable)
             {
-                StatusText.Text = Loc.T("yoink.export.noneSelected");
+                ReportExportStatus(Loc.T("yoink.export.noneSelected"));
                 return;
             }
             anims.Add(_target.Animations[selected]);
@@ -3005,31 +3572,34 @@ public partial class YoinkWindow : Window
                 if (take.Animation.Playable) { anims.Add(take.Animation); exportedTakes.Add(take); }
             if (anims.Count == 0)
             {
-                StatusText.Text = Loc.T("yoink.export.noAnim");
+                ReportExportStatus(Loc.T("yoink.export.noAnim"));
                 return;
             }
         }
 
-        var format = ParseExportFormat((ExportFormatCombo.SelectedItem as ModeOption)?.Value ?? "fbx");
+        var format = ParseExportFormat(window?.ExportFormat ?? _appSettings.YoinkExportFormat);
         bool isVrm = format == ModelExportFormat.Vrm;
         bool hasHumanoid = _targetMap.Any(kv => kv.Value >= 0 && kv.Value < _target.Nodes.Count);
         if (isVrm && !hasHumanoid)
         {
-            StatusText.Text = Loc.T("yoink.export.needVrm");
+            ReportExportStatus(Loc.T("yoink.export.needVrm"));
             return;
         }
 
-        int startFrame = Math.Max(0, ParseIntField(ExportStartBox, 0));
-        int endFrame = Math.Max(0, ParseIntField(ExportEndBox, 0));
-        double fps = ParseDoubleField(ExportFpsCombo.SelectedItem as ModeOption, 30);
+        int startFrame = Math.Max(0, window?.StartFrame ?? _exportStartFrame);
+        int endFrame = Math.Max(0, window?.EndFrame ?? _exportEndFrame);
+        double fps = ParseExportFps(window?.ExportFps ?? _appSettings.YoinkExportFps);
         string ext = SceneExporter.Extension(format);
         string baseName = Path.GetFileNameWithoutExtension(_target.FileName);
-        bool batch = ExportBatchCheck.IsChecked == true;
+        bool batch = window?.Batch ?? _appSettings.YoinkExportBatch;
         string initialDir = DefaultExportDirectory();
+        Window owner = (Window?)window ?? this;
+        var exportOptions = BuildExportOptions();
+        if (window != null) exportOptions.RealTangents = window.RealTangents;
 
         string? outPath = null;
         string? outFolder = null;
-        if (ExportNoPromptCheck.IsChecked == true)
+        if (window?.NoPrompt ?? _appSettings.YoinkExportNoPrompt)
         {
             if (batch) outFolder = initialDir;
             else outPath = Path.Combine(initialDir, baseName + "_retarget" + ext);
@@ -3042,7 +3612,7 @@ public partial class YoinkWindow : Window
                 Multiselect = false,
                 InitialDirectory = initialDir
             };
-            if (folderDlg.ShowDialog(this) != true) return;
+            if (folderDlg.ShowDialog(owner) != true) return;
             outFolder = folderDlg.FolderName;
         }
         else
@@ -3067,15 +3637,15 @@ public partial class YoinkWindow : Window
                 FileName = baseName + "_retarget" + ext,
                 InitialDirectory = initialDir
             };
-            if (dlg.ShowDialog(this) != true) return;
+            if (dlg.ShowDialog(owner) != true) return;
             outPath = dlg.FileName;
             if (!outPath.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) outPath += ext;
         }
 
         _exporting = true;
-        ExportButton.IsEnabled = false;
+        window?.SetBusy(true);
         AutoMapButton.IsEnabled = false;
-        StatusText.Text = Loc.T("yoink.export.working");
+        ReportExportStatus(Loc.T("yoink.export.working"));
         try
         {
             var targetScene = _target;
@@ -3086,20 +3656,20 @@ public partial class YoinkWindow : Window
                 string modelName = _target.FileName;
                 int count = await Task.Run(() =>
                 {
-                    var baked = BakeForExport(anims, startFrame, endFrame, fps);
-                    return SceneExporter.ExportBatch(targetScene, folder, modelName, baked, format, humanoid).Count;
+                    var baked = BakeForExport(anims, startFrame, endFrame, fps, exportOptions.RealTangents);
+                    return SceneExporter.ExportBatch(targetScene, folder, modelName, baked, format, humanoid, exportOptions).Count;
                 });
-                StatusText.Text = Loc.F("yoink.export.doneCount", count, folder);
+                ReportExportStatus(Loc.F("yoink.export.doneCount", count, folder));
             }
             else
             {
                 string path = outPath!;
                 await Task.Run(() =>
                 {
-                    var baked = BakeForExport(anims, startFrame, endFrame, fps);
-                    SceneExporter.Export(targetScene, path, format, baked, humanoid);
+                    var baked = BakeForExport(anims, startFrame, endFrame, fps, exportOptions.RealTangents);
+                    SceneExporter.Export(targetScene, path, format, baked, humanoid, exportOptions);
                 });
-                StatusText.Text = Loc.F("yoink.export.success", path);
+                ReportExportStatus(Loc.F("yoink.export.success", path));
             }
             if (startFrame == 0 && endFrame == 0 && exportedTakes.Count > 0)
             {
@@ -3113,44 +3683,47 @@ public partial class YoinkWindow : Window
         catch (Exception ex)
         {
             ErrorLog.Write("Yoink: could not export model", ex);
-            StatusText.Text = Loc.F("yoink.export.failed", ex.Message);
+            ReportExportStatus(Loc.F("yoink.export.failed", ex.Message));
         }
         finally
         {
             _exporting = false;
-            ExportButton.IsEnabled = true;
+            window?.SetBusy(false);
             AutoMapButton.IsEnabled = true;
         }
     }
 
     /// <summary>Exports only the selected added take with the current format, FPS and range.</summary>
-    private async void OnExportSelectedAddedClick(object sender, RoutedEventArgs e)
+    private async Task ExportSelectedAddedAsync()
     {
+        if (_exporting) return;
+        var window = _exportWindow;
         int index = SelectedAddedIndex();
         if (_target == null || index < 0)
         {
-            StatusText.Text = Loc.T("yoink.export.selectedAddedNone");
+            ReportExportStatus(Loc.T("yoink.export.selectedAddedNone"));
             return;
         }
         var take = _addedTakes[index];
         if (take.Animation == null || !take.Animation.Playable)
         {
-            StatusText.Text = Loc.T("yoink.export.noAnim");
+            ReportExportStatus(Loc.T("yoink.export.noAnim"));
             return;
         }
-        var format = ParseExportFormat((ExportFormatCombo.SelectedItem as ModeOption)?.Value ?? "fbx");
+        var format = ParseExportFormat(window?.ExportFormat ?? _appSettings.YoinkExportFormat);
         bool hasHumanoid = _targetMap.Any(kv => kv.Value >= 0 && kv.Value < _target.Nodes.Count);
         if (format == ModelExportFormat.Vrm && !hasHumanoid)
         {
-            StatusText.Text = Loc.T("yoink.export.needVrm");
+            ReportExportStatus(Loc.T("yoink.export.needVrm"));
             return;
         }
-        int startFrame = Math.Max(0, ParseIntField(ExportStartBox, 0));
-        int endFrame = Math.Max(0, ParseIntField(ExportEndBox, 0));
-        double fps = ParseDoubleField(ExportFpsCombo.SelectedItem as ModeOption, 30);
+        int startFrame = Math.Max(0, window?.StartFrame ?? _exportStartFrame);
+        int endFrame = Math.Max(0, window?.EndFrame ?? _exportEndFrame);
+        double fps = ParseExportFps(window?.ExportFps ?? _appSettings.YoinkExportFps);
         string ext = SceneExporter.Extension(format);
+        Window owner = (Window?)window ?? this;
         string outPath;
-        if (ExportNoPromptCheck.IsChecked == true)
+        if (window?.NoPrompt ?? _appSettings.YoinkExportNoPrompt)
         {
             outPath = Path.Combine(DefaultExportDirectory(), SceneExporter.BatchFileName(_target.FileName, take.Name, format));
         }
@@ -3176,26 +3749,27 @@ public partial class YoinkWindow : Window
                 FileName = SceneExporter.BatchFileName(_target.FileName, take.Name, format),
                 InitialDirectory = DefaultExportDirectory()
             };
-            if (dlg.ShowDialog(this) != true) return;
+            if (dlg.ShowDialog(owner) != true) return;
             outPath = dlg.FileName;
             if (!outPath.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) outPath += ext;
         }
 
         _exporting = true;
-        ExportButton.IsEnabled = false;
-        ExportSelectedButton.IsEnabled = false;
+        window?.SetBusy(true);
         AutoMapButton.IsEnabled = false;
-        StatusText.Text = Loc.T("yoink.export.working");
+        ReportExportStatus(Loc.T("yoink.export.working"));
         try
         {
             var targetScene = _target;
             var humanoid = hasHumanoid ? new Dictionary<HumanBoneId, int>(_targetMap) : null;
             var anims = new List<AnimationData> { take.Animation };
             string path = outPath;
+            var exportOptions = BuildExportOptions();
+            if (window != null) exportOptions.RealTangents = window.RealTangents;
             await Task.Run(() =>
             {
-                var baked = BakeForExport(anims, startFrame, endFrame, fps);
-                SceneExporter.Export(targetScene, path, format, baked, humanoid);
+                var baked = BakeForExport(anims, startFrame, endFrame, fps, exportOptions.RealTangents);
+                SceneExporter.Export(targetScene, path, format, baked, humanoid, exportOptions);
             });
             if (startFrame == 0 && endFrame == 0)
             {
@@ -3203,17 +3777,17 @@ public partial class YoinkWindow : Window
                 RefreshTargetAnimList(_originalAnims.Count + index, take.Name);
             }
             RememberExportDirectory(Path.GetDirectoryName(path));
-            StatusText.Text = Loc.F("yoink.export.success", path);
+            ReportExportStatus(Loc.F("yoink.export.success", path));
         }
         catch (Exception ex)
         {
             ErrorLog.Write("Yoink: could not export model", ex);
-            StatusText.Text = Loc.F("yoink.export.failed", ex.Message);
+            ReportExportStatus(Loc.F("yoink.export.failed", ex.Message));
         }
         finally
         {
             _exporting = false;
-            ExportButton.IsEnabled = true;
+            window?.SetBusy(false);
             AutoMapButton.IsEnabled = true;
             UpdateTargetButtons();
         }
@@ -3235,24 +3809,26 @@ public partial class YoinkWindow : Window
             Close();
             return;
         }
-        var format = ParseExportFormat((ExportFormatCombo.SelectedItem as ModeOption)?.Value ?? _appSettings.YoinkExportFormat);
+        var format = ParseExportFormat(_appSettings.YoinkExportFormat);
         bool hasHumanoid = _targetMap.Any(kv => kv.Value >= 0 && kv.Value < _target.Nodes.Count);
         if (format == ModelExportFormat.Vrm && !hasHumanoid)
         {
-            StatusText.Text = Loc.T("yoink.export.needVrm");
+            ReportExportStatus(Loc.T("yoink.export.needVrm"));
             return;
         }
-        int startFrame = Math.Max(0, ParseIntField(ExportStartBox, 0));
-        int endFrame = Math.Max(0, ParseIntField(ExportEndBox, 0));
-        double fps = ParseDoubleField(ExportFpsCombo.SelectedItem as ModeOption, 30);
+        int startFrame = Math.Max(0, _exportStartFrame);
+        int endFrame = Math.Max(0, _exportEndFrame);
+        double fps = ParseExportFps(_appSettings.YoinkExportFps);
         string ext = SceneExporter.Extension(format);
         string baseName = Path.GetFileNameWithoutExtension(_target.FileName);
-        bool batch = ExportBatchCheck.IsChecked == true;
+        bool batch = _appSettings.YoinkExportBatch;
         string initialDir = DefaultExportDirectory();
+        Window owner = this;
+        var exportOptions = BuildExportOptions();
 
         string? outPath = null;
         string? outFolder = null;
-        if (ExportNoPromptCheck.IsChecked == true)
+        if (_appSettings.YoinkExportNoPrompt)
         {
             if (batch) outFolder = initialDir;
             else outPath = Path.Combine(initialDir, baseName + "_retarget" + ext);
@@ -3265,7 +3841,7 @@ public partial class YoinkWindow : Window
                 Multiselect = false,
                 InitialDirectory = initialDir
             };
-            if (folderDlg.ShowDialog(this) != true) return;
+            if (folderDlg.ShowDialog(owner) != true) return;
             outFolder = folderDlg.FolderName;
         }
         else
@@ -3290,16 +3866,14 @@ public partial class YoinkWindow : Window
                 FileName = baseName + "_retarget" + ext,
                 InitialDirectory = initialDir
             };
-            if (dlg.ShowDialog(this) != true) return;
+            if (dlg.ShowDialog(owner) != true) return;
             outPath = dlg.FileName;
             if (!outPath.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) outPath += ext;
         }
 
         _exporting = true;
-        ExportButton.IsEnabled = false;
-        ExportSelectedButton.IsEnabled = false;
         AutoMapButton.IsEnabled = false;
-        StatusText.Text = Loc.T("yoink.export.working");
+        ReportExportStatus(Loc.T("yoink.export.working"));
         bool success = false;
         try
         {
@@ -3312,8 +3886,8 @@ public partial class YoinkWindow : Window
                 string modelName = _target.FileName;
                 await Task.Run(() =>
                 {
-                    var baked = BakeForExport(anims, startFrame, endFrame, fps);
-                    SceneExporter.ExportBatch(targetScene, folder, modelName, baked, format, humanoid);
+                    var baked = BakeForExport(anims, startFrame, endFrame, fps, exportOptions.RealTangents);
+                    SceneExporter.ExportBatch(targetScene, folder, modelName, baked, format, humanoid, exportOptions);
                 });
             }
             else
@@ -3321,8 +3895,8 @@ public partial class YoinkWindow : Window
                 string path = outPath!;
                 await Task.Run(() =>
                 {
-                    var baked = BakeForExport(anims, startFrame, endFrame, fps);
-                    SceneExporter.Export(targetScene, path, format, baked, humanoid);
+                    var baked = BakeForExport(anims, startFrame, endFrame, fps, exportOptions.RealTangents);
+                    SceneExporter.Export(targetScene, path, format, baked, humanoid, exportOptions);
                 });
             }
             if (startFrame == 0 && endFrame == 0)
@@ -3335,12 +3909,11 @@ public partial class YoinkWindow : Window
         catch (Exception ex)
         {
             ErrorLog.Write("Yoink: could not export model", ex);
-            StatusText.Text = Loc.F("yoink.export.failed", ex.Message);
+            ReportExportStatus(Loc.F("yoink.export.failed", ex.Message));
         }
         finally
         {
             _exporting = false;
-            ExportButton.IsEnabled = true;
             AutoMapButton.IsEnabled = true;
             UpdateTargetButtons();
             UpdateTargetCount();
@@ -3382,19 +3955,11 @@ public partial class YoinkWindow : Window
         base.OnClosing(e);
     }
 
-    private static double ParseDoubleField(ModeOption? option, double fallback)
+    private static double ParseExportFps(string value)
     {
-        if (option != null && double.TryParse(option.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value) && value > 0)
-            return value;
-        return fallback;
-    }
-
-    private static int ParseIntField(TextBox box, int fallback)
-    {
-        string text = box.Text.Trim().Replace(',', '.');
-        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value))
-            return (int)Math.Round(value);
-        return fallback;
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double fps) && double.IsFinite(fps) && fps > 0)
+            return fps;
+        return 30;
     }
 
     private static ModelExportFormat ParseExportFormat(string value) => value switch
@@ -3404,12 +3969,18 @@ public partial class YoinkWindow : Window
         _ => ModelExportFormat.Fbx
     };
 
-    /// <summary>Bakes the animations to the export frame range and fps before writing them.</summary>
-    private static List<AnimationData> BakeForExport(IReadOnlyList<AnimationData> anims, int startFrame, int endFrame, double fps)
+    /// <summary>Bakes the animations to the export frame range and fps before writing them. With real tangents and no
+    /// frame range the original curves are kept; SceneExporter writes them as tangents or CUBICSPLINE/STEP.</summary>
+    private static List<AnimationData> BakeForExport(IReadOnlyList<AnimationData> anims, int startFrame, int endFrame, double fps, bool realTangents)
     {
         var result = new List<AnimationData>();
         foreach (var anim in anims)
         {
+            if (realTangents && startFrame == 0 && endFrame == 0)
+            {
+                result.Add(anim);
+                continue;
+            }
             var baked = AnimationRetargeter.Resample(anim, startFrame, endFrame, fps);
             if (baked == null) continue;
             baked.Name = anim.Name;
