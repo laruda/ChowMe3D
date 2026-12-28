@@ -18,6 +18,18 @@ public sealed class SceneAnimator
     public int AnimationIndex { get; private set; } = -1;
     public double Time { get; private set; }
 
+    /// <summary>World position of a node in the pose that was applied last (after rescale).</summary>
+    public bool TryGetNodeWorldPosition(int nodeIndex, out Vector3 position)
+    {
+        if (nodeIndex < 0 || nodeIndex >= _globals.Length)
+        {
+            position = default;
+            return false;
+        }
+        position = _globals[nodeIndex].Translation;
+        return float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z);
+    }
+
     public SceneAnimator(ModelScene scene)
     {
         _scene = scene;

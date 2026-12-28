@@ -7,7 +7,7 @@
 <p align="center"><strong>Your 3D models, instantly.</strong><br>
 A fast, native, offline 3D model viewer for Windows and Linux — built for anime characters, game assets and everyday 3D files.</p>
 
-<p align="center"><strong>English</strong> · <a href="README.es.md">Español</a></p>
+<p align="center"><strong>English</strong> · <a href="README.es.md">Español</a> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
   <a href="https://x.com/CruelBoxDevs">Follow on X</a> · Made by <strong>Richard A. Nuñez V.</strong>
@@ -109,7 +109,7 @@ Many tools either did not guarantee how my models would look, buried everything 
 - **13 color themes**: Default, Light, Darkness, Ocean, Sakura, Forest, Sunset, Nord, Dracula, Matrix, Mocha, Lavender and Cyberpunk.
 - **Custom interface background** image behind the panels and toolbar.
 - **Remappable keyboard shortcuts**, grouped by category in one place.
-- **English and Spanish UI**, switchable instantly from the title bar.
+- **English, Spanish and Japanese UI**, switchable instantly from the title bar.
 - **Collapsible inspector sections** so you can keep only the controls you need on screen.
 
 ## Rendering technologies
@@ -146,7 +146,7 @@ On Windows, choose **Settings → Graphics backend → Current (Direct3D 11)** o
 
 The Linux build is an active preview and still needs work before it matches Windows. Known areas that are still being fixed or ported:
 
-- The Linux interface is in Spanish and English. Use the ES / EN button in the title bar to switch; the app restarts and reopens the current model. Some dialog and edge-case texts may still be aligned with the Windows version.
+- The Linux interface is in Spanish, English and Japanese. Use the ES / EN / JA button in the title bar to switch; the app restarts and reopens the current model. Some dialog and edge-case texts may still be aligned with the Windows version.
 - The Linux release tarball must be rebuilt after source changes. Use the commands in [For building from source](#for-building-from-source).
 - The Linux release includes a `.deb` package built with `installer/linux/build-deb.sh` and a per-user `installer/linux/install.sh`. AppImage is not available yet.
 - Some rendering and shader behaviours may differ from Windows, especially on WSLg / Mesa Dozen (Vulkan over Direct3D 12).
@@ -234,8 +234,8 @@ dotnet run --project tests/Chowme.Tests -c Release -- --golden
 
 ## Languages
 
-- **Interface:** English and Spanish (switch with ES / EN in the title bar). Every label, dialog, settings tab and shortcut description is localized.
-- **README:** English and Spanish (`README.md`, `README.es.md`).
+- **Interface:** English, Spanish and Japanese (switch with ES / EN / JA in the title bar). Every label, dialog, settings tab and shortcut description is localized.
+- **README:** English, Spanish and Japanese (`README.md`, `README.es.md`, `README.ja.md`).
 
 ## Positioning vs. the competition
 

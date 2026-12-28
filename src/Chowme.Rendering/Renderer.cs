@@ -297,6 +297,9 @@ public sealed class Renderer : IDisposable
     private uint _overlayLineCount;
     private uint _overlayTriCount;
     private readonly List<OverlayVertex> _overlayScratch = new();
+    private DeviceBuffer? _highlightBuffer;
+    private int _highlightCapacity;
+    private int _highlightNode = -1;
     private int _gizmoHoverAxis = -1;
     private int _gizmoHoverSign;
     private static readonly Vector3 FillLightDir = Vector3.Normalize(new Vector3(-0.62f, 0.28f, 0.72f));
@@ -340,6 +343,8 @@ public sealed class Renderer : IDisposable
     /// <summary>Name and triangle count of each visible mesh in the last frame (top entries are used by the live overlay).</summary>
     public IReadOnlyList<(string Name, int Triangles)> LastVisibleMeshStats { get; private set; } = Array.Empty<(string, int)>();
     public bool Loop { get; set; } = true;
+    /// <summary>Optional renderer whose playback time this renderer follows (synchronized comparison playback).</summary>
+    public Renderer? TimeMaster { get; set; }
     public double PlaybackSpeed { get; set; } = 1.0;
     public uint PixelWidth => _width;
     public uint PixelHeight => _height;
@@ -2059,6 +2064,16 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>Rebuilds the animation evaluator after the scene's animation list changed, then optionally plays one take.</summary>
+    public void RefreshAnimations(int selectIndex = -1, bool play = false)
+    {
+        if (_disposed || _scene == null) return;
+        _animator = new SceneAnimator(_scene);
+        SelectAnimation(selectIndex);
+        if (play) PlayAnimation();
+        _dirty = true;
+    }
+
     public void SelectAnimation(int index)
     {
         if (_scene == null || _animator == null) return;
@@ -2144,6 +2159,18 @@ public sealed class Renderer : IDisposable
     {
         if (_scene == null || !_animationPlaying || _animator == null || _animationIndex < 0) return;
         var anim = _scene.Animations[_animationIndex];
+        // Synchronized playback: follow the master renderer instead of advancing on our own.
+        var master = TimeMaster;
+        if (master != null && !ReferenceEquals(master, this) && master._animationPlaying)
+        {
+            double synced = master._animationTime;
+            if (anim.Duration > 0) synced %= anim.Duration;
+            _animFrameAccumulator = 0;
+            _animationTime = Math.Clamp(synced, 0, anim.Duration);
+            _animator.Apply(_animationIndex, _animationTime);
+            _dirty = true;
+            return;
+        }
         // Animation FPS cap: advance the pose only once per capped frame interval.
         double capFps = Math.Clamp(_settings.AnimationFpsCap, 1, 240);
         double frameInterval = 1.0 / capFps;
@@ -2889,6 +2916,8 @@ public sealed class Renderer : IDisposable
             DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _overlayBuffer!);
         if (_settings.ShowViewGizmo && BuildGizmoOverlay())
             DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _gizmoBuffer!, gizmo: true);
+        if (BuildHighlightOverlay())
+            DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _highlightBuffer!);
 
         _cl.End();
         _device.SubmitCommands(_cl);
@@ -3280,6 +3309,43 @@ public sealed class Renderer : IDisposable
     }
 
     // ------------------------------------------------------------------ Viewing angle indicator (viewpoint gizmo)
+
+    /// <summary>Highlights one node (a bone) with a small sphere and axis cross. Pass -1 to clear it.</summary>
+    public void SetHighlightNode(int nodeIndex)
+    {
+        if (nodeIndex < 0) nodeIndex = -1;
+        if (_highlightNode == nodeIndex) return;
+        _highlightNode = nodeIndex;
+        _dirty = true;
+    }
+
+    private bool BuildHighlightOverlay()
+    {
+        _overlayLineCount = 0;
+        _overlayTriCount = 0;
+        if (_highlightNode < 0 || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
+        if (!_animator.TryGetNodeWorldPosition(_highlightNode, out var pos)) return false;
+        float radius = MathF.Max(_scene.Bounds.Radius * 0.028f, 1e-4f);
+        var color = new Vector4(1f, 0.78f, 0.20f, 1f);
+        float cross = radius * 1.9f;
+        _overlayScratch.Clear();
+        AddOverlayLine(pos - Vector3.UnitX * cross, pos + Vector3.UnitX * cross, color);
+        AddOverlayLine(pos - Vector3.UnitY * cross, pos + Vector3.UnitY * cross, color);
+        AddOverlayLine(pos - Vector3.UnitZ * cross, pos + Vector3.UnitZ * cross, color);
+        _overlayLineCount = (uint)_overlayScratch.Count;
+        AddOverlaySphere(pos, radius, color);
+        _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
+        int total = _overlayScratch.Count;
+        if (_highlightBuffer == null || _highlightCapacity < total)
+        {
+            _highlightBuffer?.Dispose();
+            _highlightCapacity = Math.Max(1024, total * 2);
+            _highlightBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_highlightCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+        }
+        var data = _overlayScratch.ToArray();
+        _device.UpdateBuffer(_highlightBuffer, 0, data);
+        return total > 0;
+    }
 
     private bool BuildGizmoOverlay()
     {
@@ -3842,6 +3908,7 @@ public sealed class Renderer : IDisposable
             DisposeSceneResources();
             _overlayBuffer?.Dispose();
             _measureBuffer?.Dispose();
+            _highlightBuffer?.Dispose();
             _gizmoBuffer?.Dispose();
             _cl.Dispose();
             _sceneSet.Dispose();

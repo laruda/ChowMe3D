@@ -2,11 +2,12 @@
 
 namespace Chowme.Services;
 
-/// <summary>Small built-in Spanish / English localization table. No external resources needed.</summary>
-public static class Loc
+/// <summary>Small built-in Spanish / English / Japanese localization table. No external resources needed.</summary>
+public static partial class Loc
 {
     public const string Spanish = "es";
     public const string English = "en";
+    public const string Japanese = "ja";
 
     private static readonly Dictionary<string, (string Es, string En)> Strings = new()
     {
@@ -440,6 +441,8 @@ public static class Loc
         ["sc.act.app.settings"] = ("Abrir ajustes", "Open settings"),
 
         ["dlg.open.title"] = ("Abrir modelo 3D", "Open 3D model"),
+        ["dlg.filter.all"] = ("Todos los modelos 3D compatibles", "All supported 3D models"),
+        ["dlg.filter.allFiles"] = ("Todos los archivos", "All files"),
         ["dlg.saveShot.title"] = ("Guardar captura PNG", "Save PNG screenshot"),
         ["dlg.pngFilter"] = ("Imagen PNG (*.png)|*.png", "PNG image (*.png)|*.png"),
         ["dlg.env.title"] = ("Abrir entorno HDR/EXR", "Open HDR/EXR environment"),
@@ -888,16 +891,315 @@ public static class Loc
         ["materials.shaderOverride"] = ("Activar shader propio para estos objetos", "Enable shader override for these objects"),
         // Settings: session and auto reload
         ["settings.autoreload"] = ("Recargar el modelo automáticamente si cambia el archivo", "Reload the model automatically when the file changes"),
+
+        // Yoink (animation retargeting)
+        ["sidebar.yoink"] = ("Yoink", "Yoink"),
+        ["sidebar.yoink.sub"] = ("Transfer humanoid animations", "Transfer humanoid animations"),
+        ["yoink.title"] = ("Yoink — Traspasar animaciones — Chowme 3D", "Yoink — Transfer animations — Chowme 3D"),
+        ["yoink.heading"] = ("Yoink · Traspasar animaciones entre humanoides", "Yoink · Transfer animations between humanoids"),
+        ["yoink.close"] = ("Cerrar", "Close"),
+        ["yoink.target.title"] = ("1 · Modelo target", "1 · Target model"),
+        ["yoink.target.hint"] = ("Modelo humanoide que recibe las animaciones. Arrastra y suelta un archivo aquí.", "Humanoid model that receives the animations. Drag and drop a file here."),
+        ["yoink.drop.target"] = ("Suelta un archivo de modelo aquí para cargarlo como target.", "Drop a model file here to load it as target."),
+        ["yoink.drop.source"] = ("Suelta un archivo de modelo aquí para cargarlo como source.", "Drop a model file here to load it as source."),
+        ["yoink.drop.unsupported"] = ("El archivo arrastrado no es un formato de modelo compatible.", "The dropped file is not a supported model format."),
+        ["yoink.mapping.search"] = ("Escribe para filtrar nombres de huesos.", "Type to filter bone names."),
+        ["yoink.loadTarget"] = ("Cargar modelo target…", "Load target model…"),
+        ["yoink.changeTarget"] = ("Cambiar target…", "Change target…"),
+        ["yoink.target.empty"] = ("Ningún modelo target cargado.", "No target model loaded."),
+        ["yoink.target.loaded"] = ("{0} · {1} huesos humanoides detectados", "{0} · {1} humanoid bones detected"),
+        ["yoink.target.noBones"] = ("No se detectaron huesos humanoides. Asigna los huesos a mano.", "No humanoid bones were detected. Assign the bones by hand."),
+        ["yoink.source.title"] = ("2 · Modelo source (con animaciones)", "2 · Source model (with animations)"),
+        ["yoink.source.hint"] = ("Modelo que aporta las animaciones que quieres traspasar. Arrastra y suelta un archivo aquí.", "Model that provides the animations you want to transfer. Drag and drop a file here."),
+        ["yoink.loadSource"] = ("Cargar modelo source…", "Load source model…"),
+        ["yoink.changeSource"] = ("Cambiar source…", "Change source…"),
+        ["yoink.source.empty"] = ("Ningún modelo source cargado.", "No source model loaded."),
+        ["yoink.source.loaded"] = ("{0} · {1} animaciones", "{0} · {1} animations"),
+        ["yoink.source.noAnims"] = ("El modelo source no tiene animaciones reproducibles.", "The source model has no playable animations."),
+        ["yoink.anims.title"] = ("4 · Añadir animaciones del source", "4 · Add source animations"),
+        ["yoink.anims.hint"] = ("Elige una animación y añádela al target para probarla en la vista previa.", "Pick an animation and add it to the target to test it in the preview."),
+        ["yoink.anims.empty"] = ("Carga un modelo source con animaciones.", "Load a source model with animations."),
+        ["yoink.add"] = ("Añadir al target", "Add to target"),
+        ["yoink.add.tip"] = ("Traspasa la animación seleccionada al modelo target.", "Transfer the selected animation to the target model."),
+        ["yoink.addAll"] = ("Añadir todas", "Add all"),
+        ["yoink.addAll.tip"] = ("Traspasa todas las animaciones del source al modelo target.", "Transfer all source animations to the target model."),
+        ["yoink.added"] = ("Animación añadida al target: {0}", "Animation added to target: {0}"),
+        ["yoink.test"] = ("Probar", "Test"),
+        ["yoink.test.tip"] = ("Prueba la animación seleccionada del source en la vista previa sin añadirla al target.", "Tests the selected source animation in the preview without adding it to the target."),
+        ["yoink.test.back"] = ("Volver al target", "Back to target"),
+        ["yoink.test.back.tip"] = ("Deja de probar la animación del source y vuelve a la animación seleccionada del target.", "Stops testing the source animation and returns to the selected target animation."),
+        ["yoink.test.tag"] = ("Prueba", "Test"),
+        ["yoink.testing"] = ("Probando sin añadir: {0}", "Testing without adding: {0}"),
+        ["yoink.added.plural"] = ("{0} animaciones añadidas al target", "{0} animations added to target"),
+        ["yoink.targetAnims.title"] = ("5 · Animaciones del target", "5 · Target animations"),
+        ["yoink.targetAnims.empty"] = ("El target no tiene animaciones. Añade alguna del source.", "The target has no animations. Add some from the source."),
+        ["yoink.targetAnims.count"] = ("{0} originales · {1} añadidas", "{0} original · {1} added"),
+        ["yoink.targetAnims.original"] = ("original", "original"),
+        ["yoink.targetAnims.added"] = ("añadida", "added"),
+        ["yoink.targetAnims.remove"] = ("Retirar", "Remove"),
+        ["yoink.targetAnims.remove.tip"] = ("Quita del target la animación añadida seleccionada.", "Removes the selected added animation from the target."),
+        ["yoink.targetAnims.removeAll"] = ("Retirar todas", "Remove all"),
+        ["yoink.targetAnims.removeAll.tip"] = ("Quita del target todas las animaciones añadidas.", "Removes all added animations from the target."),
+        ["yoink.targetAnims.removeAllDone"] = ("Se retiraron {0} animaciones añadidas.", "Removed {0} added animations."),
+        ["yoink.targetAnims.removed"] = ("Animación retirada del target: {0}", "Animation removed from target: {0}"),
+        ["yoink.targetAnims.noneSelected"] = ("Selecciona una animación añadida para retirarla.", "Select an added animation to remove it."),
+        ["yoink.mapping.title"] = ("3 · Mapeo de huesos", "3 · Bone mapping"),
+        ["yoink.mapping.auto"] = ("Detectar de nuevo", "Detect again"),
+        ["yoink.mapping.target"] = ("Target", "Target"),
+        ["yoink.mapping.source"] = ("Source", "Source"),
+        ["yoink.mapping.none"] = ("(ninguno)", "(none)"),
+        ["yoink.mapping.count"] = ("{0}/{1} huesos asignados", "{0}/{1} bones mapped"),
+        ["yoink.profile.load"] = ("Cargar perfil…", "Load profile…"),
+        ["yoink.profile.load.tip"] = ("Aplica un perfil de mapeo de huesos guardado.", "Applies a saved bone mapping profile."),
+        ["yoink.profile.save"] = ("Guardar perfil…", "Save profile…"),
+        ["yoink.profile.save.tip"] = ("Guarda el mapeo de huesos actual en un archivo de perfil.", "Saves the current bone mapping to a profile file."),
+        ["yoink.profile.filter"] = ("Perfil de mapeo Yoink (*.yoink.json)|*.yoink.json|JSON (*.json)|*.json", "Yoink mapping profile (*.yoink.json)|*.yoink.json|JSON (*.json)|*.json"),
+        ["yoink.profile.saveTitle"] = ("Guardar perfil de mapeo de huesos", "Save bone mapping profile"),
+        ["yoink.profile.loadTitle"] = ("Cargar perfil de mapeo de huesos", "Load bone mapping profile"),
+        ["yoink.profile.saved"] = ("Perfil guardado: {0}", "Profile saved: {0}"),
+        ["yoink.profile.saveFailed"] = ("No se pudo guardar el perfil: {0}", "Could not save the profile: {0}"),
+        ["yoink.profile.loaded"] = ("Perfil aplicado: {0} ({1}/{2} huesos con pareja)", "Profile applied: {0} ({1}/{2} bones mapped)"),
+        ["yoink.profile.loadFailed"] = ("No se pudo cargar el perfil: {0}", "Could not load the profile: {0}"),
+        ["yoink.profile.badFormat"] = ("El archivo no es un perfil de mapeo Yoink válido.", "The file is not a valid Yoink mapping profile."),
+        ["yoink.profile.needMapping"] = ("Asigna al menos un hueso antes de guardar un perfil.", "Map at least one bone before saving a profile."),
+        ["yoink.profile.recent"] = ("Perfiles recientes", "Recent profiles"),
+        ["yoink.profile.recent.pick"] = ("Elegir perfil…", "Choose a profile…"),
+        ["yoink.profile.recent.none"] = ("Sin perfiles recientes", "No recent profiles"),
+        ["yoink.profile.recent.tip"] = ("Aplica un perfil usado recientemente.", "Applies a recently used profile."),
+        ["yoink.profile.auto"] = ("Perfil automático: {0}", "Automatic profile: {0}"),
+        ["yoink.profile.autoLoaded"] = ("Perfil automático: {0} ({1}/{2} huesos con pareja)", "Automatic profile: {0} ({1}/{2} bones mapped)"),
+        ["yoink.profile.tooNew"] = ("El perfil usa la versión {0}; esta app admite hasta la versión {1}.", "The profile uses version {0}; this app supports up to version {1}."),
+        ["yoink.profile.diff.missing"] = ("Faltan huesos: {0} ({1})", "Missing bones: {0} ({1})"),
+        ["yoink.profile.diff.optional"] = ("Opcionales ausentes: {0} ({1})", "Optional bones absent: {0} ({1})"),
+        ["yoink.profile.diff.extra"] = ("Huesos extra en el modelo: {0} ({1})", "Extra bones in the model: {0} ({1})"),
+        ["yoink.profile.diff.none"] = ("Sin diferencias de huesos.", "No bone differences."),
+        ["yoink.ab.button"] = ("A/B", "A/B"),
+        ["yoink.ab.originals"] = ("A/B: originales", "A/B: originals"),
+        ["yoink.ab.added"] = ("A/B: añadidas", "A/B: added"),
+        ["yoink.ab.tip"] = ("Alterna la lista del target: todas, solo originales o solo añadidas, manteniendo una selección equivalente.", "Cycles the target list: all, originals only or added only, keeping an equivalent selection."),
+        ["yoink.ab.empty.originals"] = ("Este modelo no tiene animaciones originales.", "This model has no original animations."),
+        ["yoink.ab.empty.added"] = ("No hay animaciones añadidas. Añade alguna del source.", "There are no added animations. Add some from the source."),
+        ["yoink.filter.label"] = ("Filtro", "Filter"),
+        ["yoink.filter.tip"] = ("Escribe parte del nombre para filtrar la lista.", "Type part of the name to filter the list."),
+        ["yoink.filter.empty"] = ("Ninguna animación coincide con el filtro.", "No animation matches the filter."),
+        ["yoink.mapping.missing"] = ("Sin pareja: {0} en target, {1} en source", "Unpaired: {0} in target, {1} in source"),
+        ["yoink.mapping.missing.tip"] = ("Las filas en rojo no tienen hueso asignado en el modelo cargado.", "Red rows have no bone assigned in the loaded model."),
+        ["yoink.undo.done"] = ("Cambio deshecho.", "Change undone."),
+        ["yoink.undo.empty"] = ("No hay cambios que deshacer.", "There is nothing to undo."),
+        ["yoink.drag.source.tip"] = ("Arrastra una animación a la tarjeta o a la lista del target para añadirla.", "Drag an animation to the target card or target list to add it."),
+        ["yoink.drag.target.tip"] = ("Suelta aquí una animación del source. Supr quita la añadida seleccionada.", "Drop a source animation here. Delete removes the selected added animation."),
+        ["yoink.targetAnims.up"] = ("Subir", "Up"),
+        ["yoink.targetAnims.up.tip"] = ("Mueve la añadida seleccionada antes en la lista y en la exportación.", "Moves the selected added animation earlier in the list and in the export."),
+        ["yoink.targetAnims.down"] = ("Bajar", "Down"),
+        ["yoink.targetAnims.down.tip"] = ("Mueve la añadida seleccionada después en la lista y en la exportación.", "Moves the selected added animation later in the list and in the export."),
+        ["yoink.targetAnims.duplicate"] = ("Duplicar", "Duplicate"),
+        ["yoink.targetAnims.duplicate.tip"] = ("Crea una copia de la añadida seleccionada con sus ajustes.", "Creates a copy of the selected added animation with its settings."),
+        ["yoink.targetAnims.copySuffix"] = ("copia", "copy"),
+        ["yoink.targetAnims.copied"] = ("Copia creada: {0}", "Copy created: {0}"),
+        ["yoink.targetAnims.moved"] = ("{0} movida.", "{0} moved."),
+        ["yoink.targetAnims.applyAll"] = ("Aplicar ajustes a todas", "Apply settings to all"),
+        ["yoink.targetAnims.applyAll.tip"] = ("Copia velocidad, recorte, bucle y desplazamiento de la añadida seleccionada a las demás animaciones retargetadas.", "Copies speed, trim, loop and offset from the selected added animation to the other retargeted animations."),
+        ["yoink.targetAnims.applyAllDone"] = ("Ajustes aplicados a {0} animaciones.", "Settings applied to {0} animations."),
+        ["yoink.targetAnims.applyAllNone"] = ("No hay otras animaciones retargetadas donde aplicar los ajustes.", "There are no other retargeted animations to apply the settings to."),
+        ["yoink.close.title"] = ("Cerrar Yoink", "Close Yoink"),
+        ["yoink.close.unsaved"] = ("Hay {0} animaciones añadidas sin exportar.\n¿Exportarlas antes de cerrar?\n\nSí: exportar y cerrar\nNo: cerrar sin exportar\nCancelar: seguir en Yoink", "There are {0} added animations not exported.\nExport them before closing?\n\nYes: export and close\nNo: close without exporting\nCancel: stay in Yoink"),
+        ["yoink.mapping.clearTarget"] = ("Limpiar target", "Clear target"),
+        ["yoink.mapping.clearSource"] = ("Limpiar source", "Clear source"),
+        ["yoink.mapping.clearTarget.tip"] = ("Quita todos los huesos asignados en el target.", "Removes all bones assigned in the target."),
+        ["yoink.mapping.clearSource.tip"] = ("Quita todos los huesos asignados en el source.", "Removes all bones assigned in the source."),
+        ["yoink.mapping.clearDone"] = ("Mapeo de {0} limpiado.", "{0} mapping cleared."),
+        ["yoink.mapping.hideOptional"] = ("Ocultar dedos sin pareja", "Hide unpaired fingers"),
+        ["yoink.mapping.hideOptional.tip"] = ("Oculta las filas de huesos opcionales (dedos) sin hueso asignado en ningún modelo cargado.", "Hides optional bone rows (fingers) with no bone assigned in any loaded model."),
+        ["yoink.mapping.collapse"] = ("Contraer", "Collapse"),
+        ["yoink.mapping.expand"] = ("Expandir", "Expand"),
+        ["yoink.mapping.collapse.tip"] = ("Oculta la lista de huesos y los perfiles para ganar espacio.", "Hides the bone list and profiles to make room."),
+        ["yoink.mapping.expand.tip"] = ("Muestra la lista de huesos y los perfiles.", "Shows the bone list and profiles."),
+        ["yoink.targetAnims.reset"] = ("Restablecer", "Reset"),
+        ["yoink.targetAnims.reset.tip"] = ("Restablece los ajustes de la añadida seleccionada: velocidad 1, sin recorte, sin bucle, sin desplazamiento.", "Resets the selected added animation settings: speed 1, no trim, no loop, no offset."),
+        ["yoink.targetAnims.resetDone"] = ("Ajustes restablecidos: {0}", "Settings reset: {0}"),
+        ["yoink.targetAnims.tip.source"] = ("Viene de: {0} ({1:0.0}s)", "From: {0} ({1:0.0}s)"),
+        ["yoink.targetAnims.tip.generated"] = ("Creada en Yoink (pose o mezcla)", "Created in Yoink (pose or blend)"),
+        ["yoink.targetAnims.tip.unexported"] = ("Sin exportar.", "Not exported."),
+        ["yoink.export.selectedAdded"] = ("Exportar solo esta", "Export only this"),
+        ["yoink.export.selectedAdded.tip"] = ("Exporta solo la añadida seleccionada con el formato, los FPS y el rango actuales.", "Exports only the selected added animation with the current format, FPS and range."),
+        ["yoink.export.selectedAddedNone"] = ("Selecciona una animación añadida para exportarla.", "Select an added animation to export it."),
+        ["yoink.export.noPrompt"] = ("Sin preguntar archivo ni carpeta", "Do not ask for file or folder"),
+        ["yoink.export.noPrompt.tip"] = ("Exporta directamente en la última carpeta usada o, si no hay, en la carpeta del modelo target con el nombre sugerido.", "Exports directly to the last used folder or, if none, to the target model folder with the suggested name."),
+        ["yoink.help.title"] = ("Atajos de Yoink", "Yoink shortcuts"),
+        ["yoink.help.body"] = ("Arrastra una animación del source a la tarjeta o a la lista del target para añadirla.\nArrastra una añadida dentro de la lista del target para cambiar su orden.\nSuelta un archivo de modelo en la tarjeta target o source para cargarlo.\nEscribe en los campos de filtro para buscar animaciones por nombre.\nEn el mapeo de huesos, escribe en un desplegable para buscar un hueso; Enter confirma y Escape cancela.", "Drag a source animation to the target card or target list to add it.\nDrag an added animation inside the target list to change its order.\nDrop a model file on the target or source card to load it.\nType in the filter fields to search animations by name.\nIn the bone mapping, type in a drop-down to search a bone; Enter confirms and Escape cancels."),
+        ["yoink.help.line.undo"] = ("{0}: deshacer el último cambio de mapeo o añadido", "{0}: undo the last mapping or added change"),
+        ["yoink.help.line.saveProfile"] = ("{0}: guardar perfil de mapeo", "{0}: save a mapping profile"),
+        ["yoink.help.line.duplicate"] = ("{0}: duplicar la añadida seleccionada", "{0}: duplicate the selected added animation"),
+        ["yoink.help.line.rename"] = ("{0}: renombrar la añadida seleccionada", "{0}: rename the selected added animation"),
+        ["yoink.help.line.move"] = ("{0} / {1}: mover la añadida en la lista", "{0} / {1}: move the added animation in the list"),
+        ["yoink.help.line.moveOne"] = ("{0}: mover la añadida en la lista", "{0}: move the added animation in the list"),
+        ["yoink.help.line.remove"] = ("{0}: quitar la añadida seleccionada", "{0}: remove the selected added animation"),
+        ["yoink.help.line.addSelected"] = ("Enter en la lista del source: añadir la animación seleccionada", "Enter in the source list: add the selected animation"),
+        ["yoink.help.line.help"] = ("{0}: esta ayuda", "{0}: this help"),
+        ["yoink.help.line.close"] = ("{0}: cerrar la ventana cuando el foco no está en un campo de texto", "{0}: close the window when the focus is not in a text field"),
+        ["yoink.help.config"] = ("Archivo de atajos: {0}", "Shortcuts file: {0}"),
+        ["yoink.help.configWarn"] = ("{0} entradas no válidas usan el valor por defecto.", "{0} invalid entries use the default."),
+        ["yoink.preview.title"] = ("Vista previa", "Preview"),
+        ["yoink.preview.empty"] = ("Carga un modelo target para ver la vista previa", "Load a target model to see the preview"),
+        ["yoink.preview.noAnim"] = ("Pose de reposo · añade o selecciona una animación", "Rest pose · add or select an animation"),
+        ["yoink.preview.play"] = ("Reproducir", "Play"),
+        ["yoink.preview.pause"] = ("Pausar", "Pause"),
+        ["yoink.preview.fit"] = ("Ajustar", "Frame"),
+        ["yoink.preview.target"] = ("Target", "Target"),
+        ["yoink.preview.source"] = ("Source", "Source"),
+        ["yoink.preview.compare"] = ("Comparar", "Compare"),
+        ["yoink.preview.compare.tip"] = ("Muestra el modelo source al lado del target para comparar la animación.", "Shows the source model beside the target to compare the animation."),
+        ["yoink.preview.sync"] = ("Sincronizar", "Sync"),
+        ["yoink.preview.sync.tip"] = ("El target reproduce la animación del source (retargetizada) al mismo tiempo. Desactívalo para que cada modelo reproduzca su propia animación.", "The target plays the source animation (retargeted) at the same time. Turn it off so each model plays its own animation."),
+        ["yoink.preview.sourceNoAnim"] = ("Pose de reposo", "Rest pose"),
+        ["yoink.export"] = ("Exportar…", "Export…"),
+        ["yoink.export.tip"] = ("Exporta el modelo target con las animaciones traspasadas a FBX, GLB o VRM.", "Export the target model with the transferred animations to FBX, GLB or VRM."),
+        ["yoink.export.dialogTitle"] = ("Guardar target animado como FBX", "Save animated target as FBX"),
+        ["yoink.export.filter"] = ("FBX (*.fbx)|*.fbx", "FBX (*.fbx)|*.fbx"),
+        ["yoink.export.working"] = ("Traspasando animaciones y exportando…", "Retargeting animations and exporting…"),
+        ["yoink.export.success"] = ("Exportado: {0}", "Exported: {0}"),
+        ["yoink.export.failed"] = ("No se pudo exportar: {0}", "Could not export: {0}"),
+        ["yoink.export.needBoth"] = ("Carga un modelo target y un modelo source antes de exportar.", "Load a target model and a source model before exporting."),
+        ["yoink.export.needTarget"] = ("Carga un modelo target antes de exportar.", "Load a target model before exporting."),
+        ["yoink.export.mode"] = ("Exportar", "Export"),
+        ["yoink.export.mode.all"] = ("Todas (originales + añadidas)", "All (original + added)"),
+        ["yoink.export.mode.added"] = ("Solo las añadidas", "Only added"),
+        ["yoink.export.mode.selected"] = ("Solo la seleccionada del target", "Only the selected target animation"),
+        ["yoink.export.noAdded"] = ("No hay animaciones añadidas para exportar. Añade alguna del source.", "There are no added animations to export. Add some from the source."),
+        ["yoink.export.noneSelected"] = ("Selecciona una animación de la lista del target para exportar solo esa.", "Select an animation in the target list to export only that one."),
+        ["yoink.export.noBones"] = ("Asigna al menos un hueso (se recomienda Hips) antes de exportar.", "Map at least one bone (Hips recommended) before exporting."),
+        ["yoink.export.noAnim"] = ("No hay animaciones para exportar.", "There are no animations to export."),
+        ["yoink.export.format"] = ("Formato", "Format"),
+        ["yoink.export.fps"] = ("FPS", "FPS"),
+        ["yoink.export.start"] = ("Fotograma inicial", "Start frame"),
+        ["yoink.export.end"] = ("Fotograma final (0 = final)", "End frame (0 = end)"),
+        ["yoink.export.range.tip"] = ("Fotogramas contados a los FPS elegidos. Con 0 en el final se exporta toda la animación.", "Frames counted at the chosen FPS. With 0 as the end the whole animation is exported."),
+        ["yoink.export.batch"] = ("Un archivo por animación", "One file per animation"),
+        ["yoink.export.batch.tip"] = ("Escribe un archivo por cada animación seleccionada en la carpeta que elijas.", "Writes one file per selected animation into the folder you choose."),
+        ["yoink.export.filter.glb"] = ("GLB (*.glb)|*.glb", "GLB (*.glb)|*.glb"),
+        ["yoink.export.filter.vrm"] = ("VRM (*.vrm)|*.vrm", "VRM (*.vrm)|*.vrm"),
+        ["yoink.export.dialogTitle.glb"] = ("Guardar target animado como GLB", "Save animated target as GLB"),
+        ["yoink.export.dialogTitle.vrm"] = ("Guardar target animado como VRM", "Save animated target as VRM"),
+        ["yoink.export.folderTitle"] = ("Carpeta de salida", "Output folder"),
+        ["yoink.export.doneCount"] = ("Exportados {0} archivos en {1}", "Exported {0} files to {1}"),
+        ["yoink.export.needVrm"] = ("VRM necesita al menos un hueso humanoides mapeado en el target.", "VRM needs at least one humanoid bone mapped on the target."),
+        ["yoink.status.ready"] = ("Carga el modelo target y después el modelo source.", "Load the target model, then the source model."),
+        ["yoink.status.loading"] = ("Cargando {0}…", "Loading {0}…"),
+        ["yoink.error.load"] = ("No se pudo cargar: {0}", "Could not load: {0}"),
+        ["yoink.bone.hips"] = ("Caderas", "Hips"),
+        ["yoink.bone.spine"] = ("Columna", "Spine"),
+        ["yoink.bone.chest"] = ("Pecho", "Chest"),
+        ["yoink.bone.upperchest"] = ("Pecho superior", "Upper chest"),
+        ["yoink.bone.neck"] = ("Cuello", "Neck"),
+        ["yoink.bone.head"] = ("Cabeza", "Head"),
+        ["yoink.bone.leftshoulder"] = ("Hombro izq.", "Left shoulder"),
+        ["yoink.bone.leftupperarm"] = ("Brazo sup. izq.", "Left upper arm"),
+        ["yoink.bone.leftlowerarm"] = ("Brazo inf. izq.", "Left lower arm"),
+        ["yoink.bone.lefthand"] = ("Mano izq.", "Left hand"),
+        ["yoink.bone.rightshoulder"] = ("Hombro der.", "Right shoulder"),
+        ["yoink.bone.rightupperarm"] = ("Brazo sup. der.", "Right upper arm"),
+        ["yoink.bone.rightlowerarm"] = ("Brazo inf. der.", "Right lower arm"),
+        ["yoink.bone.righthand"] = ("Mano der.", "Right hand"),
+        ["yoink.bone.leftupperleg"] = ("Pierna sup. izq.", "Left upper leg"),
+        ["yoink.bone.leftlowerleg"] = ("Pierna inf. izq.", "Left lower leg"),
+        ["yoink.bone.leftfoot"] = ("Pie izq.", "Left foot"),
+        ["yoink.bone.lefttoes"] = ("Dedos pie izq.", "Left toes"),
+        ["yoink.bone.rightupperleg"] = ("Pierna sup. der.", "Right upper leg"),
+        ["yoink.bone.rightlowerleg"] = ("Pierna inf. der.", "Right lower leg"),
+        ["yoink.bone.rightfoot"] = ("Pie der.", "Right foot"),
+        ["yoink.bone.righttoes"] = ("Dedos pie der.", "Right toes"),
+        ["yoink.bone.leftthumbproximal"] = ("Pulgar izq. 1", "Left thumb 1"),
+        ["yoink.bone.leftthumbintermediate"] = ("Pulgar izq. 2", "Left thumb 2"),
+        ["yoink.bone.leftthumbdistal"] = ("Pulgar izq. 3", "Left thumb 3"),
+        ["yoink.bone.leftindexproximal"] = ("Índice izq. 1", "Left index 1"),
+        ["yoink.bone.leftindexintermediate"] = ("Índice izq. 2", "Left index 2"),
+        ["yoink.bone.leftindexdistal"] = ("Índice izq. 3", "Left index 3"),
+        ["yoink.bone.leftmiddleproximal"] = ("Medio izq. 1", "Left middle 1"),
+        ["yoink.bone.leftmiddleintermediate"] = ("Medio izq. 2", "Left middle 2"),
+        ["yoink.bone.leftmiddledistal"] = ("Medio izq. 3", "Left middle 3"),
+        ["yoink.bone.leftringproximal"] = ("Anular izq. 1", "Left ring 1"),
+        ["yoink.bone.leftringintermediate"] = ("Anular izq. 2", "Left ring 2"),
+        ["yoink.bone.leftringdistal"] = ("Anular izq. 3", "Left ring 3"),
+        ["yoink.bone.leftlittleproximal"] = ("Meñique izq. 1", "Left little 1"),
+        ["yoink.bone.leftlittleintermediate"] = ("Meñique izq. 2", "Left little 2"),
+        ["yoink.bone.leftlittledistal"] = ("Meñique izq. 3", "Left little 3"),
+        ["yoink.bone.rightthumbproximal"] = ("Pulgar der. 1", "Right thumb 1"),
+        ["yoink.bone.rightthumbintermediate"] = ("Pulgar der. 2", "Right thumb 2"),
+        ["yoink.bone.rightthumbdistal"] = ("Pulgar der. 3", "Right thumb 3"),
+        ["yoink.bone.rightindexproximal"] = ("Índice der. 1", "Right index 1"),
+        ["yoink.bone.rightindexintermediate"] = ("Índice der. 2", "Right index 2"),
+        ["yoink.bone.rightindexdistal"] = ("Índice der. 3", "Right index 3"),
+        ["yoink.bone.rightmiddleproximal"] = ("Medio der. 1", "Right middle 1"),
+        ["yoink.bone.rightmiddleintermediate"] = ("Medio der. 2", "Right middle 2"),
+        ["yoink.bone.rightmiddledistal"] = ("Medio der. 3", "Right middle 3"),
+        ["yoink.bone.rightringproximal"] = ("Anular der. 1", "Right ring 1"),
+        ["yoink.bone.rightringintermediate"] = ("Anular der. 2", "Right ring 2"),
+        ["yoink.bone.rightringdistal"] = ("Anular der. 3", "Right ring 3"),
+        ["yoink.bone.rightlittleproximal"] = ("Meñique der. 1", "Right little 1"),
+        ["yoink.bone.rightlittleintermediate"] = ("Meñique der. 2", "Right little 2"),
+        ["yoink.bone.rightlittledistal"] = ("Meñique der. 3", "Right little 3"),
+        ["yoink.adjust.title"] = ("Ajustes de la animación seleccionada", "Selected animation settings"),
+        ["yoink.adjust.tip"] = ("Se aplica a la animación seleccionada o añadida. Velocidad 0.25×–2×; inicio y fin recortan en segundos; el desfase positivo retrasa y el negativo adelanta; la raíz desplaza las caderas.", "Applies to the selected or added animation. Speed 0.25×–2×; start and end trim in seconds; positive offset delays and negative advances; root moves the hips."),
+        ["yoink.adjust.speed"] = ("Velocidad", "Speed"),
+        ["yoink.adjust.start"] = ("Inicio (s)", "Start (s)"),
+        ["yoink.adjust.end"] = ("Fin (s)", "End (s)"),
+        ["yoink.adjust.loop"] = ("Bucle", "Loop"),
+        ["yoink.adjust.reps"] = ("Repet.", "Repeats"),
+        ["yoink.adjust.offset"] = ("Desfase (s)", "Offset (s)"),
+        ["yoink.adjust.rootx"] = ("Raíz X", "Root X"),
+        ["yoink.adjust.rooty"] = ("Raíz Y", "Root Y"),
+        ["yoink.adjust.rootz"] = ("Raíz Z", "Root Z"),
+        ["yoink.targetAnims.rename"] = ("Renombrar", "Rename"),
+        ["yoink.targetAnims.rename.tip"] = ("Cambia el nombre de la animación añadida seleccionada.", "Renames the selected added animation."),
+        ["yoink.targetAnims.renameOnly"] = ("Selecciona una animación añadida para renombrarla.", "Select an added animation to rename it."),
+        ["yoink.targetAnims.renamed"] = ("Animación renombrada: {0}", "Animation renamed: {0}"),
+        ["yoink.rename.title"] = ("Renombrar animación añadida", "Rename added animation"),
+        ["yoink.rename.label"] = ("Nombre", "Name"),
+        ["yoink.rename.ok"] = ("Renombrar", "Rename"),
+        ["yoink.rename.cancel"] = ("Cancelar", "Cancel"),
+        ["yoink.pose.button"] = ("Pose fija", "Fixed pose"),
+        ["yoink.pose.tip"] = ("Crea una animación de 1 fotograma con la pose actual del target.", "Creates a one-frame animation with the current target pose."),
+        ["yoink.pose.name"] = ("Pose fija", "Fixed pose"),
+        ["yoink.pose.needAnim"] = ("Reproduce o selecciona una animación del target para capturar la pose.", "Play or select a target animation to capture the pose."),
+        ["yoink.blend.button"] = ("Mezclar", "Blend"),
+        ["yoink.blend.tip"] = ("Mezcla dos animaciones del target con el factor indicado (0 = A, 1 = B).", "Blends two target animations with the given factor (0 = A, 1 = B)."),
+        ["yoink.blend.factor"] = ("Factor", "Factor"),
+        ["yoink.blend.name"] = ("Mezcla", "Blend"),
+        ["yoink.blend.need"] = ("Elige dos animaciones del target para mezclar.", "Pick two target animations to blend."),
+        ["yoink.timeline.rest"] = ("Reposo", "Rest"),
+        ["yoink.timeline.rest.tip"] = ("Muestra la pose de reposo del target.", "Shows the target rest pose."),
+        ["yoink.timeline.time"] = ("{0:0.00} / {1:0.00} s", "{0:0.00} / {1:0.00} s"),
+        ["yoink.mapping.shape"] = ("{0} huesos asignados por forma", "{0} bones assigned by shape"),
     };
 
     public static string Language { get; private set; } = Spanish;
-    public static CultureInfo Culture => CultureInfo.GetCultureInfo(Language == Spanish ? "es-ES" : "en-US");
+    public static CultureInfo Culture => CultureInfo.GetCultureInfo(Language == Spanish ? "es-ES" : Language == Japanese ? "ja-JP" : "en-US");
 
     public static event Action? LanguageChanged;
 
+    /// <summary>Maps a stored or OS language code to one of the supported UI languages.</summary>
+    public static string Normalize(string? language)
+    {
+        string value = (language ?? "").Trim();
+        if (value.StartsWith("ja", StringComparison.OrdinalIgnoreCase)) return Japanese;
+        if (value.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return English;
+        if (value.StartsWith("es", StringComparison.OrdinalIgnoreCase)) return Spanish;
+        return "";
+    }
+
+    /// <summary>Picks the default UI language from the OS UI culture.</summary>
+    public static string DetectFromSystem()
+    {
+        string ui = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        if (ui == "ja") return Japanese;
+        if (ui == "en") return English;
+        return Spanish;
+    }
+
     public static void SetLanguage(string language)
     {
-        string normalized = string.Equals(language, English, StringComparison.OrdinalIgnoreCase) ? English : Spanish;
+        string normalized = Normalize(language);
+        if (normalized.Length == 0) normalized = Spanish;
         if (normalized == Language) return;
         Language = normalized;
         LanguageChanged?.Invoke();
@@ -905,6 +1207,7 @@ public static class Loc
 
     public static string T(string key)
     {
+        if (Language == Japanese && Ja.TryGetValue(key, out string? ja)) return ja;
         if (!Strings.TryGetValue(key, out var pair)) return key;
         return Language == Spanish ? pair.Es : pair.En;
     }
@@ -912,7 +1215,7 @@ public static class Loc
     public static string Tip(string key)
     {
         string tipKey = key + ".tip";
-        if (Strings.TryGetValue(tipKey, out var pair)) return Language == Spanish ? pair.Es : pair.En;
+        if (Strings.ContainsKey(tipKey) || Ja.ContainsKey(tipKey)) return T(tipKey);
         return T(key);
     }
 
@@ -923,5 +1226,13 @@ public static class Loc
         catch { return format; }
     }
 
-    public static string Other => Language == Spanish ? English : Spanish;
+    /// <summary>Next language in the ES → EN → JA cycle (used by the Linux toggle button).</summary>
+    public static string Other => Language == Spanish ? English : Language == English ? Japanese : Spanish;
+
+    public static string LanguageLabel(string language) => language switch
+    {
+        Japanese => "日本語",
+        English => "English",
+        _ => "Español"
+    };
 }

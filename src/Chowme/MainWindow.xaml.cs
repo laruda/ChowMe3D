@@ -170,9 +170,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         _settings = AppSettings.Load();
-        string lang = _settings.Language;
-        if (lang != Loc.Spanish && lang != Loc.English)
-            lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? Loc.English : Loc.Spanish;
+        string lang = Loc.Normalize(_settings.Language);
+        if (lang.Length == 0) lang = Loc.DetectFromSystem();
         Loc.SetLanguage(lang);
 
         Shortcuts.Load(_settings);
@@ -374,10 +373,12 @@ public partial class MainWindow : Window
 
     private void OnLangEsClick(object sender, RoutedEventArgs e) => SwitchLanguage(Loc.Spanish);
     private void OnLangEnClick(object sender, RoutedEventArgs e) => SwitchLanguage(Loc.English);
+    private void OnLangJaClick(object sender, RoutedEventArgs e) => SwitchLanguage(Loc.Japanese);
 
     private void ApplyLanguage()
     {
         bool spanish = Loc.Language == Loc.Spanish;
+        bool english = Loc.Language == Loc.English;
         _meshTexturesWindow?.RefreshLanguage();
         void SetTip(DependencyObject el, string key) => ToolTipService.SetToolTip(el, Loc.T(key));
 
@@ -387,13 +388,18 @@ public partial class MainWindow : Window
         ToolTipService.SetToolTip(MaxButton, Loc.T("titlebar.maximize"));
         ToolTipService.SetToolTip(CloseButton, Loc.T("titlebar.close"));
         LangEs.IsChecked = spanish;
-        LangEn.IsChecked = !spanish;
+        LangEn.IsChecked = english;
+        LangJa.IsChecked = Loc.Language == Loc.Japanese;
         ToolTipService.SetToolTip(LangEs, Loc.T("lang.tooltip"));
         ToolTipService.SetToolTip(LangEn, Loc.T("lang.tooltip"));
+        ToolTipService.SetToolTip(LangJa, Loc.T("lang.tooltip"));
 
         TaglineText.Text = Loc.T("app.tagline");
         OpenButtonText.Text = Loc.T("sidebar.open");
         OpenSubText.Text = Loc.T("sidebar.open.sub");
+        YoinkButtonText.Text = Loc.T("sidebar.yoink");
+        YoinkSubText.Text = Loc.T("sidebar.yoink.sub");
+        ToolTipService.SetToolTip(YoinkButton, Loc.T("yoink.heading"));
         AboutButtonText.Text = Loc.T("sidebar.about");
         ErrorLogButtonText.Text = Loc.T("sidebar.errorlog");
         ToolTipService.SetToolTip(RecentButton, Loc.T("sidebar.recent.files.tip"));
@@ -1181,7 +1187,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog
         {
             Title = Loc.T("dlg.open.title"),
-            Filter = FileFormats.BuildDialogFilter(Loc.Language == Loc.Spanish),
+            Filter = FileFormats.BuildDialogFilter(),
             CheckFileExists = true,
             Multiselect = false
         };
@@ -1783,6 +1789,12 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------------ Compare mode
+
+    private void OnYoinkClick(object sender, RoutedEventArgs e)
+    {
+        var window = new YoinkWindow(_settings, _renderBackend) { Owner = this };
+        window.ShowDialog();
+    }
 
     private async void OnCompareClick(object sender, RoutedEventArgs e) => await ToggleCompareAsync();
 

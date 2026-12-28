@@ -4,7 +4,7 @@
         Title="Chowme 3D" Width="470" SizeToContent="Height"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI" FontSize="13"
+        Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI, pack://application:,,,/Assets/Fonts/#Noto Sans JP" FontSize="13"
         Icon="pack://application:,,,/Assets/app.ico" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display">
     <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"

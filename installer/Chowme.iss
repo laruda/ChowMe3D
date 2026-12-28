@@ -1,4 +1,4 @@
-; Inno Setup script for Chowme — native 3D model viewer for Windows 10/11 x64.
+﻿; Inno Setup script for Chowme — native 3D model viewer for Windows 10/11 x64.
 ; Build the payload first:  dotnet publish src/Chowme/Chowme.csproj -c Release -r win-x64 --self-contained true -o build/publish
 ; Then compile this script:  ISCC.exe installer\Chowme.iss
 
@@ -43,54 +43,78 @@ UsePreviousAppDir=yes
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
 spanish.AppDesc=Chowme 3D es un visor nativo de modelos 3D para Windows. Abre archivos FBX, OBJ, GLB/glTF, VRM, PMX, STL, PLY, DAE, 3DS, 3MF, USD/USDZ, MD2/MD3/MD5, VRML y X.
 english.AppDesc=Chowme 3D is a native 3D model viewer for Windows. It opens FBX, OBJ, GLB/glTF, VRM, PMX, STL, PLY, DAE, 3DS, 3MF, USD/USDZ, MD2/MD3/MD5, VRML and X files.
+japanese.AppDesc=Chowme 3D は Windows 向けのネイティブ 3D モデルビューアーです。FBX、OBJ、GLB/glTF、VRM、PMX、STL、PLY、DAE、3DS、3MF、USD/USDZ、MD2/MD3/MD5、VRML、X ファイルを開けます。
 spanish.Type_fbx=Modelo 3D FBX (Chowme 3D)
 english.Type_fbx=FBX 3D model (Chowme 3D)
+japanese.Type_fbx=FBX 3D モデル (Chowme 3D)
 spanish.Type_glb=Modelo 3D glTF binario (Chowme 3D)
 english.Type_glb=glTF binary 3D model (Chowme 3D)
+japanese.Type_glb=glTF バイナリ 3D モデル (Chowme 3D)
 spanish.Type_gltf=Modelo 3D glTF (Chowme 3D)
 english.Type_gltf=glTF 3D model (Chowme 3D)
+japanese.Type_gltf=glTF 3D モデル (Chowme 3D)
 spanish.Type_vrm=Avatar VRM (Chowme 3D)
 english.Type_vrm=VRM avatar (Chowme 3D)
+japanese.Type_vrm=VRM アバター (Chowme 3D)
 spanish.Type_pmx=Modelo 3D MikuMikuDance PMX (Chowme 3D)
 english.Type_pmx=MikuMikuDance PMX 3D model (Chowme 3D)
+japanese.Type_pmx=MikuMikuDance PMX 3D モデル (Chowme 3D)
 spanish.Type_obj=Modelo 3D Wavefront OBJ (Chowme 3D)
 english.Type_obj=Wavefront OBJ 3D model (Chowme 3D)
+japanese.Type_obj=Wavefront OBJ 3D モデル (Chowme 3D)
 spanish.Type_stl=Modelo 3D STL (Chowme 3D)
 english.Type_stl=STL 3D model (Chowme 3D)
+japanese.Type_stl=STL 3D モデル (Chowme 3D)
 spanish.Type_ply=Modelo 3D PLY (Chowme 3D)
 english.Type_ply=PLY 3D model (Chowme 3D)
+japanese.Type_ply=PLY 3D モデル (Chowme 3D)
 spanish.Type_dae=Modelo 3D Collada (Chowme 3D)
 english.Type_dae=Collada 3D model (Chowme 3D)
+japanese.Type_dae=Collada 3D モデル (Chowme 3D)
 spanish.Type_3ds=Modelo 3D 3D Studio (Chowme 3D)
 english.Type_3ds=3D Studio 3D model (Chowme 3D)
+japanese.Type_3ds=3D Studio 3D モデル (Chowme 3D)
 spanish.Type_3mf=Modelo 3D 3MF (Chowme 3D)
 english.Type_3mf=3MF 3D model (Chowme 3D)
+japanese.Type_3mf=3MF 3D モデル (Chowme 3D)
 spanish.Type_usd=Modelo 3D OpenUSD (Chowme 3D)
 english.Type_usd=OpenUSD 3D model (Chowme 3D)
+japanese.Type_usd=OpenUSD 3D モデル (Chowme 3D)
 spanish.Type_usda=Modelo 3D OpenUSD ASCII (Chowme 3D)
 english.Type_usda=OpenUSD ASCII 3D model (Chowme 3D)
+japanese.Type_usda=OpenUSD ASCII 3D モデル (Chowme 3D)
 spanish.Type_usdc=Modelo 3D OpenUSD binario (Chowme 3D)
 english.Type_usdc=OpenUSD binary 3D model (Chowme 3D)
+japanese.Type_usdc=OpenUSD バイナリ 3D モデル (Chowme 3D)
 spanish.Type_usdz=Modelo 3D USDZ (Chowme 3D)
 english.Type_usdz=USDZ 3D model (Chowme 3D)
+japanese.Type_usdz=USDZ 3D モデル (Chowme 3D)
 spanish.Type_md2=Modelo 3D Quake II MD2 (Chowme 3D)
 english.Type_md2=Quake II MD2 3D model (Chowme 3D)
+japanese.Type_md2=Quake II MD2 3D モデル (Chowme 3D)
 spanish.Type_md3=Modelo 3D Quake III MD3 (Chowme 3D)
 english.Type_md3=Quake III MD3 3D model (Chowme 3D)
+japanese.Type_md3=Quake III MD3 3D モデル (Chowme 3D)
 spanish.Type_md5mesh=Modelo 3D Doom 3 MD5 (Chowme 3D)
 english.Type_md5mesh=Doom 3 MD5 3D model (Chowme 3D)
+japanese.Type_md5mesh=Doom 3 MD5 3D モデル (Chowme 3D)
 spanish.Type_wrl=Modelo 3D VRML (Chowme 3D)
 english.Type_wrl=VRML 3D model (Chowme 3D)
+japanese.Type_wrl=VRML 3D モデル (Chowme 3D)
 spanish.Type_vrml=Modelo 3D VRML (Chowme 3D)
 english.Type_vrml=VRML 3D model (Chowme 3D)
+japanese.Type_vrml=VRML 3D モデル (Chowme 3D)
 spanish.Type_x=Modelo 3D DirectX X (Chowme 3D)
 english.Type_x=DirectX X 3D model (Chowme 3D)
+japanese.Type_x=DirectX X 3D モデル (Chowme 3D)
 spanish.OpenWith=Chowme 3D: visor nativo de modelos 3D
 english.OpenWith=Chowme 3D: native 3D model viewer
+japanese.OpenWith=Chowme 3D: ネイティブ 3D モデルビューアー
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

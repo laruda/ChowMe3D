@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using Chowme.Core;
@@ -570,6 +570,772 @@ if (args.Length >= 2 && args[0] == "--diag")
         }
     }
     return 0;
+}
+
+// Bone detection diagnostic. Usage: --detect-test <model-file> [more files...]
+if (args.Length >= 2 && args[0] == "--detect-test")
+{
+    int detectFailures = 0;
+    foreach (string file in args.Skip(1))
+    {
+        try
+        {
+            var scene = ModelLoader.Load(file);
+            var map = HumanoidRigDetector.Detect(scene);
+            Console.WriteLine($"{Path.GetFileName(file)}: nodes={scene.Nodes.Count} bones={map.Count}/22");
+            foreach (var def in HumanoidRigDetector.AllBones)
+            {
+                string nodeName = map.TryGetValue(def.Id, out int index) ? $"{scene.Nodes[index].Name} (#{index})" : "-";
+                Console.WriteLine($"  {def.Id,-16} {nodeName}");
+                if (!map.ContainsKey(def.Id)) detectFailures++;
+            }
+            if (scene.Vrm != null) Console.WriteLine($"  vrm humanoid bones: {scene.Vrm.HumanoidBones}");
+        }
+        catch (Exception ex)
+        {
+            detectFailures++;
+            Console.WriteLine($"{Path.GetFileName(file)}: ERROR {ex.Message}");
+        }
+    }
+    return detectFailures == 0 ? 0 : 1;
+}
+
+// Retarget + FBX export round-trip test. Usage: --retarget-test [target] [source]
+if (args.Length >= 1 && args[0] == "--retarget-test")
+{
+    string root = Environment.CurrentDirectory;
+    string assetsDir = Path.Combine(root, "tests", "assets");
+    if (!Directory.Exists(assetsDir))
+        assetsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "assets"));
+    string targetPath = args.Length > 1 ? args[1] : Path.Combine(assetsDir, "RobotExpressive.glb");
+    string sourcePath = args.Length > 2 ? args[2] : Path.Combine(assetsDir, "SambaDancing.fbx");
+    int retargetFailures = 0;
+    void Check(string name, bool ok, string detail)
+    {
+        if (!ok) retargetFailures++;
+        Console.WriteLine($"[{(ok ? "PASS" : "FAIL")}] {name} {detail}");
+    }
+
+    var target = ModelLoader.Load(targetPath);
+    var source = ModelLoader.Load(sourcePath);
+    var targetMap = HumanoidRigDetector.Detect(target);
+    var sourceMap = HumanoidRigDetector.Detect(source);
+    Console.WriteLine($"target bones {targetMap.Count}: " + string.Join(", ", targetMap.OrderBy(k => k.Key).Select(k => $"{k.Key}={target.Nodes[k.Value].Name}")));
+    Console.WriteLine($"source bones {sourceMap.Count}: " + string.Join(", ", sourceMap.OrderBy(k => k.Key).Select(k => $"{k.Key}={source.Nodes[k.Value].Name}")));
+    Check("target-humanoid", targetMap.Count >= 10 && targetMap.ContainsKey(HumanBoneId.Hips), $"{targetMap.Count} bones");
+    Check("source-humanoid", sourceMap.Count >= 10 && sourceMap.ContainsKey(HumanBoneId.Hips), $"{sourceMap.Count} bones");
+
+    // Multilingual bone detection: Spanish, Japanese and VRM names must resolve to all 22 bones.
+    static ModelScene SyntheticRig(params string[] names)
+    {
+        var s = new ModelScene { FileName = "synthetic", FilePath = "synthetic" };
+        s.Nodes.Add(new NodeData { Name = "Root" });
+        foreach (string name in names) s.Nodes.Add(new NodeData { Name = name });
+        return s;
+    }
+    void CheckRig(string label, ModelScene rig, params string[] names)
+    {
+        for (int i = 0; i < names.Length; i++) rig.Nodes[i + 1].Name = names[i];
+        var map = HumanoidRigDetector.Detect(rig);
+        Console.WriteLine($"{label} bones {map.Count}: " + string.Join(", ", map.OrderBy(k => k.Key).Select(k => $"{k.Key}={rig.Nodes[k.Value].Name}")));
+        Check($"{label}-humanoid", map.Count == 22, $"{map.Count}/22");
+    }
+    var spanishRig = SyntheticRig(new string[22]);
+    CheckRig("spanish", spanishRig, "Cadera", "Columna", "Pecho", "PechoAlto", "Cuello", "Cabeza",
+        "HombroIzquierdo", "BrazoIzquierdo", "CodoIzquierdo", "MuñecaIzquierda",
+        "HombroDerecho", "BrazoDerecho", "AntebrazoDerecho", "ManoDerecha",
+        "MusloIzquierdo", "RodillaIzquierda", "PieIzquierdo", "DedosIzquierdo",
+        "MusloDerecho", "PantorrillaDerecha", "PieDerecho", "DedosDerecho");
+    var japaneseRig = SyntheticRig(new string[22]);
+    CheckRig("japanese", japaneseRig, "下半身", "上半身", "胸", "上胸", "首", "頭",
+        "左肩", "左腕", "左ひじ", "左手首", "右肩", "右腕", "右ひじ", "右手首",
+        "左もも", "左ひざ", "左足首", "左つま先", "右もも", "右ひざ", "右足首", "右つま先");
+    var vrmRig = SyntheticRig(new string[22]);
+    CheckRig("vrm", vrmRig, "J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck", "J_Bip_C_Head",
+        "J_Bip_L_Shoulder", "J_Bip_L_UpperArm", "J_Bip_L_LowerArm", "J_Bip_L_Hand",
+        "J_Bip_R_Shoulder", "J_Bip_R_UpperArm", "J_Bip_R_LowerArm", "J_Bip_R_Hand",
+        "J_Bip_L_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_L_Foot", "J_Bip_L_Toes",
+        "J_Bip_R_UpperLeg", "J_Bip_R_LowerLeg", "J_Bip_R_Foot", "J_Bip_R_Toes");
+
+    // Blender Spanish suffixes: Brazo.I / Brazo.D, BrazoIzq / BrazoDer, and Pierna as shin when Muslo exists.
+    var spanishBlenderRig = SyntheticRig(new string[22]);
+    CheckRig("spanish-blender", spanishBlenderRig, "Caderas", "Columna", "Pecho", "PechoAlto", "Cuello", "Cabeza",
+        "Hombro.I", "Brazo.I", "Antebrazo.I", "Mano.I",
+        "Hombro.D", "Brazo.D", "Antebrazo.D", "Mano.D",
+        "Muslo.I", "Pierna.I", "Pie.I", "Dedos.I",
+        "Muslo.D", "Pierna.D", "Pie.D", "Dedos.D");
+    var spanishAbbrevRig = SyntheticRig(new string[22]);
+    CheckRig("spanish-abbrev", spanishAbbrevRig, "Pelvis", "Espalda", "Tórax", "PechoAlto", "Cuello", "Cabeza",
+        "HombroIzq", "BrazoIzq", "CodoIzq", "MuñecaIzq",
+        "HombroDer", "BrazoDer", "AntebrazoDer", "ManoDer",
+        "PiernaIzq", "RodillaIzq", "PieIzq", "DedosIzq",
+        "PiernaDer", "RodillaDer", "PieDer", "DedosDer");
+
+    // Rigify-style names: DEF-spine, DEF-upper_arm.L, DEF-thigh.R...
+    var rigifyRig = SyntheticRig(new string[22]);
+    CheckRig("rigify", rigifyRig, "DEF-pelvis", "DEF-spine", "DEF-chest", "DEF-upper_chest", "DEF-neck", "DEF-head",
+        "DEF-shoulder.L", "DEF-upper_arm.L", "DEF-forearm.L", "DEF-hand.L",
+        "DEF-shoulder.R", "DEF-upper_arm.R", "DEF-forearm.R", "DEF-hand.R",
+        "DEF-thigh.L", "DEF-shin.L", "DEF-foot.L", "DEF-toe.L",
+        "DEF-thigh.R", "DEF-shin.R", "DEF-foot.R", "DEF-toe.R");
+    Check("rigify-def-spine", rigifyRig.Nodes[HumanoidRigDetector.Detect(rigifyRig)[HumanBoneId.Spine]].Name == "DEF-spine", "DEF-spine -> Spine");
+
+    // 3ds Max Biped names: Bip01 L Thigh, Bip01 Spine1, Bip01 L Toe0...
+    var bipedRig = SyntheticRig(new string[22]);
+    CheckRig("biped", bipedRig, "Bip01 Pelvis", "Bip01 Spine", "Bip01 Spine1", "Bip01 Spine2", "Bip01 Neck", "Bip01 Head",
+        "Bip01 L Clavicle", "Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand",
+        "Bip01 R Clavicle", "Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand",
+        "Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot", "Bip01 L Toe0",
+        "Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot", "Bip01 R Toe0");
+    var bipedMap = HumanoidRigDetector.Detect(bipedRig);
+    Check("biped-l-thigh", bipedMap.TryGetValue(HumanBoneId.LeftUpperLeg, out int bipedThigh) && bipedRig.Nodes[bipedThigh].Name == "Bip01 L Thigh", "Bip01 L Thigh -> LeftUpperLeg");
+
+    // Real MMD / PMX naming: fullwidth ２ (上半身２), IK/twist/helper bones (左腕+, 左腕捩, 左足D, 左足0, 左足先EX).
+    var mmdRig = SyntheticRig("センター", "グルーブ", "腰", "下半身", "上半身", "上半身２", "首", "頭",
+        "左肩", "左腕", "左腕+", "左腕捩", "左腕ＩＫ", "左ひじ", "左ひじ+", "左手首",
+        "右肩", "右腕", "右腕+", "右ひじ", "右手首",
+        "左足0", "左足", "左足D", "左ひざ", "左足首", "左つま先", "左足先EX",
+        "右足", "右ひざ", "右足首", "右つま先");
+    var mmdMap = HumanoidRigDetector.Detect(mmdRig);
+    string MmdName(HumanBoneId id) => mmdMap.TryGetValue(id, out int idx) ? mmdRig.Nodes[idx].Name : "-";
+    Console.WriteLine($"mmd-real bones {mmdMap.Count}: " + string.Join(", ", mmdMap.OrderBy(k => k.Key).Select(k => $"{k.Key}={MmdName(k.Key)}")));
+    Check("mmd-fullwidth-chest", MmdName(HumanBoneId.Chest) == "上半身２", $"Chest={MmdName(HumanBoneId.Chest)}");
+    Check("mmd-skip-arm-helpers", MmdName(HumanBoneId.LeftUpperArm) == "左腕", $"LeftUpperArm={MmdName(HumanBoneId.LeftUpperArm)}");
+    Check("mmd-skip-leg-helpers", MmdName(HumanBoneId.LeftUpperLeg) == "左足", $"LeftUpperLeg={MmdName(HumanBoneId.LeftUpperLeg)}");
+    Check("mmd-skip-toe-helpers", MmdName(HumanBoneId.LeftToes) == "左つま先", $"LeftToes={MmdName(HumanBoneId.LeftToes)}");
+    Check("mmd-no-upperchest", !mmdMap.ContainsKey(HumanBoneId.UpperChest) && mmdMap.Count == 21, $"{mmdMap.Count}/21");
+
+    // Fase A (1): finger bones and toes fallback.
+    var fingerRig = SyntheticRig(new string[52]);
+    var fingerNames = new List<string>
+    {
+        "J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck", "J_Bip_C_Head",
+        "J_Bip_L_Shoulder", "J_Bip_L_UpperArm", "J_Bip_L_LowerArm", "J_Bip_L_Hand",
+        "J_Bip_R_Shoulder", "J_Bip_R_UpperArm", "J_Bip_R_LowerArm", "J_Bip_R_Hand",
+        "J_Bip_L_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_L_Foot", "J_Bip_L_Toes",
+        "J_Bip_R_UpperLeg", "J_Bip_R_LowerLeg", "J_Bip_R_Foot", "J_Bip_R_Toes"
+    };
+    foreach (string side in new[] { "L", "R" })
+        foreach (string finger in new[] { "Thumb", "Index", "Middle", "Ring", "Little" })
+            foreach (string seg in new[] { "Proximal", "Intermediate", "Distal" })
+                fingerNames.Add($"J_Bip_{side}_{finger}{seg}");
+    for (int i = 0; i < fingerRig.Nodes.Count - 1; i++) fingerRig.Nodes[i + 1].Name = fingerNames[i];
+    var fingerMap = HumanoidRigDetector.Detect(fingerRig);
+    Check("fingers-vrm", fingerMap.Count == 52
+        && fingerRig.Nodes[fingerMap[HumanBoneId.LeftIndexProximal]].Name == "J_Bip_L_IndexProximal"
+        && fingerRig.Nodes[fingerMap[HumanBoneId.RightLittleDistal]].Name == "J_Bip_R_LittleDistal"
+        && fingerRig.Nodes[fingerMap[HumanBoneId.LeftThumbProximal]].Name == "J_Bip_L_ThumbProximal", $"{fingerMap.Count}/52");
+    var mixamoFingerRig = SyntheticRig(
+        "mixamorig:LeftHandThumb1", "mixamorig:LeftHandIndex2", "mixamorig:RightHandRing3",
+        "右親指1", "左中指1", "右小指３",
+        "Bip01 L Finger1", "Bip01 R Finger12",
+        "DEF-ring.03.L", "f_middle.03.R");
+    var mixamoFingerMap = HumanoidRigDetector.Detect(mixamoFingerRig);
+    bool FingerIs(HumanBoneId id, string expected)
+        => mixamoFingerMap.TryGetValue(id, out int idx) && mixamoFingerRig.Nodes[idx].Name == expected;
+    Check("fingers-multilingual", FingerIs(HumanBoneId.LeftThumbProximal, "mixamorig:LeftHandThumb1")
+        && FingerIs(HumanBoneId.LeftIndexIntermediate, "mixamorig:LeftHandIndex2")
+        && FingerIs(HumanBoneId.RightRingDistal, "mixamorig:RightHandRing3")
+        && FingerIs(HumanBoneId.RightThumbIntermediate, "右親指1")
+        && FingerIs(HumanBoneId.LeftMiddleProximal, "左中指1")
+        && FingerIs(HumanBoneId.RightLittleDistal, "右小指３")
+        && FingerIs(HumanBoneId.LeftIndexProximal, "Bip01 L Finger1")
+        && FingerIs(HumanBoneId.RightIndexDistal, "Bip01 R Finger12")
+        && FingerIs(HumanBoneId.LeftRingDistal, "DEF-ring.03.L")
+        && FingerIs(HumanBoneId.RightMiddleDistal, "f_middle.03.R")
+        && mixamoFingerMap.Count == 10, $"{mixamoFingerMap.Count} finger bones");
+    var noToesRig = SyntheticRig("Hips", "Spine", "Chest", "Neck", "Head", "LeftUpperArm", "LeftLowerArm", "LeftHand",
+        "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+        "RightUpperLeg", "RightLowerLeg", "RightFoot");
+    var noToesMap = HumanoidRigDetector.Detect(noToesRig);
+    Check("toes-fallback-foot", noToesMap.TryGetValue(HumanBoneId.LeftToes, out int fbLeft) && noToesMap.TryGetValue(HumanBoneId.LeftFoot, out int ffLeft) && fbLeft == ffLeft
+        && noToesMap.TryGetValue(HumanBoneId.RightToes, out int fbRight) && noToesMap.TryGetValue(HumanBoneId.RightFoot, out int ffRight) && fbRight == ffRight,
+        $"toes={noToesMap.Count(id => id.Key is HumanBoneId.LeftToes or HumanBoneId.RightToes)} fallback");
+
+    // Fase A (2, 3): time adjustments (speed, trim, loop, offset) and root offset.
+    static AnimationData MakeSpin(double duration, int node)
+    {
+        var anim = new AnimationData { Name = "spin", Duration = duration, TicksPerSecond = 30 };
+        int frames = Math.Max(1, (int)Math.Round(duration * 30));
+        var rk = new QuaternionKeyData[frames + 1];
+        var pk = new VectorKeyData[frames + 1];
+        for (int f = 0; f <= frames; f++)
+        {
+            double t = f / 30.0;
+            float angle = (float)(Math.Min(t, duration) / duration * MathF.PI / 2f);
+            rk[f] = new QuaternionKeyData { Time = f, Value = Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle) };
+            pk[f] = new VectorKeyData { Time = f, Value = new Vector3((float)t, 0, 0) };
+        }
+        anim.Channels.Add(new AnimationChannelData { NodeIndex = node, RotationKeys = rk, PositionKeys = pk });
+        return anim;
+    }
+    static Vector3 SampleTestPos(AnimationData anim, double seconds)
+    {
+        var keys = anim.Channels[0].PositionKeys;
+        double tick = seconds * anim.TicksPerSecond;
+        if (tick <= keys[0].Time) return keys[0].Value;
+        if (tick >= keys[^1].Time) return keys[^1].Value;
+        int lo = 0;
+        while (lo + 1 < keys.Length && keys[lo + 1].Time <= tick) lo++;
+        var a = keys[lo]; var b = keys[lo + 1];
+        float f = b.Time > a.Time ? (float)((tick - a.Time) / (b.Time - a.Time)) : 0;
+        return Vector3.Lerp(a.Value, b.Value, f);
+    }
+    static double QuatAngleDeg(Quaternion q) => 2.0 * Math.Acos(Math.Min(1.0, Math.Abs(q.W))) * 180.0 / Math.PI;
+    static Quaternion SampleTestRot(AnimationData anim, double seconds)
+    {
+        var keys = anim.Channels[0].RotationKeys;
+        double tick = seconds * anim.TicksPerSecond;
+        if (tick <= keys[0].Time) return keys[0].Value;
+        if (tick >= keys[^1].Time) return keys[^1].Value;
+        int lo = 0;
+        while (lo + 1 < keys.Length && keys[lo + 1].Time <= tick) lo++;
+        var a = keys[lo]; var b = keys[lo + 1];
+        float f = b.Time > a.Time ? (float)((tick - a.Time) / (b.Time - a.Time)) : 0;
+        return Quaternion.Normalize(Quaternion.Slerp(a.Value, b.Value, f));
+    }
+    var spin = MakeSpin(1.0, 1);
+    var fastSpin = AnimationRetargeter.AdjustTime(spin, 2.0, 0, 0, 1, 0);
+    Check("adjust-speed", fastSpin != null && Math.Abs(fastSpin.Duration - 0.5) < 0.05 && Math.Abs(SampleTestPos(fastSpin, 0.25).X - 0.5) < 0.06,
+        fastSpin == null ? "null" : $"dur={fastSpin.Duration:0.###} pos(0.25).x={SampleTestPos(fastSpin, 0.25).X:0.###}");
+    var trimmedSpin = AnimationRetargeter.AdjustTime(spin, 1.0, 0.25, 0.75, 1, 0);
+    Check("adjust-trim", trimmedSpin != null && Math.Abs(trimmedSpin.Duration - 0.5) < 0.05
+        && Math.Abs(SampleTestPos(trimmedSpin, 0).X - 0.25) < 0.06 && Math.Abs(SampleTestPos(trimmedSpin, 0.45).X - 0.70) < 0.08,
+        trimmedSpin == null ? "null" : $"dur={trimmedSpin.Duration:0.###} start={SampleTestPos(trimmedSpin, 0).X:0.###}");
+    var loopedSpin = AnimationRetargeter.AdjustTime(spin, 1.0, 0.25, 0.75, 3, 0);
+    Check("adjust-loop", loopedSpin != null && Math.Abs(loopedSpin.Duration - 1.5) < 0.05
+        && Math.Abs(SampleTestPos(loopedSpin, 0).X - SampleTestPos(loopedSpin, 0.5).X) < 0.02
+        && Math.Abs(SampleTestPos(loopedSpin, 0.5).X - SampleTestPos(loopedSpin, 1.0).X) < 0.02,
+        loopedSpin == null ? "null" : $"dur={loopedSpin.Duration:0.###}");
+    var delayedSpin = AnimationRetargeter.AdjustTime(spin, 1.0, 0, 0, 1, 0.5);
+    Check("adjust-delay", delayedSpin != null && Math.Abs(delayedSpin.Duration - 1.5) < 0.05
+        && Math.Abs(SampleTestPos(delayedSpin, 0).X) < 0.02 && Math.Abs(SampleTestPos(delayedSpin, 0.75).X - 0.25) < 0.06,
+        delayedSpin == null ? "null" : $"dur={delayedSpin.Duration:0.###}");
+    var advancedSpin = AnimationRetargeter.AdjustTime(spin, 1.0, 0, 0, 1, -0.25);
+    Check("adjust-advance", advancedSpin != null && Math.Abs(advancedSpin.Duration - 0.75) < 0.05 && Math.Abs(SampleTestPos(advancedSpin, 0).X - 0.25) < 0.06,
+        advancedSpin == null ? "null" : $"dur={advancedSpin.Duration:0.###}");
+    var offsetSpin = MakeSpin(1.0, 1);
+    AnimationRetargeter.OffsetRoot(offsetSpin, 1, new Vector3(1f, 2f, 3f));
+    var offsetPos = SampleTestPos(offsetSpin, 0);
+    Check("root-offset", Math.Abs(offsetPos.X - 1f) < 1e-4 && Math.Abs(offsetPos.Y - 2f) < 1e-4 && Math.Abs(offsetPos.Z - 3f) < 1e-4, $"pos={offsetPos}");
+
+    // Fase B (11): bake to a frame range and fps.
+    var rangeBaked = AnimationRetargeter.Resample(spin, 15, 30, 30);
+    Check("resample-range", rangeBaked != null && rangeBaked.TicksPerSecond == 30 && Math.Abs(rangeBaked.Duration - 0.5) < 0.05
+        && rangeBaked.Channels[0].PositionKeys.Length == 16
+        && Math.Abs(SampleTestPos(rangeBaked, 0).X - 0.5) < 0.06 && Math.Abs(SampleTestPos(rangeBaked, 0.45).X - 0.95) < 0.06,
+        rangeBaked == null ? "null" : $"dur={rangeBaked.Duration:0.###} tps={rangeBaked.TicksPerSecond} start={SampleTestPos(rangeBaked, 0).X:0.###}");
+    var bake60 = AnimationRetargeter.Resample(spin, 0, 0, 60);
+    Check("resample-60fps", bake60 != null && bake60.TicksPerSecond == 60 && Math.Abs(bake60.Duration - 1.0) < 0.05
+        && bake60.Channels[0].PositionKeys.Length == 61 && Math.Abs(SampleTestPos(bake60, 0.5).X - 0.5) < 0.06,
+        bake60 == null ? "null" : $"dur={bake60.Duration:0.###} tps={bake60.TicksPerSecond} keys={bake60.Channels[0].PositionKeys.Length}");
+    var shortBake = AnimationRetargeter.Resample(spin, 0, 30, 60);
+    Check("resample-half-range", shortBake != null && shortBake.TicksPerSecond == 60 && Math.Abs(shortBake.Duration - 0.5) < 0.05
+        && shortBake.Channels[0].PositionKeys.Length == 31,
+        shortBake == null ? "null" : $"dur={shortBake.Duration:0.###} keys={shortBake.Channels[0].PositionKeys.Length}");
+
+    // Fase A (5): fixed pose and blend of two target animations.
+    var composeScene = new ModelScene { FileName = "compose", FilePath = "compose" };
+    composeScene.Nodes.Add(new NodeData { Name = "Root" });
+    composeScene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0, BasePosition = new Vector3(0, 1, 0), BaseLocal = Matrix4x4.CreateTranslation(0, 1, 0) });
+    var pose0 = AnimationComposer.BuildPose(spin, 0, "p0");
+    var poseHalf = AnimationComposer.BuildPose(spin, 0.5, "p05");
+    var pose1 = AnimationComposer.BuildPose(spin, 1.0, "p1");
+    Check("compose-pose", poseHalf != null && poseHalf.Duration <= 0.05 && poseHalf.Channels.Count == 1
+        && Math.Abs(QuatAngleDeg(SampleTestRot(poseHalf, 0)) - 45.0) < 3.0,
+        poseHalf == null ? "null" : $"dur={poseHalf.Duration:0.###} angle={QuatAngleDeg(SampleTestRot(poseHalf, 0)):0.##}");
+    var blend = pose0 != null && pose1 != null ? AnimationComposer.Blend(composeScene, pose0, pose1, 0.5, "mix") : null;
+    var blendA = pose0 != null && pose1 != null ? AnimationComposer.Blend(composeScene, pose0, pose1, 0.0, "a") : null;
+    Check("compose-blend", blend != null && blendA != null
+        && Math.Abs(QuatAngleDeg(SampleTestRot(blend, 0)) - 45.0) < 3.0 && Math.Abs(QuatAngleDeg(SampleTestRot(blendA, 0))) < 1.0,
+        blend == null ? "null" : $"angle={QuatAngleDeg(SampleTestRot(blend, 0)):0.##}");
+
+    // Fase A (8): shape mapping with random names.
+    var shapeScene = new ModelScene { FileName = "shape", FilePath = "shape" };
+    shapeScene.Nodes.Add(new NodeData { Name = "Root", BaseLocal = Matrix4x4.Identity });
+    void AddAbs(string name, int parent, float x, float y, float z)
+    {
+        int idx = shapeScene.Nodes.Count;
+        var parentPos = shapeScene.Nodes[parent].BasePosition;
+        var local = new Vector3(x, y, z) - parentPos;
+        shapeScene.Nodes.Add(new NodeData { Name = name, Parent = parent, BasePosition = new Vector3(x, y, z), BaseLocal = Matrix4x4.CreateTranslation(local) });
+        shapeScene.Nodes[parent].Children.Add(idx);
+    }
+    AddAbs("A1", 0, 0f, 1.0f, 0f);
+    AddAbs("A2", 1, 0f, 1.1f, 0f);
+    AddAbs("A3", 2, 0f, 1.2f, 0f);
+    AddAbs("A4", 3, 0f, 1.3f, 0f);
+    AddAbs("A5", 4, 0f, 1.5f, 0f);
+    AddAbs("A6", 5, 0f, 1.7f, 0f);
+    AddAbs("A7", 4, 0.15f, 1.45f, 0f);
+    AddAbs("A8", 7, 0.25f, 1.44f, 0f);
+    AddAbs("A9", 8, 0.40f, 1.44f, 0f);
+    AddAbs("A10", 9, 0.55f, 1.44f, 0f);
+    AddAbs("A11", 4, -0.15f, 1.45f, 0f);
+    AddAbs("A12", 11, -0.25f, 1.44f, 0f);
+    AddAbs("A13", 12, -0.40f, 1.44f, 0f);
+    AddAbs("A14", 13, -0.55f, 1.44f, 0f);
+    AddAbs("A15", 1, 0.08f, 0.95f, 0f);
+    AddAbs("A16", 15, 0.08f, 0.60f, 0f);
+    AddAbs("A17", 16, 0.08f, 0.10f, 0f);
+    AddAbs("A18", 17, 0.08f, 0.05f, 0.08f);
+    AddAbs("A19", 1, -0.08f, 0.95f, 0f);
+    AddAbs("A20", 19, -0.08f, 0.60f, 0f);
+    AddAbs("A21", 20, -0.08f, 0.10f, 0f);
+    AddAbs("A22", 21, -0.08f, 0.05f, 0.08f);
+    var shapeMap = new Dictionary<HumanBoneId, int>();
+    int shapeAssigned = RigShapeMapper.Assign(shapeScene, shapeMap);
+    bool shapeOk = shapeMap.TryGetValue(HumanBoneId.Hips, out int sHips) && shapeScene.Nodes[sHips].Name == "A1"
+        && shapeMap.TryGetValue(HumanBoneId.Head, out int sHead) && shapeScene.Nodes[sHead].Name == "A6"
+        && shapeMap.TryGetValue(HumanBoneId.LeftUpperArm, out int sLArm) && shapeScene.Nodes[sLArm].Name == "A8"
+        && shapeMap.TryGetValue(HumanBoneId.RightLowerArm, out int sRArm) && shapeScene.Nodes[sRArm].Name == "A13"
+        && shapeMap.TryGetValue(HumanBoneId.RightFoot, out int sRFoot) && shapeScene.Nodes[sRFoot].Name == "A21"
+        && shapeMap.TryGetValue(HumanBoneId.LeftToes, out int sLToes) && shapeScene.Nodes[sLToes].Name == "A18";
+    Check("shape-mapping", shapeOk && shapeAssigned >= 22, $"assigned={shapeAssigned} mapped={shapeMap.Count}/22");
+    int shapeNoop = RigShapeMapper.Assign(spanishRig, HumanoidRigDetector.Detect(spanishRig));
+    Check("shape-no-change", shapeNoop == 0, $"added={shapeNoop}");
+
+    var srcAnim = source.Animations.First(a => a.Playable);
+    var retargeted = AnimationRetargeter.Retarget(target, source, srcAnim, targetMap, sourceMap, 30);
+    Check("retarget-animation", retargeted != null, retargeted == null ? "null" : $"channels={retargeted.Channels.Count} dur={retargeted.Duration:0.###}");
+    if (retargeted == null) return 1;
+    Check("retarget-duration", Math.Abs(retargeted.Duration - srcAnim.Duration) < 0.05, $"{retargeted.Duration:0.###} vs {srcAnim.Duration:0.###}");
+    int mappedPairs = Enum.GetValues<HumanBoneId>().Count(id => targetMap.ContainsKey(id) && sourceMap.ContainsKey(id));
+    int expectedChannels = Enum.GetValues<HumanBoneId>()
+        .Where(id => targetMap.ContainsKey(id) && sourceMap.ContainsKey(id))
+        .Select(id => targetMap[id])
+        .Distinct()
+        .Count();
+    Check("retarget-channels", retargeted.Channels.Count == expectedChannels, $"{retargeted.Channels.Count} channels, {expectedChannels} target nodes ({mappedPairs} mapped)");
+
+    // Mapping profile: save, reload and apply to fresh maps; node names must resolve to the same bones.
+    var profile = YoinkProfile.FromMapping(target, source, targetMap, sourceMap);
+    profile.Name = "mapping";
+    string profilePath = Path.Combine(Path.GetTempPath(), "chowme-retarget-test", "mapping.yoink.json");
+    profile.Save(profilePath);
+    var loadedProfile = YoinkProfile.Load(profilePath);
+    var testTargetMap = new Dictionary<HumanBoneId, int>();
+    var testSourceMap = new Dictionary<HumanBoneId, int>();
+    int profilePairs = loadedProfile?.Apply(target, source, testTargetMap, testSourceMap) ?? -1;
+    bool sameMapping = loadedProfile != null
+        && targetMap.Count == testTargetMap.Count && sourceMap.Count == testSourceMap.Count
+        && targetMap.All(kv => testTargetMap.TryGetValue(kv.Key, out int v) && v == kv.Value)
+        && sourceMap.All(kv => testSourceMap.TryGetValue(kv.Key, out int v) && v == kv.Value);
+    Check("profile-roundtrip", sameMapping && profilePairs == mappedPairs, $"pairs={profilePairs}, bones={profile.Bones.Count}");
+
+    // Fase C (14): profile version, optional bones and difference report.
+    profile.Bones.TryGetValue(nameof(HumanBoneId.LeftIndexProximal), out var fingerProfileBone);
+    profile.Bones.TryGetValue(nameof(HumanBoneId.Hips), out var hipsProfileBone);
+    Check("profile-version-optional", profile.Version == YoinkProfile.CurrentVersion && loadedProfile != null
+        && loadedProfile.Version == YoinkProfile.CurrentVersion && !loadedProfile.VersionTooNew
+        && fingerProfileBone != null && fingerProfileBone.Optional
+        && hipsProfileBone != null && !hipsProfileBone.Optional,
+        $"version={profile.Version} fingerOptional={fingerProfileBone?.Optional} hipsOptional={hipsProfileBone?.Optional}");
+    string legacyPath = Path.Combine(Path.GetTempPath(), "chowme-retarget-test", "legacy.yoink.json");
+    var legacyNode = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(profile))!.AsObject();
+    legacyNode.Remove("Version");
+    File.WriteAllText(legacyPath, legacyNode.ToJsonString());
+    var legacyLoaded = YoinkProfile.Load(legacyPath);
+    int legacyPairs = legacyLoaded?.Apply(target, source, new Dictionary<HumanBoneId, int>(), new Dictionary<HumanBoneId, int>()) ?? -1;
+    Check("profile-legacy-no-version", legacyLoaded != null && legacyLoaded.Version == 1 && !legacyLoaded.VersionTooNew && legacyPairs == mappedPairs,
+        legacyLoaded == null ? "null" : $"version={legacyLoaded.Version} pairs={legacyPairs}/{mappedPairs}");
+    var futureProfile = YoinkProfile.FromMapping(target, source, targetMap, sourceMap);
+    futureProfile.Version = YoinkProfile.CurrentVersion + 5;
+    string futurePath = Path.Combine(Path.GetTempPath(), "chowme-retarget-test", "future.yoink.json");
+    futureProfile.Save(futurePath);
+    var futureLoaded = YoinkProfile.Load(futurePath);
+    Check("profile-too-new", futureLoaded != null && futureLoaded.VersionTooNew && futureLoaded.Version == YoinkProfile.CurrentVersion + 5,
+        futureLoaded == null ? "null" : $"version={futureLoaded.Version} tooNew={futureLoaded.VersionTooNew}");
+    var partialProfile = YoinkProfile.FromMapping(target, source, targetMap, sourceMap);
+    partialProfile.Bones[nameof(HumanBoneId.Hips)].Target = "NoSuchHipsBone";
+    partialProfile.Bones[nameof(HumanBoneId.Head)].Optional = true;
+    partialProfile.Bones[nameof(HumanBoneId.Head)].Target = "NoSuchHeadBone";
+    var partialTargetMap = new Dictionary<HumanBoneId, int>();
+    var partialSourceMap = new Dictionary<HumanBoneId, int>();
+    var partialResult = partialProfile.ApplyWithReport(target, source, partialTargetMap, partialSourceMap);
+    bool partialOk = partialResult.MissingTarget.Contains("NoSuchHipsBone")
+        && !partialResult.MissingTarget.Contains("NoSuchHeadBone")
+        && partialResult.MissingOptionalTarget.Contains("NoSuchHeadBone")
+        && partialResult.Pairs == mappedPairs - 2
+        && partialTargetMap.ContainsKey(HumanBoneId.Spine) && partialSourceMap.ContainsKey(HumanBoneId.Head);
+    Check("profile-missing-bone", partialOk,
+        $"pairs={partialResult.Pairs}/{mappedPairs} missing={string.Join("|", partialResult.MissingTarget)} optional={string.Join("|", partialResult.MissingOptionalTarget)}");
+    var sparseProfile = YoinkProfile.FromMapping(target, source, targetMap, sourceMap);
+    sparseProfile.Bones.Remove(nameof(HumanBoneId.LeftHand));
+    var sparseResult = sparseProfile.ApplyWithReport(target, source, new Dictionary<HumanBoneId, int>(), new Dictionary<HumanBoneId, int>());
+    string leftHandTargetName = target.Nodes[targetMap[HumanBoneId.LeftHand]].Name;
+    string leftHandSourceName = source.Nodes[sourceMap[HumanBoneId.LeftHand]].Name;
+    Check("profile-extra-bone", sparseResult.ExtraTarget.Contains(leftHandTargetName) && sparseResult.ExtraSource.Contains(leftHandSourceName)
+        && sparseResult.Pairs == mappedPairs - 1,
+        $"extraT={string.Join("|", sparseResult.ExtraTarget)} extraS={string.Join("|", sparseResult.ExtraSource)} pairs={sparseResult.Pairs}/{mappedPairs}");
+
+    // Fase C (13): recent profiles and automatic matching by model file name.
+    string storeDir = Path.Combine(Path.GetTempPath(), "chowme-retarget-test", "profiles");
+    if (Directory.Exists(storeDir)) Directory.Delete(storeDir, true);
+    Directory.CreateDirectory(storeDir);
+    string indexFilePath = Path.Combine(Path.GetTempPath(), "chowme-retarget-test", "profiles.index.json");
+    if (File.Exists(indexFilePath)) File.Delete(indexFilePath);
+    string storeProfilePath = Path.Combine(storeDir, "Robot_to_Samba.yoink.json");
+    profile.Name = "Robot_to_Samba";
+    profile.Save(storeProfilePath);
+    YoinkProfileStore.Remember(indexFilePath, storeProfilePath, profile);
+    var storeRecents = YoinkProfileStore.Recent(indexFilePath);
+    Check("profile-store-recent", storeRecents.Count == 1 && storeRecents[0].Name == "Robot_to_Samba"
+        && YoinkProfileStore.MatchesModel(storeRecents[0].TargetModel, "RobotExpressive.glb")
+        && YoinkProfileStore.MatchesModel(storeRecents[0].SourceModel, "SambaDancing.fbx"),
+        storeRecents.Count == 0 ? "empty" : $"{storeRecents[0].Name} target={storeRecents[0].TargetModel} source={storeRecents[0].SourceModel}");
+    var autoMatch = YoinkProfileStore.FindForRig(indexFilePath, "RobotExpressive.glb", "SambaDancing.fbx");
+    var autoSingle = YoinkProfileStore.FindForRig(indexFilePath, "RobotExpressive.glb", null);
+    var autoNone = YoinkProfileStore.FindForRig(indexFilePath, "UnknownModel.glb", null);
+    Check("profile-store-auto", autoMatch != null && autoMatch.Name == "Robot_to_Samba" && autoSingle != null && autoNone == null,
+        $"pair={(autoMatch != null)} targetOnly={(autoSingle != null)} unknown={(autoNone != null)}");
+    string secondProfilePath = Path.Combine(storeDir, "Robot_extras.yoink.json");
+    var secondProfile = YoinkProfile.FromMapping(target, null, targetMap, new Dictionary<HumanBoneId, int>());
+    secondProfile.Name = "Robot_extras";
+    secondProfile.Save(secondProfilePath);
+    YoinkProfileStore.Remember(indexFilePath, secondProfilePath, secondProfile);
+    var recentsAfter = YoinkProfileStore.Recent(indexFilePath);
+    Check("profile-store-order", recentsAfter.Count == 2 && recentsAfter[0].Name == "Robot_extras" && recentsAfter[1].Name == "Robot_to_Samba",
+        string.Join(",", recentsAfter.Select(r => r.Name)));
+    // A profile that only maps the target side must not touch the source mapping when applied automatically.
+    var targetOnlyLoaded = YoinkProfile.Load(secondProfilePath);
+    var autoTargetMap = new Dictionary<HumanBoneId, int>();
+    var autoSourceMap = new Dictionary<HumanBoneId, int> { [HumanBoneId.Hips] = 0 };
+    var targetOnlyResult = targetOnlyLoaded?.ApplyToTarget(target, autoTargetMap);
+    Check("profile-auto-single-side", targetOnlyLoaded != null && targetOnlyResult != null && targetOnlyResult.TargetMapped == targetMap.Count
+        && autoSourceMap.Count == 1 && autoSourceMap.ContainsKey(HumanBoneId.Hips) && autoTargetMap.ContainsKey(HumanBoneId.Hips),
+        targetOnlyResult == null ? "null" : $"targetMapped={targetOnlyResult.TargetMapped}/{targetMap.Count} sourcePairs={autoSourceMap.Count}");
+
+    // Apply the retargeted take to the target scene and check that it visibly moves.
+    target.Animations.Add(retargeted);
+    int animIdx = target.Animations.Count - 1;
+    var animator = new SceneAnimator(target);
+    Vector3[][] Capture(ModelScene scene, SceneAnimator anim, int index, double time)
+    {
+        anim.Apply(index, time);
+        return scene.Meshes.Select(m => m.WorldVertices.Select(v => v.Position).ToArray()).ToArray();
+    }
+    static double SetDiff(Vector3[] a, Vector3[] b)
+    {
+        if (a.Length != b.Length) return float.MaxValue;
+        double worst = 0;
+        foreach (var p in a)
+        {
+            float best = float.MaxValue;
+            foreach (var q in b)
+            {
+                float d = Vector3.DistanceSquared(p, q);
+                if (d < best) best = d;
+            }
+            worst = Math.Max(worst, Math.Sqrt(best));
+        }
+        return worst;
+    }
+
+    var rest = Capture(target, animator, -1, 0);
+    var pos05 = Capture(target, animator, animIdx, 0.5);
+    double moved = 0; bool finite = true;
+    foreach (var mesh in pos05)
+        foreach (var p in mesh)
+            if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z)) finite = false;
+    for (int m = 0; m < rest.Length; m++)
+        for (int i = 0; i < rest[m].Length; i++)
+            moved = Math.Max(moved, Vector3.Distance(rest[m][i], pos05[m][i]));
+    Check("preview-moves", finite && moved > target.Bounds.Radius * 0.05, $"max move {moved:0.####} radius {target.Bounds.Radius:0.###}");
+
+    // Export FBX and reload it.
+    string outDir = Path.Combine(Path.GetTempPath(), "chowme-retarget-test");
+    if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+    Directory.CreateDirectory(outDir);
+    string outPath = Path.Combine(outDir, "retargeted.fbx");
+    FbxExporter.Export(target, outPath, new[] { retargeted });
+    Console.WriteLine($"exported {new FileInfo(outPath).Length} bytes -> {outPath}");
+    var reloaded = ModelLoader.Load(outPath);
+    Console.WriteLine($"reloaded: nodes={reloaded.Nodes.Count} meshes={reloaded.Meshes.Count} anims={reloaded.Animations.Count} skinned={reloaded.Meshes.Count(m => m.IsSkinned)} bounds={reloaded.Bounds.Size} warnings={reloaded.Warnings.Count}");
+    foreach (var w in reloaded.Warnings.Take(5)) Console.WriteLine("  warning: " + w);
+    Check("fbx-meshes", reloaded.Meshes.Count == target.Meshes.Count, $"{reloaded.Meshes.Count} vs {target.Meshes.Count}");
+    int skinnedOrig = target.Meshes.Count(m => m.IsSkinned), skinnedNew = reloaded.Meshes.Count(m => m.IsSkinned);
+    Check("fbx-skinned", skinnedNew == skinnedOrig, $"{skinnedNew} vs {skinnedOrig}");
+    Check("fbx-animations", reloaded.Animations.Count == 1, $"{reloaded.Animations.Count}");
+    if (reloaded.Animations.Count == 1)
+    {
+        var ra = reloaded.Animations[0];
+        Check("fbx-duration", Math.Abs(ra.Duration - retargeted.Duration) < 0.05, $"{ra.Duration:0.###} vs {retargeted.Duration:0.###}");
+        Check("fbx-channels", ra.Channels.Count == retargeted.Channels.Count, $"{ra.Channels.Count} vs {retargeted.Channels.Count}");
+
+        // Match meshes by name and vertex count (vertex order can change on import).
+        var meshMap = new int[target.Meshes.Count];
+        var used = new bool[reloaded.Meshes.Count];
+        Array.Fill(meshMap, -1);
+        for (int m = 0; m < target.Meshes.Count; m++)
+        {
+            for (int r = 0; r < reloaded.Meshes.Count; r++)
+            {
+                if (used[r] || reloaded.Meshes[r].Name != target.Meshes[m].Name) continue;
+                if (reloaded.Meshes[r].Vertices.Length != target.Meshes[m].Vertices.Length) continue;
+                meshMap[m] = r; used[r] = true; break;
+            }
+        }
+        int matched = meshMap.Count(x => x >= 0);
+        Check("fbx-mesh-names", matched == target.Meshes.Count, $"{matched}/{target.Meshes.Count} matched by name");
+
+        var reloadedAnimator = new SceneAnimator(reloaded);
+        var expRest = Capture(target, animator, -1, 0);
+        var actRest = Capture(reloaded, reloadedAnimator, -1, 0);
+        double restDiffMax = 0;
+        for (int m = 0; m < target.Meshes.Count; m++)
+        {
+            int r = meshMap[m];
+            if (r < 0) continue;
+            double md = SetDiff(expRest[m], actRest[r]);
+            restDiffMax = Math.Max(restDiffMax, md);
+            if (md > 0.001) Console.WriteLine($"  rest mesh '{target.Meshes[m].Name}' skinned={target.Meshes[m].IsSkinned} diff={md:0.####}");
+        }
+        Check("fbx-rest-pose", restDiffMax < 0.02, $"max rest vertex diff {restDiffMax:0.#####}");
+
+        double maxPoseDiff = 0;
+        foreach (double t in new[] { 0.0, 0.5, 2.0, 5.0 })
+        {
+            var expected = Capture(target, animator, animIdx, t);
+            var actual = Capture(reloaded, reloadedAnimator, 0, t);
+            double frameDiff = 0;
+            for (int m = 0; m < target.Meshes.Count; m++)
+            {
+                int r = meshMap[m];
+                if (r < 0) continue;
+                frameDiff = Math.Max(frameDiff, SetDiff(expected[m], actual[r]));
+            }
+            Console.WriteLine($"  t={t:0.###} max vertex diff={frameDiff:0.#####}");
+            maxPoseDiff = Math.Max(maxPoseDiff, frameDiff);
+        }
+        Check("fbx-pose-roundtrip", maxPoseDiff < Math.Max(0.02, target.Bounds.Radius * 0.01), $"max diff {maxPoseDiff:0.#####} radius {target.Bounds.Radius:0.###}");
+    }
+
+    // Fase B (10): FBX morph targets as BlendShape deformers and channels.
+    var morphScene = new ModelScene { FileName = "morph", FilePath = "morph" };
+    morphScene.Nodes.Add(new NodeData { Name = "Root" });
+    morphScene.Materials.Add(new MaterialData { Name = "Mat" });
+    var morphMesh = new MeshData { Name = "Face", NodeIndex = 0, MaterialIndex = 0 };
+    morphMesh.Vertices = new[]
+    {
+        new VertexData(new Vector3(0, 0, 0), Vector3.UnitZ, new Vector2(0, 0)),
+        new VertexData(new Vector3(1, 0, 0), Vector3.UnitZ, new Vector2(1, 0)),
+        new VertexData(new Vector3(0, 1, 0), Vector3.UnitZ, new Vector2(0, 1))
+    };
+    morphMesh.Indices = new uint[] { 0, 1, 2 };
+    morphMesh.WorldVertices = new VertexData[3];
+    MorphTargetData MakeShape(string shapeName, int vertex, Vector3 delta)
+    {
+        var shape = new MorphTargetData { Name = shapeName, Vertices = new VertexData[3] };
+        for (int i = 0; i < 3; i++)
+        {
+            var v = morphMesh.Vertices[i];
+            shape.Vertices[i] = new VertexData(v.Position + (i == vertex ? delta : Vector3.Zero), v.Normal, v.TexCoord);
+        }
+        return shape;
+    }
+    morphMesh.MorphTargets.Add(MakeShape("Smile", 0, new Vector3(0, 0.2f, 0)));
+    morphMesh.MorphTargets.Add(MakeShape("Frown", 1, new Vector3(0.3f, 0, 0)));
+    morphMesh.MorphWeights = new float[] { 0f, 0f };
+    morphScene.Meshes.Add(morphMesh);
+    string morphPath = Path.Combine(outDir, "morph.fbx");
+    FbxExporter.Export(morphScene, morphPath, Array.Empty<AnimationData>());
+    string morphText = File.ReadAllText(morphPath);
+    int shapeGeoms = System.Text.RegularExpressions.Regex.Matches(morphText, "\"Shape\" \\{").Count;
+    int shapeChannels = System.Text.RegularExpressions.Regex.Matches(morphText, "\"BlendShapeChannel\" \\{").Count;
+    Check("fbx-morph-shapes", shapeGeoms == 2 && shapeChannels == 2
+        && morphText.Contains("\"BlendShape\" {", StringComparison.Ordinal)
+        && morphText.Contains("Smile", StringComparison.Ordinal) && morphText.Contains("Frown", StringComparison.Ordinal),
+        $"shapes={shapeGeoms} channels={shapeChannels}");
+    var morphReload = ModelLoader.Load(morphPath);
+    Console.WriteLine($"morph FBX reloaded: meshes={morphReload.Meshes.Count} morphs={morphReload.Meshes.Sum(m => m.MorphTargets.Count)}");
+    var plainScene = new ModelScene { FileName = "plain", FilePath = "plain" };
+    plainScene.Nodes.Add(new NodeData { Name = "Root" });
+    plainScene.Materials.Add(new MaterialData { Name = "Mat" });
+    plainScene.Meshes.Add(new MeshData
+    {
+        Name = "Tri", NodeIndex = 0, MaterialIndex = 0,
+        Vertices = morphMesh.Vertices, Indices = morphMesh.Indices, WorldVertices = new VertexData[3]
+    });
+    string plainPath = Path.Combine(outDir, "plain.fbx");
+    FbxExporter.Export(plainScene, plainPath, Array.Empty<AnimationData>());
+    string plainText = File.ReadAllText(plainPath);
+    Check("fbx-no-blendshape-without-morphs", !plainText.Contains("BlendShape", StringComparison.Ordinal),
+        plainText.Contains("BlendShape", StringComparison.Ordinal) ? "found BlendShape" : "clean");
+
+    // Fase B (9): GLB export and reload round-trip.
+    string glbPath = Path.Combine(outDir, "retargeted.glb");
+    SceneExporter.Export(target, glbPath, ModelExportFormat.Glb, new[] { retargeted });
+    byte[] glbBytes = File.ReadAllBytes(glbPath);
+    bool glbHeader = glbBytes.Length > 20 && glbBytes[0] == (byte)'g' && glbBytes[1] == (byte)'l' && glbBytes[2] == (byte)'T' && glbBytes[3] == (byte)'F';
+    var glbScene = ModelLoader.Load(glbPath);
+    Console.WriteLine($"GLB exported {glbBytes.Length} bytes: nodes={glbScene.Nodes.Count} meshes={glbScene.Meshes.Count} anims={glbScene.Animations.Count} skinned={glbScene.Meshes.Count(m => m.IsSkinned)} bounds={glbScene.Bounds.Size}");
+    foreach (var w in glbScene.Warnings.Take(5)) Console.WriteLine("  glb warning: " + w);
+    Check("glb-meshes", glbHeader && glbScene.Meshes.Count == target.Meshes.Count, $"{glbScene.Meshes.Count} vs {target.Meshes.Count}");
+    Check("glb-skinned", glbScene.Meshes.Count(m => m.IsSkinned) == target.Meshes.Count(m => m.IsSkinned), $"{glbScene.Meshes.Count(m => m.IsSkinned)} vs {target.Meshes.Count(m => m.IsSkinned)}");
+    Check("glb-animations", glbScene.Animations.Count == 1, $"{glbScene.Animations.Count}");
+    // Node 0 is the loader's synthetic root named after the file, so compare the real scene nodes (1..).
+    var glbNames = new HashSet<string>(glbScene.Nodes.Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
+    int expectedSceneNodes = target.Nodes.Count - 1;
+    int namesFound = target.Nodes.Skip(1).Count(n => glbNames.Contains(n.Name));
+    var missingGlbNames = target.Nodes.Skip(1).Select(n => n.Name).Where(n => !glbNames.Contains(n)).ToArray();
+    Check("glb-nodes", namesFound == expectedSceneNodes, $"{namesFound}/{expectedSceneNodes} node names"
+        + (missingGlbNames.Length > 0 ? " missing: " + string.Join("|", missingGlbNames.Take(5)) : ""));
+    if (glbScene.Animations.Count == 1)
+    {
+        var ga = glbScene.Animations[0];
+        Check("glb-duration", Math.Abs(ga.Duration - retargeted.Duration) < 0.05, $"{ga.Duration:0.###} vs {retargeted.Duration:0.###}");
+        Check("glb-channels", ga.Channels.Count == retargeted.Channels.Count, $"{ga.Channels.Count} vs {retargeted.Channels.Count}");
+    }
+    var glbMeshMap = new int[target.Meshes.Count];
+    Array.Fill(glbMeshMap, -1);
+    for (int m = 0; m < target.Meshes.Count; m++)
+    {
+        for (int r = 0; r < glbScene.Meshes.Count; r++)
+        {
+            if (glbMeshMap.Contains(r)) continue;
+            if (glbScene.Meshes[r].Name == target.Meshes[m].Name && glbScene.Meshes[r].Vertices.Length == target.Meshes[m].Vertices.Length)
+            {
+                glbMeshMap[m] = r;
+                break;
+            }
+        }
+    }
+    int glbMatched = glbMeshMap.Count(x => x >= 0);
+    Check("glb-mesh-names", glbMatched == target.Meshes.Count, $"{glbMatched}/{target.Meshes.Count} matched");
+    var glbAnimator = new SceneAnimator(glbScene);
+    var expGlbRest = Capture(target, animator, -1, 0);
+    var actGlbRest = Capture(glbScene, glbAnimator, -1, 0);
+    double glbRestDiff = 0;
+    for (int m = 0; m < target.Meshes.Count; m++)
+    {
+        int r = glbMeshMap[m];
+        if (r < 0) continue;
+        glbRestDiff = Math.Max(glbRestDiff, SetDiff(expGlbRest[m], actGlbRest[r]));
+    }
+    Check("glb-rest-pose", glbRestDiff < 0.02, $"max rest vertex diff {glbRestDiff:0.#####}");
+    double glbPoseDiff = 0;
+    foreach (double t in new[] { 0.0, 0.5, 2.0 })
+    {
+        var expected = Capture(target, animator, animIdx, t);
+        var actual = Capture(glbScene, glbAnimator, 0, t);
+        for (int m = 0; m < target.Meshes.Count; m++)
+        {
+            int r = glbMeshMap[m];
+            if (r < 0) continue;
+            glbPoseDiff = Math.Max(glbPoseDiff, SetDiff(expected[m], actual[r]));
+        }
+    }
+    Check("glb-pose-roundtrip", glbPoseDiff < Math.Max(0.02, target.Bounds.Radius * 0.01), $"max diff {glbPoseDiff:0.#####}");
+
+    // Fase B (9): VRM 1.0 extension with the mapped humanoid bones.
+    string vrmPath = Path.Combine(outDir, "retargeted.vrm");
+    SceneExporter.Export(target, vrmPath, ModelExportFormat.Vrm, new[] { retargeted }, targetMap);
+    var vrmScene = ModelLoader.Load(vrmPath);
+    int expectedHumanoid = targetMap.Count(kv => kv.Value >= 0 && kv.Value < target.Nodes.Count);
+    Check("vrm-extension", vrmScene.Vrm != null && vrmScene.Vrm!.SpecVersion == "1.0" && vrmScene.Vrm.HumanoidBones == expectedHumanoid,
+        vrmScene.Vrm == null ? "no VRM metadata" : $"spec={vrmScene.Vrm.SpecVersion} bones={vrmScene.Vrm.HumanoidBones}/{expectedHumanoid}");
+    bool vrmRejected = false;
+    try
+    {
+        SceneExporter.Export(target, Path.Combine(outDir, "bad.vrm"), ModelExportFormat.Vrm, new[] { retargeted }, new Dictionary<HumanBoneId, int>());
+    }
+    catch (InvalidOperationException)
+    {
+        vrmRejected = true;
+    }
+    Check("vrm-needs-humanoid", vrmRejected, vrmRejected ? "rejected empty humanoid" : "accepted empty humanoid");
+
+    // Fase B (12): batch export, one file per animation with unique names.
+    string batchDir = Path.Combine(outDir, "batch");
+    var batchAnims = new List<AnimationData>();
+    foreach (string nm in new[] { "Dance A", "Dance B", "Dance A" })
+    {
+        var copy = AnimationRetargeter.Resample(retargeted, 0, 30, 30);
+        if (copy == null) continue;
+        copy.Name = nm;
+        batchAnims.Add(copy);
+    }
+    var batchPaths = SceneExporter.ExportBatch(target, batchDir, "RobotExpressive.glb", batchAnims, ModelExportFormat.Glb);
+    var batchNames = batchPaths.Select(Path.GetFileName).ToArray();
+    bool batchOk = batchPaths.Count == 3 && batchPaths.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3
+        && batchPaths.All(File.Exists)
+        && batchNames[0] == "RobotExpressive_Dance A.glb" && batchNames[1] == "RobotExpressive_Dance B.glb" && batchNames[2] == "RobotExpressive_Dance A (2).glb";
+    Check("batch-export", batchOk, string.Join(", ", batchNames));
+    string nameOnly = SceneExporter.BatchFileName("RobotExpressive.glb", "Dance/One:Two", ModelExportFormat.Fbx);
+    Check("batch-name-sanitize", nameOnly == "RobotExpressive_Dance_One_Two.fbx", nameOnly);
+
+    // Fase D (17): bone suggestions by approximate name matching (edit distance against the rig aliases).
+    var handNames = new[] { "Spine", "mixamorig:RightHand", "Head", "mixamorig:LeftHand", "LeftFoot" };
+    var handOrder = BoneNameSuggestion.OrderBySuggestion(HumanBoneId.LeftHand, handNames, n => n);
+    int headSpineDistance = BoneNameSuggestion.NameDistance(HumanBoneId.Head, "Spine");
+    bool handsFirst = (handOrder[0] == "mixamorig:LeftHand" && handOrder[1] == "mixamorig:RightHand")
+        || (handOrder[0] == "mixamorig:RightHand" && handOrder[1] == "mixamorig:LeftHand");
+    bool suggestionOk = handOrder.Count == handNames.Length && handsFirst
+        && BoneNameSuggestion.NameDistance(HumanBoneId.LeftHand, "mixamorig:LeftHand") == 0
+        && BoneNameSuggestion.NameDistance(HumanBoneId.LeftHand, "DEF-hand.L") == 0
+        && BoneNameSuggestion.NameDistance(HumanBoneId.Hips, "pelvis") == 0
+        && headSpineDistance == int.MaxValue;
+    Check("bone-suggestion-order", suggestionOk, string.Join(",", handOrder) + $" head/spine={headSpineDistance}");
+    var completeNames = new[] { "BoneA", "BoneB", "BoneC" };
+    var completeOrder = BoneNameSuggestion.OrderBySuggestion(HumanBoneId.Hips, completeNames, n => n);
+    Check("bone-suggestion-neutral", completeOrder.SequenceEqual(completeNames), string.Join(",", completeOrder));
+
+    // Customizable shortcuts: defaults, JSON overrides, invalid entries, conflicts and the configuration file.
+    var shortcutDefaults = YoinkShortcuts.Default();
+    bool shortcutDefaultsOk = shortcutDefaults.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Z"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.SaveProfile) == "Ctrl+S"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.Duplicate) == "Ctrl+D"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.Rename) == "F2"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.MoveUp) == "Alt+Up"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.MoveDown) == "Alt+Down"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.Remove) == "Delete"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.Help) == "F1"
+        && shortcutDefaults.TextFor(YoinkShortcutAction.Close) == "Escape";
+    Check("shortcuts-defaults", shortcutDefaultsOk,
+        string.Join(",", Enum.GetValues<YoinkShortcutAction>().Select(a => $"{a}={shortcutDefaults.TextFor(a)}")));
+    var shortcutCustom = YoinkShortcuts.FromJson("{\"Version\":1,\"Shortcuts\":{\"undo\":\"control+shift+z\",\"Duplicate\":\"\",\"remove\":\"Del\",\"Rename\":\"F3\",\"Help\":\"1\"}}", out var shortcutCustomWarnings);
+    bool shortcutCustomOk = shortcutCustom.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Shift+Z"
+        && shortcutCustom.TextFor(YoinkShortcutAction.Duplicate) == ""
+        && shortcutCustom.TextFor(YoinkShortcutAction.Remove) == "Delete"
+        && shortcutCustom.TextFor(YoinkShortcutAction.Rename) == "F3"
+        && shortcutCustom.TextFor(YoinkShortcutAction.MoveUp) == "Alt+Up"
+        && shortcutCustom.TextFor(YoinkShortcutAction.Help) == "D1"
+        && shortcutCustomWarnings.Count == 0;
+    Check("shortcuts-json", shortcutCustomOk,
+        $"{shortcutCustom.TextFor(YoinkShortcutAction.Undo)}|{shortcutCustom.TextFor(YoinkShortcutAction.Duplicate)}|{shortcutCustom.TextFor(YoinkShortcutAction.Remove)}|{shortcutCustom.TextFor(YoinkShortcutAction.Help)} warnings={shortcutCustomWarnings.Count}");
+    var shortcutReloaded = YoinkShortcuts.FromJson(shortcutCustom.ToJson(), out var shortcutReloadWarnings);
+    Check("shortcuts-roundtrip", shortcutReloadWarnings.Count == 0
+        && shortcutReloaded.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Shift+Z"
+        && shortcutReloaded.TextFor(YoinkShortcutAction.Duplicate) == ""
+        && shortcutReloaded.TextFor(YoinkShortcutAction.Rename) == "F3"
+        && shortcutReloaded.TextFor(YoinkShortcutAction.Remove) == "Delete",
+        shortcutReloadWarnings.Count == 0 ? "roundtrip ok" : string.Join("; ", shortcutReloadWarnings));
+    var shortcutInvalid = YoinkShortcuts.FromJson("{\"Shortcuts\":{\"Undo\":\"Ctrl+Banana\",\"Unknown\":\"Ctrl+K\"}}", out var shortcutInvalidWarnings);
+    Check("shortcuts-invalid", shortcutInvalid.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Z" && shortcutInvalidWarnings.Count == 2,
+        $"undo={shortcutInvalid.TextFor(YoinkShortcutAction.Undo)} warnings={shortcutInvalidWarnings.Count}");
+    var shortcutConflict = YoinkShortcuts.FromJson("{\"Shortcuts\":{\"MoveUp\":\"F2\"}}", out var shortcutConflictWarnings);
+    Check("shortcuts-conflict", shortcutConflict.TextFor(YoinkShortcutAction.MoveUp) == "F2"
+        && shortcutConflict.TextFor(YoinkShortcutAction.Rename) == ""
+        && shortcutConflict.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Z" && shortcutConflictWarnings.Count == 1,
+        $"moveUp={shortcutConflict.TextFor(YoinkShortcutAction.MoveUp)} rename='{shortcutConflict.TextFor(YoinkShortcutAction.Rename)}' warnings={shortcutConflictWarnings.Count}");
+    var shortcutDuplicateKey = YoinkShortcuts.FromJson("{\"Shortcuts\":{\"Duplicate\":\"Ctrl+K\",\"Remove\":\"Ctrl+K\"}}", out var shortcutDuplicateWarnings);
+    Check("shortcuts-duplicate-key", shortcutDuplicateKey.TextFor(YoinkShortcutAction.Duplicate) == "Ctrl+K"
+        && shortcutDuplicateKey.TextFor(YoinkShortcutAction.Remove) == "Delete" && shortcutDuplicateWarnings.Count == 1,
+        $"duplicate={shortcutDuplicateKey.TextFor(YoinkShortcutAction.Duplicate)} remove={shortcutDuplicateKey.TextFor(YoinkShortcutAction.Remove)} warnings={shortcutDuplicateWarnings.Count}");
+    string shortcutsPath = Path.Combine(Path.GetTempPath(), "chowme-retarget-test", "shortcuts", "yoink-shortcuts.json");
+    if (File.Exists(shortcutsPath)) File.Delete(shortcutsPath);
+    var shortcutCreated = YoinkShortcuts.LoadOrCreate(shortcutsPath, out _);
+    bool shortcutFileCreated = File.Exists(shortcutsPath) && shortcutCreated.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Z";
+    File.WriteAllText(shortcutsPath, "{\"Shortcuts\":{\"Help\":\"Ctrl+F1\"}}");
+    var shortcutLoaded = YoinkShortcuts.LoadOrCreate(shortcutsPath, out var shortcutFileWarnings);
+    Check("shortcuts-file", shortcutFileCreated && shortcutFileWarnings.Count == 0
+        && shortcutLoaded.TextFor(YoinkShortcutAction.Help) == "Ctrl+F1"
+        && shortcutLoaded.TextFor(YoinkShortcutAction.Undo) == "Ctrl+Z",
+        $"created={shortcutFileCreated} help={shortcutLoaded.TextFor(YoinkShortcutAction.Help)} undo={shortcutLoaded.TextFor(YoinkShortcutAction.Undo)}");
+
+    Console.WriteLine(retargetFailures == 0 ? "retarget-test: all passed" : $"retarget-test: {retargetFailures} failed");
+    return retargetFailures == 0 ? 0 : 1;
 }
 
 int failures = 0, passed = 0;

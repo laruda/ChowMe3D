@@ -169,6 +169,8 @@ public sealed class ViewportHost : HwndHost
     private int _lastClickX, _lastClickY;
     private bool _cursorSet;
     private bool _hasFocus;
+    private ViewportHost? _timeMaster;
+    private int _highlightNode = -1;
     private float _pendingLookX, _pendingLookY;
     private float _flySmoothF, _flySmoothR, _flySmoothU;
     private IntPtr _cursorArrow, _cursorCross, _cursorSizeAll;
@@ -199,6 +201,26 @@ public sealed class ViewportHost : HwndHost
     {
         get => _renderer?.Camera.FieldOfViewDeg ?? 36f;
         set { if (_renderer != null) { _renderer.Camera.FieldOfViewDeg = Math.Clamp(value, 14f, 80f); _renderer.MarkDirty(); } }
+    }
+
+    /// <summary>Makes this viewport follow another viewport's animation time (synchronized playback). Pass null to play independently.</summary>
+    public void SetTimeMaster(ViewportHost? master)
+    {
+        _timeMaster = ReferenceEquals(master, this) ? null : master;
+        if (_renderer != null) _renderer.TimeMaster = _timeMaster?._renderer;
+    }
+
+    /// <summary>Copies only the camera orientation (yaw, pitch, projection) so two models of different size stay framed separately.</summary>
+    public void SyncCameraOrientationFrom(ViewportHost source)
+    {
+        if (source._renderer == null || _renderer == null) return;
+        var s = source._renderer.Camera;
+        var d = _renderer.Camera;
+        d.Yaw = s.Yaw;
+        d.Pitch = s.Pitch;
+        d.FieldOfViewDeg = s.FieldOfViewDeg;
+        d.Orthographic = s.Orthographic;
+        _renderer.MarkDirty();
     }
 
     /// <summary>Copies the full camera state (angles, target, distance, zoom, projection) from another viewport.</summary>
@@ -301,6 +323,8 @@ public sealed class ViewportHost : HwndHost
         try
         {
             _renderer = new Renderer(_hwnd, 16, 16, _settings, _backend);
+            _renderer.TimeMaster = _timeMaster?._renderer;
+            _renderer.SetHighlightNode(_highlightNode);
             _renderer.PlaybackStopped += () => PlaybackStopped?.Invoke(this);
             _renderer.MeasurementChanged += () => MeasurementChanged?.Invoke(this);
             _renderer.SettingsChangedFromRenderer += () => LightSettingsDragged?.Invoke(this);
@@ -1023,12 +1047,21 @@ public sealed class ViewportHost : HwndHost
         LogInput("window activated");
     }
 
+    /// <summary>Highlights one node (bone) in the viewport. Pass -1 to clear it.</summary>
+    public void SetHighlightNode(int nodeIndex)
+    {
+        _highlightNode = nodeIndex < 0 ? -1 : nodeIndex;
+        _renderer?.SetHighlightNode(_highlightNode);
+    }
+
     public void SelectAnimation(int index)
     {
         _pendingAnimation = index;
         _hasPendingAnimation = true;
         _renderer?.SelectAnimation(index);
     }
+    /// <summary>Rebuilds the animation evaluator after the scene animation list changed.</summary>
+    public void RefreshAnimations(int selectIndex = -1, bool play = false) => _renderer?.RefreshAnimations(selectIndex, play);
     public void SetAnimationTime(double seconds) => _renderer?.SetAnimationTime(seconds);
     public void SetMorphWeight(int meshIndex, int targetIndex, float weight) => _renderer?.SetMorphWeight(meshIndex, targetIndex, weight);
     public void RefreshMorphs() => _renderer?.RefreshAllMorphs();

@@ -210,10 +210,10 @@ public static class PmxLoader
                     ushort flags = r.U16();
                     if ((flags & 0x0001) != 0) r.Skip(boneIndexSize);
                     else r.Skip(12);
-                    if ((flags & (0x0080 | 0x0100)) != 0) r.Skip(boneIndexSize + 4);
-                    if ((flags & 0x0200) != 0) r.Skip(12);
-                    if ((flags & 0x0400) != 0) r.Skip(24);
-                    if ((flags & 0x2000) != 0) r.Skip(4);
+                    if ((flags & 0x0300) != 0) r.Skip(boneIndexSize + 4); // append rotation / translation: parent index + weight
+                    if ((flags & 0x0400) != 0) r.Skip(12);                 // fixed axis
+                    if ((flags & 0x0800) != 0) r.Skip(24);                 // local axis (X and Z)
+                    if ((flags & 0x2000) != 0) r.Skip(4);                  // external parent deform
                     if ((flags & 0x0020) != 0)
                     {
                         r.Skip(boneIndexSize); // IK target

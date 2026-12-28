@@ -34,6 +34,8 @@
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\logo.png" />
+    <Resource Include="Assets\Fonts\NotoSansJP-Regular.otf" />
+    <Resource Include="Assets\Fonts\NotoSansJP-Bold.otf" />
     <Content Include="..\..\tools\chowme-usd.exe" Link="tools\chowme-usd.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

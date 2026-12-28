@@ -7,7 +7,7 @@
 <p align="center"><strong>Tus modelos 3D, al instante.</strong><br>
 Un visor de modelos 3D nativo, rápido y offline para Windows y Linux — hecho para personajes anime, recursos de juegos y archivos 3D del día a día.</p>
 
-<p align="center"><a href="README.md">English</a> · <strong>Español</strong></p>
+<p align="center"><a href="README.md">English</a> · <strong>Español</strong> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
   <a href="https://x.com/CruelBoxDevs">Seguir en X</a> · Hecho por <strong>Richard A. Nuñez V.</strong>
@@ -109,7 +109,7 @@ Muchas herramientas no garantizaban cómo se verían mis modelos, escondían tod
 - **13 temas de color**: Default, Light, Darkness, Ocean, Sakura, Forest, Sunset, Nord, Dracula, Matrix, Mocha, Lavender y Cyberpunk.
 - **Imagen de fondo personalizada** de la interfaz detrás de los paneles y la barra de herramientas.
 - **Atajos de teclado reasignables**, agrupados por categoría en un solo lugar.
-- **Interfaz en inglés y español**, intercambiable al instante desde la barra de título.
+- **Interfaz en inglés, español y japonés**, intercambiable al instante desde la barra de título.
 - **Secciones del inspector plegables** para mantener en pantalla solo los controles que necesitas.
 
 ## Tecnologías de renderizado
@@ -146,7 +146,7 @@ En Windows, elige **Settings → Graphics backend → Current (Direct3D 11)** o 
 
 La build de Linux es una preview activa y todavía necesita trabajo para igualar a Windows. Áreas conocidas que aún se corrigen o portan:
 
-- La interfaz de Linux está en español e inglés. Usa el botón ES / EN de la barra de título para cambiar; la app se reinicia y reabre el modelo actual. Algunos textos de diálogos y casos límite todavía pueden estar alineados con la versión de Windows.
+- La interfaz de Linux está en español, inglés y japonés. Usa el botón ES / EN / JA de la barra de título para cambiar; la app se reinicia y reabre el modelo actual. Algunos textos de diálogos y casos límite todavía pueden estar alineados con la versión de Windows.
 - El paquete de Linux debe reconstruirse después de cambios en el código. Usa los comandos de [Compilar el proyecto](#compilar-el-proyecto).
 - La release de Linux incluye un paquete `.deb` construido con `installer/linux/build-deb.sh` y un `installer/linux/install.sh` por usuario. AppImage todavía no está disponible.
 - Algunos comportamientos de renderizado y shaders pueden diferir de Windows, especialmente en WSLg / Mesa Dozen (Vulkan sobre Direct3D 12).
@@ -234,8 +234,8 @@ dotnet run --project tests/Chowme.Tests -c Release -- --golden
 
 ## Idiomas
 
-- **Interfaz:** inglés y español (cambia con ES / EN en la barra de título). Cada etiqueta, diálogo, pestaña de ajustes y descripción de atajo está localizada.
-- **README:** inglés y español (`README.md`, `README.es.md`).
+- **Interfaz:** inglés, español y japonés (cambia con ES / EN / JA en la barra de título). Cada etiqueta, diálogo, pestaña de ajustes y descripción de atajo está localizada.
+- **README:** inglés, español y japonés (`README.md`, `README.es.md`, `README.ja.md`).
 
 ## Posicionamiento frente a la competencia
 

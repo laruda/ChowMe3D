@@ -51,11 +51,11 @@ public static class FileFormats
         };
     }
 
-    /// <summary>Builds an OpenFileDialog filter string, localized in the given language.</summary>
-    public static string BuildDialogFilter(bool spanish)
+    /// <summary>Builds an OpenFileDialog filter string in the current UI language.</summary>
+    public static string BuildDialogFilter()
     {
-        string all = spanish ? "Todos los modelos 3D compatibles" : "All supported 3D models";
-        string allFiles = spanish ? "Todos los archivos" : "All files";
+        string all = Loc.T("dlg.filter.all");
+        string allFiles = Loc.T("dlg.filter.allFiles");
         return $"{all}|{string.Join(";", Extensions.Select(e => "*" + e))}|" +
                $"FBX (*.fbx)|*.fbx|glTF / GLB / VRM (*.glb;*.gltf;*.vrm)|*.glb;*.gltf;*.vrm|PMX (*.pmx)|*.pmx|OBJ (*.obj)|*.obj|STL (*.stl)|*.stl|" +
                $"PLY (*.ply)|*.ply|Collada (*.dae)|*.dae|3DS (*.3ds)|*.3ds|3MF (*.3mf)|*.3mf|" +

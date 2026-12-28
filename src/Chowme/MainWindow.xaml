@@ -4,7 +4,7 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Chowme 3D" Width="1320" Height="860" MinWidth="1240" MinHeight="680"
         Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}"
-        FontFamily="Segoe UI" FontSize="13" WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI, pack://application:,,,/Assets/Fonts/#Noto Sans JP" FontSize="13" WindowStartupLocation="CenterScreen"
         WindowStyle="None" ResizeMode="CanResize" AllowDrop="True"
         Icon="pack://application:,,,/Assets/app.ico"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
@@ -56,6 +56,7 @@
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="LangEs" Content="ES" GroupName="lang" Style="{StaticResource LangPill}" Click="OnLangEsClick"/>
                             <RadioButton x:Name="LangEn" Content="EN" GroupName="lang" Style="{StaticResource LangPill}" Click="OnLangEnClick" Margin="2,0,0,0"/>
+                            <RadioButton x:Name="LangJa" Content="JA" GroupName="lang" Style="{StaticResource LangPill}" Click="OnLangJaClick" Margin="2,0,0,0"/>
                         </StackPanel>
                     </Border>
                     <Button x:Name="MinButton" Style="{StaticResource TitleBarButton}" Click="OnMinimizeClick">
@@ -113,6 +114,12 @@
                             <StackPanel>
                                 <TextBlock x:Name="CompareButtonText" FontSize="12.5" HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="CompareSubText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="YoinkButton" Style="{StaticResource SecondaryButton}" Margin="0,8,0,0" Click="OnYoinkClick" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <TextBlock x:Name="YoinkButtonText" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="YoinkSubText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" HorizontalAlignment="Center" Margin="0,1,0,0"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>

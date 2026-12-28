@@ -5,7 +5,7 @@
         xmlns:controls="using:Chowme.Linux.Controls"
         x:Class="Chowme.Linux.MainWindow"
         Title="Chowme 3D" Width="1380" Height="860" MinWidth="1120" MinHeight="620"
-        Background="#0C0E18" Foreground="#E8EAF6" FontFamily="Inter, Segoe UI, sans-serif"
+        Background="#0C0E18" Foreground="#E8EAF6" FontFamily="Inter, avares://Chowme/Assets/Fonts#Noto Sans JP, Segoe UI, sans-serif"
         DragDrop.AllowDrop="True">
     <Window.Styles>
         <Style Selector="Button">

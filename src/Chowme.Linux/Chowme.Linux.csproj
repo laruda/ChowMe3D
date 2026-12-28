@@ -25,10 +25,13 @@
   <ItemGroup>
     <ProjectReference Include="..\Chowme.Rendering\Chowme.Rendering.csproj" />
     <Compile Include="..\Chowme\Services\Loc.cs" Link="Services\Loc.cs" />
+    <Compile Include="..\Chowme\Services\LocJa.cs" Link="Services\LocJa.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <AvaloniaResource Include="..\Chowme\Assets\logo.png" Link="Assets\logo.png" />
+    <AvaloniaResource Include="..\Chowme\Assets\Fonts\NotoSansJP-Regular.otf" Link="Assets\Fonts\NotoSansJP-Regular.otf" />
+    <AvaloniaResource Include="..\Chowme\Assets\Fonts\NotoSansJP-Bold.otf" Link="Assets\Fonts\NotoSansJP-Bold.otf" />
     <Content Include="chowme-3d.desktop">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

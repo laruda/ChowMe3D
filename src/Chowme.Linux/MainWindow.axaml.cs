@@ -86,7 +86,7 @@ public partial class MainWindow : Window
         public bool ShowPerfOverlay { get; set; }
         public bool SyncCamera { get; set; } = true;
         public bool SyncAnim { get; set; } = true;
-        public string Language { get; set; } = "es";
+        public string Language { get; set; } = "";
     }
 
     private sealed class UnixOnionProfile
@@ -468,7 +468,8 @@ public partial class MainWindow : Window
         // Onion skin always starts off so ghosts do not appear unexpectedly; the user turns it on when needed.
         _settings.OnionEnabled = false;
         _settings.CustomTessellation = Math.Clamp(_settings.CustomTessellation, 1, 6);
-        _settings.Language = string.Equals(_settings.Language, Loc.English, StringComparison.OrdinalIgnoreCase) ? Loc.English : Loc.Spanish;
+        _settings.Language = Loc.Normalize(_settings.Language);
+        if (_settings.Language.Length == 0) _settings.Language = Loc.DetectFromSystem();
         _settings.CollapsedMaterials ??= new Dictionary<string, List<string>>();
         _settings.SceneLook ??= new Dictionary<string, JsonElement>();
         _settings.FlyLookSensitivity = Math.Clamp(_settings.FlyLookSensitivity, 0.1, 2.0);

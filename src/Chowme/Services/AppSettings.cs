@@ -65,11 +65,29 @@ public sealed class AppSettings
     public double OnionReferenceTime { get; set; }
     public bool OnionSilhouette { get; set; }
     public string OnionReferenceColor { get; set; } = "#8CF28C";
+    public string YoinkExportFormat { get; set; } = "fbx";
+    public string YoinkExportFps { get; set; } = "30";
+    public string YoinkExportMode { get; set; } = "all";
+    public bool YoinkExportBatch { get; set; }
+    public bool YoinkExportNoPrompt { get; set; }
+    public string YoinkExportDirectory { get; set; } = "";
     public Dictionary<string, string> Shortcuts { get; set; } = new();
     public Dictionary<string, string> LinuxShortcuts { get; set; } = new();
 
-    private static string SettingsDirectory =>
+    /// <summary>User data folder (%APPDATA%\Chowme), next to the settings file.</summary>
+    public static string DataDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Chowme");
+
+    /// <summary>Default folder for Yoink mapping profiles, next to the settings file.</summary>
+    public static string YoinkProfilesDirectory => Path.Combine(DataDirectory, "yoink-profiles");
+
+    /// <summary>Index of recently used Yoink profiles and their rig/model names.</summary>
+    public static string YoinkProfileIndexPath => Path.Combine(DataDirectory, "yoink-profiles.index.json");
+
+    /// <summary>JSON file with the Yoink keyboard shortcuts; created with the defaults when missing.</summary>
+    public static string YoinkShortcutsPath => Path.Combine(DataDirectory, "yoink-shortcuts.json");
+
+    private static string SettingsDirectory => DataDirectory;
 
     private static string SettingsPath => Path.Combine(SettingsDirectory, "settings.json");
 
@@ -143,6 +161,10 @@ public sealed class AppSettings
                     loaded.Theme = ThemeManager.Normalize(loaded.Theme);
                     loaded.BackgroundImagePath ??= "";
                     loaded.Shortcuts ??= new();
+                    if (loaded.YoinkExportFormat != "glb" && loaded.YoinkExportFormat != "vrm") loaded.YoinkExportFormat = "fbx";
+                    if (loaded.YoinkExportFps != "60") loaded.YoinkExportFps = "30";
+                    if (loaded.YoinkExportMode != "added" && loaded.YoinkExportMode != "selected") loaded.YoinkExportMode = "all";
+                    loaded.YoinkExportDirectory ??= "";
                     if (loaded.MeasureUnit != "cm" && loaded.MeasureUnit != "ft") loaded.MeasureUnit = "cm";
                     return loaded;
                 }
