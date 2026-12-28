@@ -12,6 +12,20 @@ public sealed class AppSettings
     public double WindowWidth { get; set; } = 1320;
     public double WindowHeight { get; set; } = 860;
     public bool WindowMaximized { get; set; }
+    public double YoinkWindowLeft { get; set; } = -1;
+    public double YoinkWindowTop { get; set; } = -1;
+    public double YoinkWindowWidth { get; set; } = 1480;
+    public double YoinkWindowHeight { get; set; } = 920;
+    public bool YoinkWindowMaximized { get; set; }
+    public double YoinkLeftPaneWidth { get; set; } = 470;
+    public double AnimationEditorWindowLeft { get; set; } = -1;
+    public double AnimationEditorWindowTop { get; set; } = -1;
+    public double AnimationEditorWindowWidth { get; set; } = 1340;
+    public double AnimationEditorWindowHeight { get; set; } = 740;
+    public bool AnimationEditorWindowMaximized { get; set; }
+    public double AnimationEditorPreviewWidth { get; set; } = 340;
+    public double AnimationEditorCurveHeight { get; set; } = 230;
+    public double AnimationEditorAssistantHeight { get; set; } = 300;
     public string LightPreset { get; set; } = "studio";
     public string EnginePreset { get; set; } = "none";
     public string EnvironmentPath { get; set; } = "";
@@ -42,6 +56,8 @@ public sealed class AppSettings
     public double WireOpacity { get; set; } = 0.9;
     public bool DoubleSided { get; set; } = true;
     public int AnimationFpsCap { get; set; } = 60;
+    public bool TangentSnapEnabled { get; set; } = true;
+    public double TangentSnapStep { get; set; } = 1.0;
     public bool OnionSkinEnabled { get; set; }
     public string OnionSkinPastColor { get; set; } = "#FF525C";
     public string OnionSkinFutureColor { get; set; } = "#52A6FF";
@@ -85,6 +101,7 @@ public sealed class AppSettings
     public bool ExportColliders { get; set; }
     public bool ExportSeparateRootMotion { get; set; }
     public bool ExportRealTangents { get; set; }
+    public bool ExportUnityEventsScript { get; set; }
     public bool TransparentScreenshot { get; set; }
     public Dictionary<string, string> Shortcuts { get; set; } = new();
     public Dictionary<string, string> LinuxShortcuts { get; set; } = new();
@@ -155,7 +172,20 @@ public sealed class AppSettings
                         !int.TryParse(loaded.WireColor.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out _))
                         loaded.WireColor = "#FFFFFF";
                     loaded.WireOpacity = double.IsFinite(loaded.WireOpacity) ? Math.Clamp(loaded.WireOpacity, 0.0, 1.0) : 0.9;
+                    loaded.YoinkWindowLeft = double.IsFinite(loaded.YoinkWindowLeft) ? loaded.YoinkWindowLeft : -1;
+                    loaded.YoinkWindowTop = double.IsFinite(loaded.YoinkWindowTop) ? loaded.YoinkWindowTop : -1;
+                    loaded.YoinkWindowWidth = double.IsFinite(loaded.YoinkWindowWidth) && loaded.YoinkWindowWidth > 0 ? Math.Clamp(loaded.YoinkWindowWidth, 200, 20000) : 1480;
+                    loaded.YoinkWindowHeight = double.IsFinite(loaded.YoinkWindowHeight) && loaded.YoinkWindowHeight > 0 ? Math.Clamp(loaded.YoinkWindowHeight, 200, 20000) : 920;
+                    loaded.YoinkLeftPaneWidth = double.IsFinite(loaded.YoinkLeftPaneWidth) && loaded.YoinkLeftPaneWidth > 0 ? Math.Clamp(loaded.YoinkLeftPaneWidth, 100, 20000) : 470;
+                    loaded.AnimationEditorWindowLeft = double.IsFinite(loaded.AnimationEditorWindowLeft) ? loaded.AnimationEditorWindowLeft : -1;
+                    loaded.AnimationEditorWindowTop = double.IsFinite(loaded.AnimationEditorWindowTop) ? loaded.AnimationEditorWindowTop : -1;
+                    loaded.AnimationEditorWindowWidth = double.IsFinite(loaded.AnimationEditorWindowWidth) && loaded.AnimationEditorWindowWidth > 0 ? Math.Clamp(loaded.AnimationEditorWindowWidth, 200, 20000) : 1340;
+                    loaded.AnimationEditorWindowHeight = double.IsFinite(loaded.AnimationEditorWindowHeight) && loaded.AnimationEditorWindowHeight > 0 ? Math.Clamp(loaded.AnimationEditorWindowHeight, 200, 20000) : 740;
+                    loaded.AnimationEditorPreviewWidth = double.IsFinite(loaded.AnimationEditorPreviewWidth) && loaded.AnimationEditorPreviewWidth > 0 ? Math.Clamp(loaded.AnimationEditorPreviewWidth, 100, 20000) : 340;
+                    loaded.AnimationEditorCurveHeight = double.IsFinite(loaded.AnimationEditorCurveHeight) && loaded.AnimationEditorCurveHeight > 0 ? Math.Clamp(loaded.AnimationEditorCurveHeight, 100, 20000) : 230;
+                    loaded.AnimationEditorAssistantHeight = double.IsFinite(loaded.AnimationEditorAssistantHeight) && loaded.AnimationEditorAssistantHeight > 0 ? Math.Clamp(loaded.AnimationEditorAssistantHeight, 100, 20000) : 300;
                     loaded.AnimationFpsCap = Math.Clamp(loaded.AnimationFpsCap <= 0 ? 60 : loaded.AnimationFpsCap, 1, 240);
+                    loaded.TangentSnapStep = double.IsFinite(loaded.TangentSnapStep) && loaded.TangentSnapStep > 0 ? Math.Clamp(loaded.TangentSnapStep, 0.001, 100000.0) : 1.0;
                     loaded.OnionSkinPastColor ??= "#FF525C";
                     if (loaded.OnionSkinPastColor.Length != 7 || loaded.OnionSkinPastColor[0] != '#' ||
                         !int.TryParse(loaded.OnionSkinPastColor.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out _))

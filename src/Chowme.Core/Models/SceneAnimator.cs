@@ -15,6 +15,11 @@ public sealed class SceneAnimator
     private readonly Matrix4x4[] _skinMatrices;
     private readonly Dictionary<int, AnimationChannelData>?[] _channelMaps;
     private readonly float[]?[] _baseMorphWeights;
+    private readonly Vector3[] _samplePos;
+    private readonly Quaternion[] _sampleRot;
+    private readonly Vector3[] _sampleScale;
+    private readonly Dictionary<(int Mesh, int Target), float> _sampleMorphs = new();
+    private static readonly int[] NoMask = Array.Empty<int>();
 
     public int AnimationIndex { get; private set; } = -1;
     public double Time { get; private set; }
@@ -31,6 +36,17 @@ public sealed class SceneAnimator
         return float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z);
     }
 
+    /// <summary>World rotation of a node in the pose that was applied last.</summary>
+    public bool TryGetNodeWorldRotation(int nodeIndex, out Quaternion rotation)
+    {
+        rotation = Quaternion.Identity;
+        if (nodeIndex < 0 || nodeIndex >= _globals.Length) return false;
+        if (!Matrix4x4.Decompose(_globals[nodeIndex], out _, out var q, out _)) return false;
+        if (q.LengthSquared() < 1e-12f) return false;
+        rotation = Quaternion.Normalize(q);
+        return float.IsFinite(rotation.X) && float.IsFinite(rotation.Y) && float.IsFinite(rotation.Z) && float.IsFinite(rotation.W);
+    }
+
     public SceneAnimator(ModelScene scene)
     {
         _scene = scene;
@@ -41,6 +57,9 @@ public sealed class SceneAnimator
         int maxBones = scene.Meshes.Where(m => m.Skin != null).Select(m => m.Skin!.BoneNodes.Length).DefaultIfEmpty(0).Max();
         _skinMatrices = new Matrix4x4[maxBones];
         _channelMaps = new Dictionary<int, AnimationChannelData>?[scene.Animations.Count];
+        _samplePos = new Vector3[n];
+        _sampleRot = new Quaternion[n];
+        _sampleScale = new Vector3[n];
         _baseMorphWeights = new float[]?[scene.Meshes.Count];
         for (int i = 0; i < scene.Meshes.Count; i++)
             _baseMorphWeights[i] = scene.Meshes[i].MorphTargets.Count > 0 ? (float[])scene.Meshes[i].MorphWeights.Clone() : null;
@@ -73,29 +92,12 @@ public sealed class SceneAnimator
         AnimationIndex = animationIndex;
         Time = Math.Max(0, timeSeconds);
 
-        Dictionary<int, AnimationChannelData>? map = animationIndex >= 0 ? GetChannelMap(animationIndex) : null;
         var anim = animationIndex >= 0 ? _scene.Animations[animationIndex] : null;
-        double tick = anim != null ? Time * anim.TicksPerSecond : 0;
-
+        AnimationStudio.SampleLocals(_scene, anim, Time, _samplePos, _sampleRot, _sampleScale, _sampleMorphs);
         for (int i = 0; i < _scene.Nodes.Count; i++)
         {
-            var node = _scene.Nodes[i];
-            if (map != null && map.TryGetValue(i, out var ch))
-            {
-                Vector3 p = node.BasePosition;
-                Quaternion r = node.BaseRotation;
-                Vector3 s = node.BaseScale;
-
-                if (ch.PositionKeys.Length > 0) p = AnimationSampler.SampleVector(ch.PositionKeys, tick);
-                if (AnimationSampler.HasRotation(ch)) r = AnimationSampler.SampleRotation(ch, tick);
-                if (ch.ScalingKeys.Length > 0) s = AnimationSampler.SampleVector(ch.ScalingKeys, tick);
-
-                _local[i] = Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(r) * Matrix4x4.CreateTranslation(p);
-            }
-            else
-            {
-                _local[i] = node.BaseLocal;
-            }
+            _local[i] = Matrix4x4.CreateScale(_sampleScale[i]) * Matrix4x4.CreateFromQuaternion(_sampleRot[i])
+                * Matrix4x4.CreateTranslation(_samplePos[i]);
         }
 
         // Parents do not have to come before their children (export wrapper roots are appended last).
@@ -123,17 +125,14 @@ public sealed class SceneAnimator
                 Array.Copy(baseWeights, mesh.MorphWeights, baseWeights.Length);
         }
         var morphMeshes = new HashSet<int>();
-        if (anim != null && anim.MorphChannels.Count > 0)
+        foreach (var ((meshIndex, targetIndex), value) in _sampleMorphs)
         {
-            foreach (var mc in anim.MorphChannels)
-            {
-                if (mc.MeshIndex < 0 || mc.MeshIndex >= _scene.Meshes.Count || mc.Keys.Length == 0) continue;
-                var mesh = _scene.Meshes[mc.MeshIndex];
-                if (mc.TargetIndex < 0 || mc.TargetIndex >= mesh.MorphTargets.Count) continue;
-                if (mesh.MorphWeights.Length != mesh.MorphTargets.Count) mesh.MorphWeights = new float[mesh.MorphTargets.Count];
-                mesh.MorphWeights[mc.TargetIndex] = AnimationSampler.SampleMorph(mc.Keys, tick);
-                morphMeshes.Add(mc.MeshIndex);
-            }
+            if (meshIndex < 0 || meshIndex >= _scene.Meshes.Count) continue;
+            var mesh = _scene.Meshes[meshIndex];
+            if (targetIndex < 0 || targetIndex >= mesh.MorphTargets.Count) continue;
+            if (mesh.MorphWeights.Length != mesh.MorphTargets.Count) mesh.MorphWeights = new float[mesh.MorphTargets.Count];
+            mesh.MorphWeights[targetIndex] = value;
+            morphMeshes.Add(meshIndex);
         }
 
         for (int mi = 0; mi < _scene.Meshes.Count; mi++)

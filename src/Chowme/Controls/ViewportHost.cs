@@ -295,22 +295,7 @@ public sealed class ViewportHost : HwndHost
         Loaded += (_, _) =>
         {
             _cursorSet = false;
-            ScheduleShadingPrecompile();
         };
-    }
-
-    // Warms up the Toon and Anime shaders shortly after the viewport appears, on a worker thread,
-    // so the first switch to those modes does not pause the window while HLSL compiles.
-    private void ScheduleShadingPrecompile()
-    {
-        if (_renderer == null) return;
-        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            try { _renderer?.StartBackgroundShadingCompile(); } catch { /* warm-up is optional */ }
-        };
-        timer.Start();
     }
 
     // ------------------------------------------------------------------ HwndHost
@@ -1128,6 +1113,7 @@ public sealed class ViewportHost : HwndHost
     }
     /// <summary>Rebuilds the animation evaluator after the scene animation list changed.</summary>
     public void RefreshAnimations(int selectIndex = -1, bool play = false) => _renderer?.RefreshAnimations(selectIndex, play);
+    public void SetPreviewAnimation(AnimationData animation, double seconds) => _renderer?.SetPreviewAnimation(animation, seconds);
     public void SetAnimationTime(double seconds) => _renderer?.SetAnimationTime(seconds);
     public void SetMorphWeight(int meshIndex, int targetIndex, float weight) => _renderer?.SetMorphWeight(meshIndex, targetIndex, weight);
     public void RefreshMorphs() => _renderer?.RefreshAllMorphs();

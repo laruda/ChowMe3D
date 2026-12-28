@@ -121,6 +121,8 @@ public partial class EngineExportWindow : Window
         ToolTipService.SetToolTip(EngineCollidersCheck, Loc.T("yoink.engine.colliders.tip"));
         EngineRootMotionText.Text = Loc.T("yoink.engine.rootMotion");
         ToolTipService.SetToolTip(EngineRootMotionCheck, Loc.T("yoink.engine.rootMotion.tip"));
+        EngineUnityScriptText.Text = Loc.T("yoink.engine.eventsScript");
+        ToolTipService.SetToolTip(EngineUnityScriptCheck, Loc.T("yoink.engine.eventsScript.tip"));
         CloseFooterText.Text = Loc.T("yoink.close");
     }
 
@@ -302,6 +304,7 @@ public partial class EngineExportWindow : Window
         EngineFlipNormalCheck.IsChecked = values.FlipNormalGreen;
         EngineCollidersCheck.IsChecked = values.Colliders;
         EngineRootMotionCheck.IsChecked = values.SeparateRootMotion;
+        EngineUnityScriptCheck.IsChecked = values.UnityEventsScript;
         ExportRealTangentsCheck.IsChecked = values.RealTangents;
     }
 
@@ -329,6 +332,7 @@ public partial class EngineExportWindow : Window
         _engineOptions.FlipNormalGreen = EngineFlipNormalCheck.IsChecked == true;
         _engineOptions.Colliders = EngineCollidersCheck.IsChecked == true;
         _engineOptions.SeparateRootMotion = EngineRootMotionCheck.IsChecked == true;
+        _engineOptions.UnityEventsScript = EngineUnityScriptCheck.IsChecked == true;
         _engineOptions.RealTangents = ExportRealTangentsCheck.IsChecked == true;
         _engineOptions.Normalize();
     }

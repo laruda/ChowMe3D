@@ -13,6 +13,38 @@
         <shell:WindowChrome CaptionHeight="50" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
+        <Style x:Key="EditorSplitterV" TargetType="GridSplitter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="ResizeDirection" Value="Columns"/>
+            <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+            <Setter Property="Cursor" Value="SizeWE"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Grid Background="Transparent">
+                            <Border Width="1" HorizontalAlignment="Center" Background="{DynamicResource BorderSoftBrush}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="EditorSplitterH" TargetType="GridSplitter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="ResizeDirection" Value="Rows"/>
+            <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+            <Setter Property="Cursor" Value="SizeNS"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Grid Background="Transparent">
+                            <Border Height="1" VerticalAlignment="Center" Background="{DynamicResource BorderSoftBrush}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="DarkComboItem" TargetType="ComboBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -122,6 +154,12 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="MinBtn" Style="{StaticResource TitleBarButton}" Width="40" Height="34" VerticalAlignment="Center" Click="OnMinimizeClick">
+                        <TextBlock Text="&#xE921;" FontFamily="Segoe MDL2 Assets" FontSize="10"/>
+                    </Button>
+                    <Button x:Name="MaxBtn" Style="{StaticResource TitleBarButton}" Width="40" Height="34" VerticalAlignment="Center" Click="OnMaximizeClick">
+                        <TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="Segoe MDL2 Assets" FontSize="10"/>
+                    </Button>
                     <Button x:Name="CloseBtn" Style="{StaticResource TitleBarCloseButton}" Width="40" Height="34" VerticalAlignment="Center" Click="OnCloseClick">
                         <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10"/>
                     </Button>
@@ -138,6 +176,19 @@
                         <TextBlock x:Name="EditorInfoText" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                        <CheckBox x:Name="RangeCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnRangeCheckChanged" Margin="0,0,5,0">
+                            <TextBlock x:Name="RangeCheckText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}"/>
+                        </CheckBox>
+                        <TextBlock x:Name="RangeInLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox x:Name="RangeInBox" Style="{StaticResource YoinkField}" Width="34" Height="24" KeyDown="OnRangeBoxKeyDown" LostFocus="OnRangeBoxLostFocus" GotFocus="OnRangeBoxGotFocus" Margin="0,0,5,0"/>
+                        <TextBlock x:Name="RangeOutLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox x:Name="RangeOutBox" Style="{StaticResource YoinkField}" Width="34" Height="24" KeyDown="OnRangeBoxKeyDown" LostFocus="OnRangeBoxLostFocus" GotFocus="OnRangeBoxGotFocus" Margin="0,0,5,0"/>
+                        <Button x:Name="SetInButton" Style="{StaticResource ActionButton}" Click="OnSetInClick" Padding="5,3" Margin="0,0,3,0">
+                            <TextBlock x:Name="SetInText" FontSize="10.5"/>
+                        </Button>
+                        <Button x:Name="SetOutButton" Style="{StaticResource ActionButton}" Click="OnSetOutClick" Padding="5,3" Margin="0,0,10,0">
+                            <TextBlock x:Name="SetOutText" FontSize="10.5"/>
+                        </Button>
                         <TextBlock x:Name="ClipFpsLabel" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBox x:Name="ClipFpsBox" Style="{StaticResource YoinkField}" Width="42" Height="24" KeyDown="OnClipFpsKeyDown" LostFocus="OnClipFpsLostFocus" GotFocus="OnClipFpsGotFocus" Margin="0,0,12,0"/>
                         <CheckBox x:Name="LoopCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnLoopChanged" Margin="0,0,12,0">
@@ -160,18 +211,36 @@
                     <Button x:Name="PasteKeyButton" Style="{StaticResource ActionButton}" Click="OnPasteKeyClick" Margin="0,0,6,0">
                         <TextBlock x:Name="PasteKeyText" FontSize="11.5"/>
                     </Button>
+                    <Button x:Name="PasteRowButton" Style="{StaticResource ActionButton}" Click="OnPasteRowClick" Margin="0,0,6,0">
+                        <TextBlock x:Name="PasteRowText" FontSize="11.5"/>
+                    </Button>
+                    <Button x:Name="MirrorKeysButton" Style="{StaticResource ActionButton}" Click="OnMirrorKeysClick" Margin="0,0,6,0">
+                        <TextBlock x:Name="MirrorKeysText" FontSize="11.5"/>
+                    </Button>
                     <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="4,0,10,0" VerticalAlignment="Center"/>
                     <Button x:Name="UndoButton" Style="{StaticResource ActionButton}" Click="OnUndoClick" Margin="0,0,6,0">
                         <TextBlock x:Name="UndoText" FontSize="11.5"/>
                     </Button>
-                    <Button x:Name="RedoButton" Style="{StaticResource ActionButton}" Click="OnRedoClick">
+                    <Button x:Name="RedoButton" Style="{StaticResource ActionButton}" Click="OnRedoClick" Margin="0,0,6,0">
                         <TextBlock x:Name="RedoText" FontSize="11.5"/>
                     </Button>
+                    <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="4,0,10,0" VerticalAlignment="Center"/>
+                    <Button x:Name="PlayPauseButton" Style="{StaticResource ActionButton}" Click="OnPlayPauseClick" Padding="10,3">
+                        <TextBlock x:Name="PlayPauseText" FontSize="11.5"/>
+                    </Button>
+                    <ToggleButton x:Name="OnionToggle" Style="{StaticResource ToolToggle}" Checked="OnOnionToggle" Unchecked="OnOnionToggle" Margin="6,0,0,0" Padding="8,3">
+                        <TextBlock x:Name="OnionToggleText" FontSize="11"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="MotionPathToggle" Style="{StaticResource ToolToggle}" IsChecked="True" Checked="OnMotionPathToggle" Unchecked="OnMotionPathToggle" Margin="6,0,0,0" Padding="8,3">
+                        <TextBlock x:Name="MotionPathToggleText" FontSize="11"/>
+                    </ToggleButton>
                 </WrapPanel>
                 <Border Height="1" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,6"/>
                 <WrapPanel>
                     <TextBlock x:Name="PoseLabel" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <ComboBox x:Name="AutoKeyCombo" Style="{StaticResource DarkCombo}" Width="118" SelectionChanged="OnAutoKeyChanged" Margin="0,0,10,0"/>
+                    <TextBlock x:Name="PoseToolLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <ComboBox x:Name="PoseToolCombo" Style="{StaticResource DarkCombo}" Width="88" SelectionChanged="OnPoseToolChanged" Margin="0,0,10,0"/>
                     <TextBlock x:Name="PoseBoneLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBlock x:Name="PoseBoneText" FontSize="11.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" MinWidth="76"/>
                     <TextBlock x:Name="RotateLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
@@ -194,6 +263,13 @@
                     <Button x:Name="MoveButton" Style="{StaticResource ActionButton}" Click="OnMoveClick" Margin="4,0,10,0" Padding="8,3">
                         <TextBlock x:Name="MoveText" FontSize="11"/>
                     </Button>
+                    <TextBlock x:Name="ScaleLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                    <TextBox x:Name="ScaleXBox" Style="{StaticResource YoinkField}" Width="38" Height="24" Text="1" Margin="0,0,3,0" Tag="Scale" KeyDown="OnVectorBoxKeyDown" GotFocus="OnVectorBoxGotFocus"/>
+                    <TextBox x:Name="ScaleYBox" Style="{StaticResource YoinkField}" Width="38" Height="24" Text="1" Margin="0,0,3,0" Tag="Scale" KeyDown="OnVectorBoxKeyDown" GotFocus="OnVectorBoxGotFocus"/>
+                    <TextBox x:Name="ScaleZBox" Style="{StaticResource YoinkField}" Width="38" Height="24" Text="1" Tag="Scale" KeyDown="OnVectorBoxKeyDown" GotFocus="OnVectorBoxGotFocus"/>
+                    <Button x:Name="ScaleButton" Style="{StaticResource ActionButton}" Click="OnScaleClick" Margin="4,0,10,0" Padding="8,3">
+                        <TextBlock x:Name="ScaleText" FontSize="11"/>
+                    </Button>
                     <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                     <Button x:Name="SetReferenceButton" Style="{StaticResource ActionButton}" Click="OnSetReferenceClick" Margin="0,0,4,0" Padding="8,3">
                         <TextBlock x:Name="SetReferenceText" FontSize="11"/>
@@ -215,15 +291,18 @@
                     <ToggleButton x:Name="IkToggle" Style="{StaticResource ToolToggle}" Checked="OnIkToggle" Unchecked="OnIkToggle" Margin="0,0,6,0" Padding="8,3">
                         <TextBlock x:Name="IkToggleText" FontSize="11"/>
                     </ToggleButton>
-                    <ToggleButton x:Name="PoseLibToggle" Style="{StaticResource ToolToggle}" Checked="OnPoseLibToggle" Unchecked="OnPoseLibToggle" Padding="8,3">
+                    <ToggleButton x:Name="PoseLibToggle" Style="{StaticResource ToolToggle}" Checked="OnPoseLibToggle" Unchecked="OnPoseLibToggle" Padding="8,3" Margin="0,0,6,0">
                         <TextBlock x:Name="PoseLibToggleText" FontSize="11"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="AnimSettingsToggle" Style="{StaticResource ToolToggle}" Checked="OnAnimSettingsToggle" Unchecked="OnAnimSettingsToggle" Padding="8,3">
+                        <TextBlock x:Name="AnimSettingsToggleText" FontSize="11"/>
                     </ToggleButton>
                 </WrapPanel>
                 <WrapPanel x:Name="IkPanel" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="IkChainLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBox x:Name="IkChainBox" Style="{StaticResource YoinkField}" Width="30" Height="24" Text="2" LostFocus="OnIkFieldLostFocus" KeyDown="OnIkFieldKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,8,0"/>
                     <TextBlock x:Name="IkPlaneLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                    <ComboBox x:Name="IkPlaneCombo" Style="{StaticResource DarkCombo}" Width="54" SelectionChanged="OnIkComboChanged" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="IkPlaneCombo" Style="{StaticResource DarkCombo}" Width="86" SelectionChanged="OnIkComboChanged" Margin="0,0,8,0"/>
                     <TextBlock x:Name="IkPoleLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <ComboBox x:Name="IkPoleCombo" Style="{StaticResource DarkCombo}" Width="130" SelectionChanged="OnIkComboChanged" Margin="0,0,8,0"/>
                     <TextBlock x:Name="IkBlendLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -239,6 +318,7 @@
                     <Button x:Name="IkApplyButton" Style="{StaticResource ActionButton}" Click="OnIkApplyClick" Padding="8,3">
                         <TextBlock x:Name="IkApplyText" FontSize="11"/>
                     </Button>
+                    <TextBlock x:Name="IkHandlesHint" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </WrapPanel>
                 <WrapPanel x:Name="PoseLibPanel" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="PoseLibNameLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -254,6 +334,14 @@
                         <TextBlock x:Name="PoseLibDeleteText" FontSize="11"/>
                     </Button>
                 </WrapPanel>
+                <WrapPanel x:Name="AnimSettingsPanel" Margin="0,6,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="AnimSettingsTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <CheckBox x:Name="SnapTangentsCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnAnimSettingsChanged" Margin="0,0,10,0">
+                        <TextBlock x:Name="SnapTangentsText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}"/>
+                    </CheckBox>
+                    <TextBlock x:Name="TangentSnapLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox x:Name="TangentSnapBox" Style="{StaticResource YoinkField}" Width="52" Height="24" KeyDown="OnTangentSnapKeyDown" LostFocus="OnTangentSnapLostFocus" GotFocus="OnTangentSnapGotFocus"/>
+                </WrapPanel>
             </StackPanel>
         </Border>
 
@@ -261,15 +349,17 @@
         <Border Grid.Row="2" Margin="16,12,16,10" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="8">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="340"/>
+                    <ColumnDefinition Width="*" MinWidth="540"/>
+                    <ColumnDefinition Width="5"/>
+                    <ColumnDefinition x:Name="PreviewColumn" Width="340" MinWidth="220"/>
                 </Grid.ColumnDefinitions>
 
                 <Grid Grid.Column="0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*" MinHeight="100"/>
+                        <RowDefinition Height="5"/>
+                        <RowDefinition x:Name="CurveRow" Height="230" MinHeight="140"/>
                     </Grid.RowDefinitions>
                     <Border Grid.Row="0" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1" CornerRadius="8,0,0,0" Padding="0,6">
                         <Grid>
@@ -278,7 +368,10 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PropertiesHeader" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TimelineHint" Grid.Column="1" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" Margin="10,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            <DockPanel Grid.Column="1" Margin="10,0,10,0" LastChildFill="False">
+                                <TextBox x:Name="FilterBox" DockPanel.Dock="Right" Style="{StaticResource YoinkField}" Width="150" Height="24" TextChanged="OnFilterChanged"/>
+                                <TextBlock x:Name="TimelineHint" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
                         </Grid>
                     </Border>
                     <ScrollViewer x:Name="SheetScroll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
@@ -287,27 +380,45 @@
                                 <ColumnDefinition Width="260"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,1,0">
-                                <ItemsControl x:Name="PropertyList" Margin="0,28,0,0">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Height="22" Padding="10,0">
-                                                <TextBlock Text="{Binding Label}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
+                            <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,1,0" ClipToBounds="True">
+                                <Grid x:Name="PropertyPane" Background="Transparent" PreviewMouseLeftButtonDown="OnPropertyPaneMouseDown" PreviewMouseMove="OnPropertyPaneMouseMove" PreviewMouseLeftButtonUp="OnPropertyPaneMouseUp">
+                                    <ItemsControl x:Name="PropertyList" Margin="0,48,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Height="22" Padding="10,0">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="Transparent"/>
                                                             <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Modified}" Value="True">
-                                                                    <Setter Property="Foreground" Value="#FFFF5A5A"/>
+                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                    <Setter Property="Background" Value="{DynamicResource SelectedBrush}"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding Label}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Modified}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#FFFF5A5A"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Canvas x:Name="PropertyMarqueeLayer" IsHitTestVisible="False">
+                                        <Rectangle x:Name="PropertyMarqueeRect" Fill="#268EC5FF" Stroke="#8EC5FF" StrokeThickness="1" Visibility="Collapsed"/>
+                                    </Canvas>
+                                </Grid>
                             </Border>
                             <Border Grid.Column="1" Background="{DynamicResource BgBrush}">
                                 <controls:DopesheetView x:Name="Sheet"/>
@@ -315,10 +426,16 @@
                         </Grid>
                     </ScrollViewer>
 
+                    <GridSplitter Grid.Row="2" Style="{StaticResource EditorSplitterH}"/>
+
                     <!-- Curve view -->
-                    <Border Grid.Row="2" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" Padding="10,7,10,9">
-                        <StackPanel>
-                            <WrapPanel Margin="0,0,0,5">
+                    <Border Grid.Row="3" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" Padding="10,7,10,9">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <WrapPanel Grid.Row="0" Margin="0,0,0,5">
                                 <TextBlock x:Name="CurveLabel" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                 <ComboBox x:Name="CurveRowCombo" Style="{StaticResource DarkCombo}" Width="205" SelectionChanged="OnCurveRowChanged"/>
                                 <ComboBox x:Name="CurveAxisCombo" Style="{StaticResource DarkCombo}" Width="52" Margin="6,0,0,0" SelectionChanged="OnCurveAxisChanged"/>
@@ -341,21 +458,32 @@
                                 <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="8,0,8,0" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="WeightLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                 <TextBox x:Name="InWeightBox" Style="{StaticResource YoinkField}" Width="42" Height="24" KeyDown="OnWeightBoxKeyDown" LostFocus="OnWeightBoxLostFocus" GotFocus="OnWeightBoxGotFocus"/>
-                                <TextBox x:Name="OutWeightBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="4,0,0,0" KeyDown="OnWeightBoxKeyDown" LostFocus="OnWeightBoxLostFocus" GotFocus="OnWeightBoxGotFocus"/>
+                                <TextBox x:Name="OutWeightBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="4,0,12,0" KeyDown="OnWeightBoxKeyDown" LostFocus="OnWeightBoxLostFocus" GotFocus="OnWeightBoxGotFocus"/>
+                                <TextBlock x:Name="TangentValueLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <TextBox x:Name="InTangentBox" Style="{StaticResource YoinkField}" Width="52" Height="24" KeyDown="OnTangentBoxKeyDown" LostFocus="OnTangentBoxLostFocus" GotFocus="OnTangentBoxGotFocus"/>
+                                <TextBox x:Name="OutTangentBox" Style="{StaticResource YoinkField}" Width="52" Height="24" Margin="4,0,0,0" KeyDown="OnTangentBoxKeyDown" LostFocus="OnTangentBoxLostFocus" GotFocus="OnTangentBoxGotFocus"/>
+                                <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="8,0,8,0" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="CurveSnapCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnCurveSnapChanged">
+                                    <TextBlock x:Name="CurveSnapText" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                                </CheckBox>
                             </WrapPanel>
-                            <Border Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Height="190">
+                            <Border Grid.Row="1" MinHeight="60" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6">
                                 <controls:CurveView x:Name="Curve"/>
                             </Border>
-                        </StackPanel>
+                        </Grid>
                     </Border>
                 </Grid>
 
+                <GridSplitter Grid.Column="1" Style="{StaticResource EditorSplitterV}"/>
+
                 <!-- Live 3D preview -->
-                <Border Grid.Column="1" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1,0,0,0">
+                <Border Grid.Column="2" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1,0,0,0">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
+                            <RowDefinition x:Name="PreviewRow" Height="*" MinHeight="150"/>
+                            <RowDefinition Height="5"/>
+                            <RowDefinition x:Name="AssistantRow" Height="300" MinHeight="110"/>
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1" CornerRadius="0,8,0,0" Padding="10,6">
                             <TextBlock x:Name="PreviewTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}"/>
@@ -367,6 +495,190 @@
                                            TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18"/>
                             </Border>
                         </Grid>
+                        <GridSplitter Grid.Row="2" Style="{StaticResource EditorSplitterH}"/>
+                        <Border Grid.Row="3" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" CornerRadius="0,0,8,0">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Margin="10,6,10,4" LastChildFill="False">
+                                    <TextBlock x:Name="StationTitleText" DockPanel.Dock="Left" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StationContextText" DockPanel.Dock="Right" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                                <Border x:Name="StationLayersPanel" Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5,8,4" Margin="10,0,10,5">
+                                    <StackPanel>
+                                        <TextBlock x:Name="StationLayerTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                        <TextBlock x:Name="StationLayerHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="LayerCombo" Style="{StaticResource DarkCombo}" SelectionChanged="OnLayerComboChanged" Margin="0,0,0,3"/>
+                                        <WrapPanel Margin="0,0,0,1">
+                                            <Button x:Name="LayerOverlayButton" Style="{StaticResource ActionButton}" Click="OnLayerOverlayClick" Padding="6,2" Margin="0,0,3,2"><TextBlock x:Name="LayerOverlayText" FontSize="10.5"/></Button>
+                                            <Button x:Name="LayerAdditiveButton" Style="{StaticResource ActionButton}" Click="OnLayerAdditiveClick" Padding="6,2" Margin="0,0,3,2"><TextBlock x:Name="LayerAdditiveText" FontSize="10.5"/></Button>
+                                            <Button x:Name="LayerDeleteButton" Style="{StaticResource ActionButton}" Click="OnLayerDeleteClick" Padding="6,2" Margin="0,0,0,2"><TextBlock x:Name="LayerDeleteText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,0,0,1">
+                                            <TextBlock x:Name="LayerWeightLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBox x:Name="LayerWeightBox" Style="{StaticResource YoinkField}" Width="42" Height="23" KeyDown="OnLayerWeightKeyDown" LostFocus="OnLayerWeightLostFocus" GotFocus="OnLayerWeightGotFocus" Margin="0,0,8,0"/>
+                                            <CheckBox x:Name="LayerAdditiveCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnLayerOptionChanged" Margin="0,0,8,0"><TextBlock x:Name="LayerAdditiveText2" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                            <CheckBox x:Name="LayerEnabledCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnLayerOptionChanged"><TextBlock x:Name="LayerEnabledText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                        </WrapPanel>
+                                        <WrapPanel>
+                                            <Button x:Name="LayerMaskButton" Style="{StaticResource ActionButton}" Click="OnLayerMaskClick" Padding="6,2" Margin="0,0,3,2"><TextBlock x:Name="LayerMaskText" FontSize="10.5"/></Button>
+                                            <Button x:Name="LayerMaskClearButton" Style="{StaticResource ActionButton}" Click="OnLayerMaskClearClick" Padding="6,2" Margin="0,0,6,2"><TextBlock x:Name="LayerMaskClearText" FontSize="10.5"/></Button>
+                                            <TextBlock x:Name="LayerMaskInfoText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                                <WrapPanel Grid.Row="2" Margin="10,0,10,4">
+                                    <ToggleButton x:Name="MuscleTabUpper" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="0" IsChecked="True" Padding="6,2" Margin="0,0,3,3">
+                                        <TextBlock x:Name="MuscleTabUpperText" FontSize="10.5"/>
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="MuscleTabLower" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="1" Padding="6,2" Margin="0,0,3,3">
+                                        <TextBlock x:Name="MuscleTabLowerText" FontSize="10.5"/>
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="MuscleTabHands" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="2" Padding="6,2" Margin="0,0,3,3">
+                                        <TextBlock x:Name="MuscleTabHandsText" FontSize="10.5"/>
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="MuscleTabTools" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="3" Padding="6,2" Margin="0,0,3,3">
+                                        <TextBlock x:Name="MuscleTabToolsText" FontSize="10.5"/>
+                                    </ToggleButton>
+                                </WrapPanel>
+                                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="10,0,10,4">
+                                    <StackPanel>
+                                        <TextBlock x:Name="MuscleNoHumanoidText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,2,0,4" Visibility="Collapsed"/>
+                                        <StackPanel x:Name="MuscleUpperPanel">
+                                            <StackPanel x:Name="MuscleUpperList"/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="MuscleLowerPanel" Visibility="Collapsed">
+                                            <StackPanel x:Name="MuscleLowerList"/>
+                                            <WrapPanel Margin="0,4,0,2">
+                                                <Button x:Name="MuscleUntwistButton" Style="{StaticResource ActionButton}" Click="OnMuscleUntwistClick" Padding="6,2" Margin="0,0,6,3"><TextBlock x:Name="MuscleUntwistText" FontSize="10.5"/></Button>
+                                                <CheckBox x:Name="MuscleAnklePinCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnMusclePinChanged" Margin="0,0,6,3"><TextBlock x:Name="MuscleAnklePinText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                                <CheckBox x:Name="MuscleToesPinCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnMusclePinChanged" Margin="0,0,0,3"><TextBlock x:Name="MuscleToesPinText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                        <StackPanel x:Name="MuscleHandsPanel" Visibility="Collapsed">
+                                            <StackPanel x:Name="MuscleHandsList"/>
+                                        </StackPanel>
+                                        <WrapPanel x:Name="MuscleResetPanel" Margin="0,4,0,2">
+                                            <Button x:Name="MuscleResetKeyedButton" Style="{StaticResource ActionButton}" Click="OnMuscleResetKeyedClick" Padding="6,2" Margin="0,0,4,3"><TextBlock x:Name="MuscleResetKeyedText" FontSize="10.5"/></Button>
+                                            <Button x:Name="MuscleResetReferenceButton" Style="{StaticResource ActionButton}" Click="OnMuscleResetReferenceClick" Padding="6,2" Margin="0,0,0,3"><TextBlock x:Name="MuscleResetReferenceText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <StackPanel x:Name="StationToolsPanel" Visibility="Collapsed">
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6,8,4" Margin="0,0,0,6">
+                                            <StackPanel>
+                                        <TextBlock x:Name="StationClipTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                        <TextBlock x:Name="StationClipHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <WrapPanel>
+                                            <ComboBox x:Name="ClipCombo" Style="{StaticResource DarkCombo}" Width="128" SelectionChanged="OnClipComboChanged" Margin="0,0,4,3"/>
+                                            <Button x:Name="ClipNewButton" Style="{StaticResource ActionButton}" Click="OnClipNewClick" Padding="6,2" Margin="0,0,3,3"><TextBlock x:Name="ClipNewText" FontSize="10.5"/></Button>
+                                            <Button x:Name="ClipDupButton" Style="{StaticResource ActionButton}" Click="OnClipDupClick" Padding="6,2" Margin="0,0,3,3"><TextBlock x:Name="ClipDupText" FontSize="10.5"/></Button>
+                                            <Button x:Name="ClipDeleteButton" Style="{StaticResource ActionButton}" Click="OnClipDeleteClick" Padding="6,2" Margin="0,0,0,3"><TextBlock x:Name="ClipDeleteText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,0,0,2">
+                                            <TextBox x:Name="ClipNameBox" Style="{StaticResource YoinkField}" Width="128" Height="23" Margin="0,0,4,0"/>
+                                            <Button x:Name="ClipRenameButton" Style="{StaticResource ActionButton}" Click="OnClipRenameClick" Padding="6,2"><TextBlock x:Name="ClipRenameText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6,8,4" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <TextBlock x:Name="StationEventTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                                <TextBlock x:Name="StationEventsHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                                <TextBlock x:Name="EventFieldsLabel" FontSize="9.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,0,0,2"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBox x:Name="EventNameBox" Style="{StaticResource YoinkField}" Width="92" Height="23" Margin="0,0,3,0"/>
+                                            <TextBox x:Name="EventDataBox" Style="{StaticResource YoinkField}" Width="92" Height="23" Margin="0,0,3,0"/>
+                                            <Button x:Name="EventAddButton" Style="{StaticResource ActionButton}" Click="OnEventAddClick" Padding="6,2"><TextBlock x:Name="EventAddText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="EventListLabel" FontSize="9.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,4,0,2"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <ComboBox x:Name="EventCombo" Style="{StaticResource DarkCombo}" Width="150" Margin="0,0,3,0"/>
+                                            <Button x:Name="EventGoButton" Style="{StaticResource ActionButton}" Click="OnEventGoClick" Padding="5,2" Margin="0,0,3,0"><TextBlock x:Name="EventGoText" FontSize="10.5"/></Button>
+                                            <Button x:Name="EventDeleteButton" Style="{StaticResource ActionButton}" Click="OnEventDeleteClick" Padding="5,2"><TextBlock x:Name="EventDeleteText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="MarkerFieldsLabel" FontSize="9.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,4,0,2"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBox x:Name="MarkerNameBox" Style="{StaticResource YoinkField}" Width="92" Height="23" Margin="0,0,3,0"/>
+                                            <TextBox x:Name="MarkerNoteBox" Style="{StaticResource YoinkField}" Width="92" Height="23" Margin="0,0,3,0"/>
+                                            <Button x:Name="MarkerAddButton" Style="{StaticResource ActionButton}" Click="OnMarkerAddClick" Padding="6,2"><TextBlock x:Name="MarkerAddText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="MarkerListLabel" FontSize="9.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,4,0,2"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <ComboBox x:Name="MarkerCombo" Style="{StaticResource DarkCombo}" Width="150" Margin="0,0,3,0"/>
+                                            <Button x:Name="MarkerGoButton" Style="{StaticResource ActionButton}" Click="OnMarkerGoClick" Padding="5,2" Margin="0,0,3,0"><TextBlock x:Name="MarkerGoText" FontSize="10.5"/></Button>
+                                            <Button x:Name="MarkerDeleteButton" Style="{StaticResource ActionButton}" Click="OnMarkerDeleteClick" Padding="5,2"><TextBlock x:Name="MarkerDeleteText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6,8,4" Margin="0,0,0,6">
+                                            <StackPanel>
+                                        <TextBlock x:Name="StationFootTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                        <TextBlock x:Name="StationFootHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBlock x:Name="GroundYLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBox x:Name="GroundYBox" Style="{StaticResource YoinkField}" Width="42" Height="23" Text="0" Margin="0,0,6,0"/>
+                                            <CheckBox x:Name="FootPinCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Margin="0,0,6,0"><TextBlock x:Name="FootPinText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                            <Button x:Name="FootApplyButton" Style="{StaticResource ActionButton}" Click="OnFootApplyClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="FootApplyText" FontSize="10.5"/></Button>
+                                            <Button x:Name="FootClearButton" Style="{StaticResource ActionButton}" Click="OnFootClearClick" Padding="6,2"><TextBlock x:Name="FootClearText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6,8,4" Margin="0,0,0,6">
+                                            <StackPanel>
+                                        <TextBlock x:Name="StationConstraintTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                        <TextBlock x:Name="StationConstraintHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <TextBlock x:Name="ConstraintNewLabel" FontSize="9.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,0,0,2"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <ComboBox x:Name="ConstraintKindCombo" Style="{StaticResource DarkCombo}" Width="108" Margin="0,0,3,0"/>
+                                            <ComboBox x:Name="ConstraintTargetCombo" Style="{StaticResource DarkCombo}" Width="112" Margin="0,0,3,0"/>
+                                            <TextBox x:Name="ConstraintWeightBox" Style="{StaticResource YoinkField}" Width="36" Height="23" Text="1" Margin="0,0,3,0"/>
+                                            <Button x:Name="ConstraintAddButton" Style="{StaticResource ActionButton}" Click="OnConstraintAddClick" Padding="6,2"><TextBlock x:Name="ConstraintAddText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="ConstraintListLabel" FontSize="9.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,4,0,2"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <ComboBox x:Name="ConstraintCombo" Style="{StaticResource DarkCombo}" Width="150" Margin="0,0,3,0"/>
+                                            <Button x:Name="ConstraintToggleButton" Style="{StaticResource ActionButton}" Click="OnConstraintToggleClick" Padding="5,2" Margin="0,0,3,0"><TextBlock x:Name="ConstraintToggleText" FontSize="10.5"/></Button>
+                                            <Button x:Name="ConstraintDeleteButton" Style="{StaticResource ActionButton}" Click="OnConstraintDeleteClick" Padding="5,2"><TextBlock x:Name="ConstraintDeleteText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6,8,4" Margin="0,0,0,6">
+                                            <StackPanel>
+                                        <TextBlock x:Name="StationToolsTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                        <TextBlock x:Name="StationToolsHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBlock x:Name="RootLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <Button x:Name="RootExtractButton" Style="{StaticResource ActionButton}" Click="OnRootExtractClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="RootExtractText" FontSize="10.5"/></Button>
+                                            <TextBlock x:Name="RootInfoText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBlock x:Name="ToleranceLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBox x:Name="ToleranceBox" Style="{StaticResource YoinkField}" Width="46" Height="23" Text="0.001" Margin="0,0,4,0"/>
+                                            <Button x:Name="SimplifyButton" Style="{StaticResource ActionButton}" Click="OnSimplifyClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="SimplifyText" FontSize="10.5"/></Button>
+                                            <Button x:Name="ResampleButton" Style="{StaticResource ActionButton}" Click="OnResampleClick" Padding="6,2"><TextBlock x:Name="ResampleText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBlock x:Name="ReferenceLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <ComboBox x:Name="ReferenceCombo" Style="{StaticResource DarkCombo}" Width="132" SelectionChanged="OnReferenceComboChanged" Margin="0,0,3,0"/>
+                                            <CheckBox x:Name="ReferenceToggle" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnReferenceToggle"><TextBlock x:Name="ReferenceToggleText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                        </WrapPanel>
+                                        <CheckBox x:Name="HideNonDeformCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnHideNonDeformClick" Margin="0,2,0,3"><TextBlock x:Name="HideNonDeformText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                            </StackPanel>
+                                        </Border>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <TextBlock x:Name="StationStatusText" Grid.Row="4" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="10,0,10,8"/>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>

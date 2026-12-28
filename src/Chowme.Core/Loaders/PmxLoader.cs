@@ -258,13 +258,23 @@ public static class PmxLoader
 
         static float SrgbToLinear(float v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
 
-        // Root node 0 + bone nodes 1..N.
+        // Root node 0 + bone nodes 1..N. PMX stores absolute bone positions, so each node gets its local offset.
         scene.Nodes.Add(new NodeData { Name = modelName, Parent = -1, BaseLocal = Matrix4x4.Identity });
         for (int i = 0; i < bones.Count; i++)
         {
             int parentNode = bones[i].Parent >= 0 && bones[i].Parent < bones.Count ? bones[i].Parent + 1 : 0;
             if (parentNode == i + 1) parentNode = 0;
-            scene.Nodes.Add(new NodeData { Name = bones[i].Name, Parent = parentNode, BaseLocal = Matrix4x4.Identity });
+            Vector3 parentPos = parentNode > 0 && parentNode - 1 < bones.Count ? bones[parentNode - 1].Position : Vector3.Zero;
+            Vector3 localPos = bones[i].Position - parentPos;
+            scene.Nodes.Add(new NodeData
+            {
+                Name = bones[i].Name,
+                Parent = parentNode,
+                BaseLocal = Matrix4x4.CreateTranslation(localPos),
+                BasePosition = localPos,
+                BaseRotation = Quaternion.Identity,
+                BaseScale = Vector3.One
+            });
         }
 
         var uiRoot = new SceneTreeNode { Name = scene.FileName, Kind = "root", NodeIndex = 0 };

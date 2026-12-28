@@ -232,16 +232,16 @@ public sealed class Renderer : IDisposable
     // One pipeline per shading variant (0 PBR, 1 Toon, 2 Anime) and surface kind.
     // The mesh's effective mode picks the pipeline on the CPU; the pixel shaders
     // no longer contain branches for the other modes.
-    private readonly Pipeline[] _opaqueSingle = new Pipeline[3];
-    private readonly Pipeline[] _opaqueDouble = new Pipeline[3];
-    private readonly Pipeline[] _blendSingle = new Pipeline[3];
-    private readonly Pipeline[] _blendDouble = new Pipeline[3];
+    private readonly Pipeline?[] _opaqueSingle = new Pipeline?[3];
+    private readonly Pipeline?[] _opaqueDouble = new Pipeline?[3];
+    private readonly Pipeline?[] _blendSingle = new Pipeline?[3];
+    private readonly Pipeline?[] _blendDouble = new Pipeline?[3];
     private readonly Shader?[] _shadingPS = new Shader?[3];
-    // DXBC of Toon/Anime compiled on a worker thread; the device thread turns them into pipelines.
+    // DXBC of Toon/Anime compiled on a worker thread only when that mode is first requested;
+    // the device thread turns it into the one pipeline a mesh needs.
     private readonly byte[]?[] _shadingDxbc = new byte[3][];
-    private int _shadingCompiledMask;
-    private int _shadingAppliedMask;
-    private bool _shadingPrecompileStarted;
+    private readonly bool[] _shadingCompileStarted = new bool[3];
+    private readonly bool[] _shadingCacheChecked = new bool[3];
     private Shader? _pbrVS;
     private VertexLayoutDescription _meshLayout;
     private RasterizerStateDescription _singleSidedRaster;
@@ -306,6 +306,18 @@ public sealed class Renderer : IDisposable
     private readonly HashSet<int> _poseModified = new();
     private int _poseSelectedNode = -1;
     private int _poseHoverNode = -1;
+    private int _boneGizmoNode = -1;
+    private int _boneGizmoMode;
+    private int _boneGizmoHoverAxis = -1;
+    private bool _ikTargetVisible;
+    private Vector3 _ikTargetPosition;
+    private bool _ikTargetHover;
+    private bool _ikPoleVisible;
+    private Vector3 _ikPolePosition;
+    private bool _ikPoleHover;
+    private readonly List<(Vector3[] Positions, Vector4 Color)> _ghostSkeletons = new();
+    private readonly List<Vector3> _motionPathPoints = new();
+    private readonly List<Vector3> _motionPathKeys = new();
     private int _highlightCapacity;
     private int _highlightNode = -1;
     private int _gizmoHoverAxis = -1;
@@ -658,64 +670,6 @@ public sealed class Renderer : IDisposable
         }
     }
 
-    /// <summary>
-    /// Compiles the Toon and Anime pixel shaders to DXBC on a worker thread so the first switch to
-    /// those modes does not compile HLSL on the device thread. Direct3D 11 only: Vulkan uses SPIR-V
-    /// that is already compiled. Safe to call more than once.
-    /// </summary>
-    public void StartBackgroundShadingCompile()
-    {
-        if (_backend != RenderBackend.D3D11 || _shadingPrecompileStarted || _disposed) return;
-        _shadingPrecompileStarted = true;
-        Task.Run(() =>
-        {
-            long start = Stopwatch.GetTimestamp();
-            for (int mode = 1; mode <= 2; mode++)
-            {
-                if (_disposed) return;
-                try
-                {
-                    if (Volatile.Read(ref _shadingPS[mode]) != null || _opaqueSingle[mode] != null) continue;
-                    string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
-                    byte[]? dxbc = CompilePixelShaderToDxbc(hlsl, "PSMain");
-                    if (dxbc == null) return;
-                    Volatile.Write(ref _shadingDxbc[mode], dxbc);
-                    Interlocked.Or(ref _shadingCompiledMask, 1 << mode);
-                    DiagLog?.Invoke($"shading-precompile mode={mode} ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}");
-                }
-                catch
-                {
-                    return; // fall back to the synchronous compile on first use
-                }
-            }
-        });
-    }
-
-    // Creates the shader and pipeline objects of every variant whose DXBC the worker thread finished.
-    // Runs on the device thread (RenderFrame) so Veldrid is only touched from one thread.
-    private void ApplyPrecompiledShading()
-    {
-        int ready = Volatile.Read(ref _shadingCompiledMask);
-        if ((ready & ~_shadingAppliedMask) == 0) return;
-        long start = Stopwatch.GetTimestamp();
-        for (int mode = 1; mode <= 2; mode++)
-        {
-            int bit = 1 << mode;
-            if ((ready & bit) == 0 || (_shadingAppliedMask & bit) != 0) continue;
-            _shadingAppliedMask |= bit;
-            if (_opaqueSingle[mode] != null) continue;
-            try
-            {
-                EnsureShadingPipelines(mode);
-            }
-            catch (Exception ex)
-            {
-                DiagLog?.Invoke($"shading-preapply mode={mode} failed: {ex.Message}");
-            }
-        }
-        DiagLog?.Invoke($"shading-preapply total={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}");
-    }
-
     private GraphicsPipelineDescription ShadingPipelineDesc(ShaderSetDescription shaderSet, RasterizerStateDescription raster, BlendStateDescription blend, DepthStencilStateDescription depth) => new()
     {
         BlendState = blend,
@@ -727,36 +681,127 @@ public sealed class Renderer : IDisposable
         Outputs = _mainOutputs
     };
 
-    // Builds the pipelines for one shading mode on first use: PBR at startup, Toon and Anime
-    // only when a mesh selects them. Their HLSL compilation is the slowest part of startup.
-    private void EnsureShadingPipelines(int mode)
+    private static string ShadingCachePath(string name, string hlsl)
+    {
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(hlsl));
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Chowme", "cache", "shaders");
+        try { Directory.CreateDirectory(dir); } catch { /* cache is optional */ }
+        return Path.Combine(dir, $"{name}-{Convert.ToHexString(hash)[..16].ToLowerInvariant()}.dxbc");
+    }
+
+    private static byte[]? TryReadShadingCache(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                if (bytes.Length > 16) return bytes;
+            }
+        }
+        catch { /* cache is optional */ }
+        return null;
+    }
+
+    // Compiles one Toon/Anime pixel shader to DXBC on a worker thread. It never runs at startup and never
+    // blocks the viewport: meshes of that mode keep drawing with PBR until the bytecode is ready.
+    private void StartShadingCompile(int mode)
+    {
+        if (_backend != RenderBackend.D3D11 || mode <= 0 || mode > 2 || _disposed) return;
+        if (_shadingCompileStarted[mode] || Volatile.Read(ref _shadingDxbc[mode]) != null) return;
+        _shadingCompileStarted[mode] = true;
+        string name = mode == 1 ? "toon" : "anime";
+        string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
+        string cachePath = ShadingCachePath(name, hlsl);
+        Task.Run(() =>
+        {
+            if (_disposed) return;
+            long start = Stopwatch.GetTimestamp();
+            try
+            {
+                byte[]? dxbc = TryReadShadingCache(cachePath);
+                bool cached = dxbc != null;
+                if (dxbc == null)
+                {
+                    dxbc = CompilePixelShaderToDxbc(hlsl, "PSMain");
+                    if (dxbc != null)
+                    {
+                        try { File.WriteAllBytes(cachePath, dxbc); } catch { /* cache is optional */ }
+                    }
+                }
+                if (dxbc == null) return;
+                Volatile.Write(ref _shadingDxbc[mode], dxbc);
+                DiagLog?.Invoke($"shading-compile mode={mode} cached={cached} ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}");
+            }
+            catch { /* fall back to PBR */ }
+        });
+    }
+
+    private Pipeline? GetExistingShadingPipeline(int mode, bool doubleSided, bool blend)
+        => blend ? (doubleSided ? _blendDouble[mode] : _blendSingle[mode]) : (doubleSided ? _opaqueDouble[mode] : _opaqueSingle[mode]);
+
+    private void SetShadingPipeline(int mode, bool doubleSided, bool blend, Pipeline pipeline)
+    {
+        if (blend)
+        {
+            if (doubleSided) _blendDouble[mode] = pipeline; else _blendSingle[mode] = pipeline;
+        }
+        else
+        {
+            if (doubleSided) _opaqueDouble[mode] = pipeline; else _opaqueSingle[mode] = pipeline;
+        }
+    }
+
+    // Returns true when the fragment shader of the mode exists. D3D11 Toon/Anime shaders compile on a
+    // worker thread on first request; until then the caller draws the mesh with PBR (no freeze).
+    private bool EnsureShadingShader(int mode)
+    {
+        if (mode <= 0) return true;
+        if (_shadingPS[mode] != null) return true;
+        string name = mode == 1 ? "toon" : "anime";
+        if (_backend == RenderBackend.D3D11)
+        {
+            string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
+            byte[]? dxbc = Volatile.Read(ref _shadingDxbc[mode]);
+            if (dxbc == null && !_shadingCacheChecked[mode])
+            {
+                _shadingCacheChecked[mode] = true;
+                dxbc = TryReadShadingCache(ShadingCachePath(name, hlsl));
+                if (dxbc != null) Volatile.Write(ref _shadingDxbc[mode], dxbc);
+            }
+            if (dxbc == null)
+            {
+                StartShadingCompile(mode);
+                return false;
+            }
+            _shadingPS[mode] = MakeShader(name, ShaderStages.Fragment, hlsl, "PSMain", dxbc, ShaderLayouts.Pbr);
+        }
+        else
+        {
+            string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
+            _shadingPS[mode] = MakeShader(name, ShaderStages.Fragment, hlsl, "PSMain", null, ShaderLayouts.Pbr);
+        }
+        return _shadingPS[mode] != null;
+    }
+
+    // Builds only the shading pipeline a mesh needs (mode x double-sided x blend) on first use. PBR, Toon and
+    // Anime pipelines are never created at viewport start, so opening the app or the editor stays fast.
+    private Pipeline GetShadingPipeline(int mode, bool doubleSided, bool blend)
     {
         mode = Math.Clamp(mode, 0, 2);
-        if (_opaqueSingle[mode] != null) return;
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
-        Shader? ps = _shadingPS[mode];
-        double shaderMs = 0;
-        bool usedPrecompiled = false;
-        if (ps == null)
-        {
-            string name = mode == 1 ? "toon" : "anime";
-            string hlsl = mode == 1 ? Shaders.ToonVariantHlsl : Shaders.AnimeVariantHlsl;
-            byte[]? dxbc = _backend == RenderBackend.D3D11 ? Volatile.Read(ref _shadingDxbc[mode]) : null;
-            usedPrecompiled = dxbc != null;
-            ps = MakeShader(name, ShaderStages.Fragment, hlsl, "PSMain", dxbc, ShaderLayouts.Pbr);
-            _shadingPS[mode] = ps;
-            shaderMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        }
-        bool precompiled = usedPrecompiled;
-        long pipelineStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        var set = new ShaderSetDescription(new[] { _meshLayout }, new[] { _pbrVS!, ps });
-        _opaqueSingle[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _singleSidedRaster, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
-        _opaqueDouble[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _doubleSidedRaster, BlendStateDescription.SingleDisabled, DepthStencilStateDescription.DepthOnlyLessEqual));
-        _blendSingle[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _singleSidedRaster, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
-        _blendDouble[mode] = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, _doubleSidedRaster, BlendStateDescription.SingleAlphaBlend, DepthStencilStateDescription.DepthOnlyLessEqualRead));
-        double pipelineMs = System.Diagnostics.Stopwatch.GetElapsedTime(pipelineStart).TotalMilliseconds;
-        double totalMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        DiagLog?.Invoke($"shading-build mode={mode} {(precompiled ? "precompiled" : "sync")} shader={shaderMs:0} pipelines={pipelineMs:0} total={totalMs:0}");
+        var existing = GetExistingShadingPipeline(mode, doubleSided, blend);
+        if (existing != null) return existing;
+        if (!EnsureShadingShader(mode))
+            return GetShadingPipeline(0, doubleSided, blend);
+        long start = Stopwatch.GetTimestamp();
+        var set = new ShaderSetDescription(new[] { _meshLayout }, new[] { _pbrVS!, _shadingPS[mode]! });
+        var raster = doubleSided ? _doubleSidedRaster : _singleSidedRaster;
+        var blendState = blend ? BlendStateDescription.SingleAlphaBlend : BlendStateDescription.SingleDisabled;
+        var depth = blend ? DepthStencilStateDescription.DepthOnlyLessEqualRead : DepthStencilStateDescription.DepthOnlyLessEqual;
+        var pipeline = _factory.CreateGraphicsPipeline(ShadingPipelineDesc(set, raster, blendState, depth));
+        SetShadingPipeline(mode, doubleSided, blend, pipeline);
+        DiagLog?.Invoke($"shading-build mode={mode} double={doubleSided} blend={blend} ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}");
+        return pipeline;
     }
 
     private void BuildPipelines(
@@ -823,7 +868,6 @@ public sealed class Renderer : IDisposable
 
         _singleSidedRaster = singleSided;
         _doubleSidedRaster = doubleSided;
-        EnsureShadingPipelines(0);
 
         wire = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -2103,6 +2147,43 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>Updates the preview animation without rebuilding the evaluator when the animation object is the
+    /// same one, so dragging a pose only resamples the pose. Replaces the old animation list first when the
+    /// animation instance changes (pending pose with Auto-key off or update).</summary>
+    public void SetPreviewAnimation(AnimationData animation, double seconds)
+    {
+        if (_disposed || _scene == null || animation == null) return;
+        bool same = _scene.Animations.Count == 1 && ReferenceEquals(_scene.Animations[0], animation)
+            && _animator != null && _animationIndex == 0;
+        if (!same)
+        {
+            _scene.Animations.Clear();
+            _scene.Animations.Add(animation);
+            _animator = new SceneAnimator(_scene);
+            if (animation.Playable)
+            {
+                _animationIndex = 0;
+                _animationTime = 0;
+                _animFrameAccumulator = 0;
+                _animationPlaying = false;
+            }
+            else
+            {
+                _animationIndex = -1;
+                _animationTime = 0;
+                _animator.Apply(-1, 0);
+            }
+            _dirty = true;
+        }
+        if (_animator != null && _animationIndex >= 0)
+        {
+            _animationTime = Math.Clamp(seconds, 0, animation.Duration);
+            _animFrameAccumulator = 0;
+            _animator.Apply(_animationIndex, _animationTime);
+            _dirty = true;
+        }
+    }
+
     public void SetAnimationTime(double seconds)
     {
         if (_animator == null || _animationIndex < 0) return;
@@ -2208,7 +2289,6 @@ public sealed class Renderer : IDisposable
     public void RenderFrame(double dt)
     {
         if (_disposed || _isOffscreen) return;
-        if ((Volatile.Read(ref _shadingCompiledMask) & ~_shadingAppliedMask) != 0) ApplyPrecompiledShading();
         if (_scene == null) return;
         if (!ReferenceEquals(_loadedEnvironment, _settings.Environment)) UpdateEnvironmentResources();
         AdvanceAnimation(dt);
@@ -2681,8 +2761,7 @@ public sealed class Renderer : IDisposable
             {
                 if (item.IsBlend || !item.Visible) continue;
                 int shadingMode = Math.Clamp(EffectiveShadingMode(item), 0, 2);
-                EnsureShadingPipelines(shadingMode);
-                var pipeline = item.DoubleSided ? _opaqueDouble[shadingMode] : _opaqueSingle[shadingMode];
+                var pipeline = GetShadingPipeline(shadingMode, item.DoubleSided, false);
                 if (!ReferenceEquals(pipeline, boundPipeline))
                 {
                     _cl.SetPipeline(pipeline);
@@ -2773,8 +2852,7 @@ public sealed class Renderer : IDisposable
                 {
                     if (!item.Visible) continue;
                     int shadingMode = Math.Clamp(EffectiveShadingMode(item), 0, 2);
-                    EnsureShadingPipelines(shadingMode);
-                    var pipeline = item.DoubleSided ? _blendDouble[shadingMode] : _blendSingle[shadingMode];
+                    var pipeline = GetShadingPipeline(shadingMode, item.DoubleSided, true);
                     if (!ReferenceEquals(pipeline, boundPipeline))
                     {
                         _cl.SetPipeline(pipeline);
@@ -3398,7 +3476,237 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>Shows the transform handle on a selected bone for the Animation Editor preview.
+    /// Mode 0 draws rotation rings, 1 draws move axes and 2 draws scale axes. Pass node -1 to hide it.</summary>
+    public void SetBoneGizmo(int nodeIndex, int mode)
+    {
+        if (nodeIndex < 0) nodeIndex = -1;
+        mode = Math.Clamp(mode, 0, 2);
+        if (_boneGizmoNode == nodeIndex && _boneGizmoMode == mode) return;
+        _boneGizmoNode = nodeIndex;
+        _boneGizmoMode = mode;
+        _boneGizmoHoverAxis = -1;
+        _dirty = true;
+    }
+
+    /// <summary>Sets ghost skeleton poses drawn in the preview (onion skin): world positions per node and a color.
+    /// Pass null or an empty list to clear them.</summary>
+    public void SetGhostSkeletons(IReadOnlyList<(Vector3[] Positions, Vector4 Color)>? ghosts)
+    {
+        _ghostSkeletons.Clear();
+        if (ghosts != null)
+        {
+            foreach (var ghost in ghosts)
+                if (ghost.Positions != null && ghost.Positions.Length > 0) _ghostSkeletons.Add(ghost);
+        }
+        _dirty = true;
+    }
+
+    /// <summary>Sets the motion path of the active bone drawn in the preview: a polyline of world points and
+    /// small spheres at the key frames. Pass null or empty lists to clear it.</summary>
+    public void SetMotionPath(IReadOnlyList<Vector3>? points, IReadOnlyList<Vector3>? keyPoints)
+    {
+        _motionPathPoints.Clear();
+        if (points != null) _motionPathPoints.AddRange(points);
+        _motionPathKeys.Clear();
+        if (keyPoints != null) _motionPathKeys.AddRange(keyPoints);
+        _dirty = true;
+    }
+
+    /// <summary>Shows or hides the IK target handle in the preview at a world position.</summary>
+    public void SetIkTarget(bool visible, Vector3 worldPosition)
+    {
+        if (!visible)
+        {
+            if (!_ikTargetVisible && !_ikTargetHover) return;
+            _ikTargetVisible = false;
+            _ikTargetHover = false;
+            _dirty = true;
+            return;
+        }
+        if (!float.IsFinite(worldPosition.X) || !float.IsFinite(worldPosition.Y) || !float.IsFinite(worldPosition.Z)) return;
+        if (_ikTargetVisible && Vector3.DistanceSquared(_ikTargetPosition, worldPosition) < 1e-12f) return;
+        _ikTargetVisible = true;
+        _ikTargetPosition = worldPosition;
+        _dirty = true;
+    }
+
+    /// <summary>Highlights the IK target handle when the mouse is over it.</summary>
+    public void SetIkTargetHover(bool hover)
+    {
+        if (_ikTargetHover == hover) return;
+        _ikTargetHover = hover;
+        _dirty = true;
+    }
+
+    /// <summary>Shows or hides the IK pole handle (knee or elbow bend direction) at a world position.</summary>
+    public void SetIkPole(bool visible, Vector3 worldPosition)
+    {
+        if (!visible)
+        {
+            if (!_ikPoleVisible && !_ikPoleHover) return;
+            _ikPoleVisible = false;
+            _ikPoleHover = false;
+            _dirty = true;
+            return;
+        }
+        if (!float.IsFinite(worldPosition.X) || !float.IsFinite(worldPosition.Y) || !float.IsFinite(worldPosition.Z)) return;
+        if (_ikPoleVisible && Vector3.DistanceSquared(_ikPolePosition, worldPosition) < 1e-12f) return;
+        _ikPoleVisible = true;
+        _ikPolePosition = worldPosition;
+        _dirty = true;
+    }
+
+    /// <summary>Highlights the IK pole handle when the mouse is over it.</summary>
+    public void SetIkPoleHover(bool hover)
+    {
+        if (_ikPoleHover == hover) return;
+        _ikPoleHover = hover;
+        _dirty = true;
+    }
+
+    /// <summary>Returns true when the IK pole handle is visible under a viewport pixel.</summary>
+    public bool TryPickIkPole(float pixelX, float pixelY, float radiusPx = 14f)
+    {
+        if (!_ikPoleVisible) return false;
+        if (!TryProjectToScreen(_ikPolePosition, out float px, out float py)) return false;
+        float dx = px - pixelX, dy = py - pixelY;
+        return dx * dx + dy * dy <= radiusPx * radiusPx;
+    }
+
+    /// <summary>Returns true when the IK target handle is visible under a viewport pixel.</summary>
+    public bool TryPickIkTarget(float pixelX, float pixelY, float radiusPx = 14f)
+    {
+        if (!_ikTargetVisible) return false;
+        if (!TryProjectToScreen(_ikTargetPosition, out float px, out float py)) return false;
+        float dx = px - pixelX, dy = py - pixelY;
+        return dx * dx + dy * dy <= radiusPx * radiusPx;
+    }
+
+    /// <summary>Highlights one axis of the bone transform handle (0=X, 1=Y, 2=Z; -1 clears it).</summary>
+    public void SetBoneGizmoHover(int axisIndex)
+    {
+        int next = axisIndex >= 0 && axisIndex <= 2 ? axisIndex : -1;
+        if (_boneGizmoHoverAxis == next) return;
+        _boneGizmoHoverAxis = next;
+        _dirty = true;
+    }
+
+    /// <summary>World rotation of a node in the pose that was applied last.</summary>
+    public bool TryGetNodeWorldRotation(int nodeIndex, out Quaternion rotation)
+    {
+        rotation = Quaternion.Identity;
+        return _animator != null && _animator.TryGetNodeWorldRotation(nodeIndex, out rotation);
+    }
+
+    /// <summary>Origin, world direction and length of one axis of the bone transform handle.</summary>
+    public bool TryGetBoneGizmoAxis(int nodeIndex, int axisIndex, out Vector3 origin, out Vector3 axisWorld, out float length)
+    {
+        origin = default;
+        axisWorld = default;
+        length = 0f;
+        if (axisIndex < 0 || axisIndex > 2 || _animator == null) return false;
+        if (!_animator.TryGetNodeWorldPosition(nodeIndex, out origin)) return false;
+        if (!_animator.TryGetNodeWorldRotation(nodeIndex, out var rotation)) return false;
+        var rotationMatrix = Matrix4x4.CreateFromQuaternion(rotation);
+        Vector3 unit = axisIndex == 0 ? Vector3.UnitX : axisIndex == 1 ? Vector3.UnitY : Vector3.UnitZ;
+        Vector3 dir = Vector3.TransformNormal(unit, rotationMatrix);
+        if (dir.LengthSquared() < 1e-12f) return false;
+        axisWorld = Vector3.Normalize(dir);
+        length = BoneGizmoLength();
+        return true;
+    }
+
+    private float BoneGizmoLength()
+    {
+        if (_scene == null || _scene.Bounds.IsEmpty) return 0.1f;
+        return MathF.Max(_scene.Bounds.Radius * 0.11f, 1e-4f);
+    }
+
+    private bool TryGetBoneGizmoFrame(out Vector3 origin, out Vector3[] axes, out float length)
+    {
+        origin = default;
+        axes = Array.Empty<Vector3>();
+        length = 0f;
+        if (_boneGizmoNode < 0 || _animator == null) return false;
+        if (!_animator.TryGetNodeWorldPosition(_boneGizmoNode, out origin)) return false;
+        if (!_animator.TryGetNodeWorldRotation(_boneGizmoNode, out var rotation)) return false;
+        var m = Matrix4x4.CreateFromQuaternion(rotation);
+        var result = new Vector3[3];
+        Vector3[] units = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
+        for (int i = 0; i < 3; i++)
+        {
+            Vector3 d = Vector3.TransformNormal(units[i], m);
+            result[i] = d.LengthSquared() > 1e-12f ? Vector3.Normalize(d) : units[i];
+        }
+        axes = result;
+        length = BoneGizmoLength();
+        return true;
+    }
+
+    /// <summary>Returns the transform-handle axis under a viewport pixel (0=X, 1=Y, 2=Z), or false when the click misses.</summary>
+    public bool TryPickBoneGizmo(float pixelX, float pixelY, out int axisIndex, float radiusPx = 12f)
+    {
+        axisIndex = -1;
+        if (_width < 4 || _height < 4) return false;
+        if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return false;
+        float best = radiusPx;
+        float ring = length * 0.8f;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            Vector3 dir = axes[axis];
+            if (_boneGizmoMode == 0)
+            {
+                Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+                Vector3 v = Vector3.Cross(dir, u);
+                const int segments = 36;
+                bool prevOk = false;
+                float prevX = 0f, prevY = 0f;
+                for (int s = 0; s <= segments; s++)
+                {
+                    float a = MathF.PI * 2f * s / segments;
+                    Vector3 p = origin + (u * MathF.Cos(a) + v * MathF.Sin(a)) * ring;
+                    bool ok = TryProjectToScreen(p, out float px, out float py);
+                    if (ok && prevOk)
+                    {
+                        float d = DistancePointSegment(pixelX, pixelY, prevX, prevY, px, py);
+                        if (d < best) { best = d; axisIndex = axis; }
+                    }
+                    prevOk = ok;
+                    prevX = px;
+                    prevY = py;
+                }
+            }
+            else
+            {
+                Vector3 tip = origin + dir * length;
+                if (!TryProjectToScreen(origin, out float ox, out float oy)) continue;
+                if (!TryProjectToScreen(tip, out float tx, out float ty)) continue;
+                float d = DistancePointSegment(pixelX, pixelY, ox, oy, tx, ty);
+                if (d < best) { best = d; axisIndex = axis; }
+            }
+        }
+        return axisIndex >= 0;
+    }
+
+    private static float DistancePointSegment(float px, float py, float ax, float ay, float bx, float by)
+    {
+        float dx = bx - ax, dy = by - ay;
+        float len2 = dx * dx + dy * dy;
+        float t = len2 > 1e-8f ? Math.Clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0f, 1f) : 0f;
+        float cx = ax + dx * t, cy = ay + dy * t;
+        return MathF.Sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+    }
+
     /// <summary>World position of a node in the pose that was applied last.</summary>
+    /// <summary>Centers the orbit camera on a node without changing the orbit angles (F key in the editor).</summary>
+    public bool FocusNode(int nodeIndex)
+    {
+        if (!TryGetNodeWorldPosition(nodeIndex, out var position)) return false;
+        _camera.Target = position;
+        return true;
+    }
+
     public bool TryGetNodeWorldPosition(int nodeIndex, out Vector3 position)
     {
         position = default;
@@ -3462,8 +3770,8 @@ public sealed class Renderer : IDisposable
     {
         _overlayLineCount = 0;
         _overlayTriCount = 0;
-        if (_poseHandles.Count == 0 || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
-        float radius = MathF.Max(_scene.Bounds.Radius * 0.016f, 1e-4f);
+        if ((_poseHandles.Count == 0 && !_ikTargetVisible && !_ikPoleVisible && _ghostSkeletons.Count == 0 && _motionPathPoints.Count == 0 && _motionPathKeys.Count == 0)
+            || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
         var lineColor = new Vector4(0.35f, 0.85f, 1f, 0.75f);
         var modifiedLineColor = new Vector4(1f, 0.27f, 0.27f, 0.80f);
         var normalColor = new Vector4(0.55f, 0.9f, 1f, 0.95f);
@@ -3481,6 +3789,11 @@ public sealed class Renderer : IDisposable
             bool modified = _poseModified.Contains(node) || _poseModified.Contains(parent);
             AddOverlayLine(a, b, modified ? modifiedLineColor : lineColor);
         }
+        AddGhostSkeletonLines();
+        AddMotionPathLines();
+        AddBoneGizmoLines();
+        AddIkTargetLines();
+        AddIkPoleLines();
         _overlayLineCount = (uint)_overlayScratch.Count;
         foreach (int node in _poseHandles)
         {
@@ -3488,11 +3801,16 @@ public sealed class Renderer : IDisposable
             bool selected = node == _poseSelectedNode;
             bool hover = node == _poseHoverNode;
             bool modified = _poseModified.Contains(node);
-            float r = selected ? radius * 1.45f : hover ? radius * 1.3f : radius;
+            // Keep bone handles a small, fixed size on screen so zooming in never covers the model.
+            float r = OverlayPixelRadius(pos, selected ? 6.2f : hover ? 5.4f : 4.0f);
             var color = selected ? selectedColor : hover ? hoverColor : modified ? modifiedColor : normalColor;
-            if (selected || hover) AddOverlaySphere(pos, r * 1.9f, new Vector4(color.X, color.Y, color.Z, 0.22f));
+            if (selected || hover) AddOverlaySphere(pos, r * 2.2f, new Vector4(color.X, color.Y, color.Z, 0.16f));
             AddOverlaySphere(pos, r, color);
         }
+        AddBoneGizmoSolids();
+        AddIkTargetSolids();
+        AddIkPoleSolids();
+        AddMotionPathSolids();
         _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
         int total = _overlayScratch.Count;
         if (total == 0) return false;
@@ -3505,6 +3823,179 @@ public sealed class Renderer : IDisposable
         var data = _overlayScratch.ToArray();
         _device.UpdateBuffer(_poseBuffer, 0, data);
         return true;
+    }
+
+    /// <summary>World-space radius that projects to roughly the requested pixel radius at a world point.</summary>
+    private float OverlayPixelRadius(Vector3 worldPos, float pixels)
+    {
+        if (_height < 4 || _width < 4) return 0.001f;
+        float depth = _camera.Orthographic
+            ? MathF.Max(_camera.Distance, 1e-4f)
+            : MathF.Max(Vector3.Dot(worldPos - _camera.Position, _camera.Forward), 1e-4f);
+        float worldHeight = 2f * depth * MathF.Tan(_camera.FieldOfViewDeg * MathF.PI / 360f);
+        return MathF.Max(1e-5f, pixels * worldHeight / _height);
+    }
+
+    private static readonly Vector4[] BoneGizmoColors =
+    {
+        new(0.96f, 0.33f, 0.38f, 1f),
+        new(0.52f, 0.90f, 0.42f, 1f),
+        new(0.32f, 0.58f, 1.0f, 1f)
+    };
+
+    private static Vector4 BoneGizmoColor(int axis, bool hover)
+    {
+        var c = BoneGizmoColors[axis];
+        if (!hover) return c;
+        return new Vector4(MathF.Min(1f, c.X * 1.2f + 0.25f), MathF.Min(1f, c.Y * 1.2f + 0.25f), MathF.Min(1f, c.Z * 1.2f + 0.25f), 1f);
+    }
+
+    private void AddBoneGizmoLines()
+    {
+        if (_boneGizmoNode < 0) return;
+        if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return;
+        float ring = length * 0.8f;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            Vector3 dir = axes[axis];
+            var color = BoneGizmoColor(axis, axis == _boneGizmoHoverAxis);
+            if (_boneGizmoMode == 0)
+            {
+                Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+                Vector3 v = Vector3.Cross(dir, u);
+                const int segments = 40;
+                Vector3 prev = origin + u * ring;
+                for (int s = 1; s <= segments; s++)
+                {
+                    float a = MathF.PI * 2f * s / segments;
+                    Vector3 p = origin + (u * MathF.Cos(a) + v * MathF.Sin(a)) * ring;
+                    AddOverlayLine(prev, p, color);
+                    prev = p;
+                }
+            }
+            else
+            {
+                Vector3 tip = origin + dir * length;
+                AddOverlayLine(origin, tip, color);
+                if (_boneGizmoMode == 1)
+                {
+                    // Arrow wings for the move handle.
+                    Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+                    Vector3 v = Vector3.Cross(dir, u);
+                    float back = length * 0.2f, side = length * 0.075f;
+                    AddOverlayLine(tip - dir * back + u * side, tip, color);
+                    AddOverlayLine(tip - dir * back - u * side, tip, color);
+                    AddOverlayLine(tip - dir * back + v * side, tip, color);
+                    AddOverlayLine(tip - dir * back - v * side, tip, color);
+                }
+                else
+                {
+                    // Wire cube at the tip for the scale handle.
+                    Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+                    Vector3 v = Vector3.Cross(dir, u);
+                    float hs = length * 0.075f;
+                    var corners = new Vector3[8];
+                    for (int k = 0; k < 8; k++)
+                        corners[k] = tip + dir * (((k & 1) == 0) ? -hs : hs) + u * (((k & 2) == 0) ? -hs : hs) + v * (((k & 4) == 0) ? -hs : hs);
+                    int[] edges = { 0, 1, 0, 2, 0, 4, 1, 3, 1, 5, 2, 3, 2, 6, 3, 7, 4, 5, 4, 6, 5, 7, 6, 7 };
+                    for (int e = 0; e < edges.Length; e += 2)
+                        AddOverlayLine(corners[edges[e]], corners[edges[e + 1]], color);
+                }
+            }
+        }
+    }
+
+    private void AddGhostSkeletonLines()
+    {
+        if (_ghostSkeletons.Count == 0 || _scene == null) return;
+        int n = _scene.Nodes.Count;
+        foreach (var (positions, color) in _ghostSkeletons)
+        {
+            if (positions == null) continue;
+            for (int i = 0; i < n && i < positions.Length; i++)
+            {
+                int parent = _scene.Nodes[i].Parent;
+                if (parent < 0 || parent >= positions.Length) continue;
+                AddOverlayLine(positions[i], positions[parent], color);
+            }
+        }
+    }
+
+    private float MotionPathPointRadius() => _scene != null && !_scene.Bounds.IsEmpty ? MathF.Max(_scene.Bounds.Radius * 0.010f, 1e-4f) : 0.025f;
+
+    private void AddMotionPathLines()
+    {
+        if (_motionPathPoints.Count == 0) return;
+        var color = new Vector4(1f, 0.86f, 0.25f, 0.80f);
+        for (int i = 0; i + 1 < _motionPathPoints.Count; i++)
+        {
+            Vector3 a = _motionPathPoints[i];
+            Vector3 b = _motionPathPoints[i + 1];
+            if (Vector3.DistanceSquared(a, b) < 1e-12f) continue;
+            AddOverlayLine(a, b, color);
+        }
+    }
+
+    private void AddMotionPathSolids()
+    {
+        if (_motionPathKeys.Count == 0) return;
+        float radius = MotionPathPointRadius();
+        var color = new Vector4(1f, 0.72f, 0.15f, 1f);
+        foreach (var key in _motionPathKeys) AddOverlaySphere(key, radius, color);
+    }
+
+    private float IkTargetRadius() => _scene != null && !_scene.Bounds.IsEmpty ? MathF.Max(_scene.Bounds.Radius * 0.02f, 1e-4f) : 0.05f;
+
+    private void AddIkTargetLines()
+    {
+        if (!_ikTargetVisible) return;
+        float cross = IkTargetRadius() * 2.2f;
+        var color = _ikTargetHover ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(1f, 0.42f, 0.82f, 1f);
+        AddOverlayLine(_ikTargetPosition - Vector3.UnitX * cross, _ikTargetPosition + Vector3.UnitX * cross, color);
+        AddOverlayLine(_ikTargetPosition - Vector3.UnitY * cross, _ikTargetPosition + Vector3.UnitY * cross, color);
+        AddOverlayLine(_ikTargetPosition - Vector3.UnitZ * cross, _ikTargetPosition + Vector3.UnitZ * cross, color);
+    }
+
+    private void AddIkTargetSolids()
+    {
+        if (!_ikTargetVisible) return;
+        float radius = IkTargetRadius();
+        var color = _ikTargetHover ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(1f, 0.42f, 0.82f, 1f);
+        if (_ikTargetHover) AddOverlaySphere(_ikTargetPosition, radius * 1.8f, new Vector4(color.X, color.Y, color.Z, 0.30f));
+        AddOverlaySphere(_ikTargetPosition, radius, color);
+    }
+
+    private void AddIkPoleLines()
+    {
+        if (!_ikPoleVisible) return;
+        float cross = IkTargetRadius() * 2.2f;
+        var color = _ikPoleHover ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(0.30f, 0.95f, 0.65f, 1f);
+        AddOverlayLine(_ikPolePosition - Vector3.UnitX * cross, _ikPolePosition + Vector3.UnitX * cross, color);
+        AddOverlayLine(_ikPolePosition - Vector3.UnitY * cross, _ikPolePosition + Vector3.UnitY * cross, color);
+        AddOverlayLine(_ikPolePosition - Vector3.UnitZ * cross, _ikPolePosition + Vector3.UnitZ * cross, color);
+    }
+
+    private void AddIkPoleSolids()
+    {
+        if (!_ikPoleVisible) return;
+        float radius = IkTargetRadius() * 0.85f;
+        var color = _ikPoleHover ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(0.30f, 0.95f, 0.65f, 1f);
+        if (_ikPoleHover) AddOverlaySphere(_ikPolePosition, radius * 1.8f, new Vector4(color.X, color.Y, color.Z, 0.30f));
+        AddOverlaySphere(_ikPolePosition, radius, color);
+    }
+
+    private void AddBoneGizmoSolids()
+    {
+        if (_boneGizmoNode < 0) return;
+        if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return;
+        AddOverlaySphere(origin, length * 0.045f, new Vector4(0.92f, 0.94f, 1f, 0.9f));
+        for (int axis = 0; axis < 3; axis++)
+        {
+            var color = BoneGizmoColor(axis, axis == _boneGizmoHoverAxis);
+            Vector3 tip = origin + axes[axis] * length;
+            if (_boneGizmoMode == 1) AddOverlaySphere(tip, length * 0.05f, color);
+            else if (_boneGizmoMode == 2) AddOverlaySphere(tip, length * 0.035f, color);
+        }
     }
 
     private bool BuildGizmoOverlay()

@@ -125,6 +125,38 @@ public static class SceneCloner
                 Keys = mc.Keys.Select(AnimationCloner.CloneKey).ToArray()
             });
         }
+        foreach (var ev in anim.Events)
+            copy.Events.Add(new AnimationEventData { Name = ev.Name, Time = ev.Time, Data = ev.Data });
+        foreach (var marker in anim.Markers)
+            copy.Markers.Add(new AnimationMarkerData { Name = marker.Name, Time = marker.Time, Note = marker.Note });
+        foreach (var constraint in anim.Constraints)
+            copy.Constraints.Add(new AnimationConstraintData
+            {
+                Name = constraint.Name,
+                Kind = constraint.Kind,
+                NodeIndex = constraint.NodeIndex,
+                TargetNode = constraint.TargetNode,
+                TargetPosition = constraint.TargetPosition,
+                Weight = constraint.Weight,
+                Enabled = constraint.Enabled
+            });
+        foreach (var layer in anim.Layers)
+        {
+            var layerCopy = new AnimationLayerData
+            {
+                Name = layer.Name,
+                Weight = layer.Weight,
+                Blend = layer.Blend,
+                Enabled = layer.Enabled,
+                MaskNodes = new HashSet<int>(layer.MaskNodes),
+                Animation = AnimationCloner.Clone(layer.Animation)
+            };
+            layerCopy.Animation.Layers.Clear();
+            layerCopy.Animation.Events.Clear();
+            layerCopy.Animation.Markers.Clear();
+            layerCopy.Animation.Constraints.Clear();
+            copy.Layers.Add(layerCopy);
+        }
         return copy;
     }
 }

@@ -12,12 +12,16 @@ namespace Chowme.Controls;
 public sealed class DopesheetView : FrameworkElement
 {
     public const double RulerHeight = 28;
+    public const double MasterRowHeight = 20;
+    public const double HeaderHeight = RulerHeight + MasterRowHeight;
     public const double RowHeight = 22;
     public const double LeftPad = 10;
 
-    private enum DragMode { None, Cursor, Keys }
+    private enum DragMode { None, Cursor, Keys, Marquee, RangeStart, RangeEnd }
 
     private static readonly Brush RulerBackground = Frozen(Color.FromRgb(0x20, 0x24, 0x33));
+    private static readonly Brush MasterRowBackground = Frozen(Color.FromRgb(0x1A, 0x1E, 0x2B));
+    private static readonly Brush MasterKeyBrush = Frozen(Color.FromRgb(0xFF, 0xF0, 0xC2));
     private static readonly Brush RowAlternate = Frozen(Color.FromRgb(0x1C, 0x20, 0x2C));
     private static readonly Brush RowLine = Frozen(Color.FromRgb(0x2E, 0x33, 0x45));
     private static readonly Brush TextDim = Frozen(Color.FromRgb(0x9A, 0xA3, 0xBF));
@@ -25,20 +29,40 @@ public sealed class DopesheetView : FrameworkElement
     private static readonly Brush KeySelectedBrush = Frozen(Color.FromRgb(0xFF, 0xD2, 0x4A));
     private static readonly Brush KeyStroke = Frozen(Color.FromRgb(0x12, 0x15, 0x1E));
     private static readonly Brush CursorBrush = Frozen(Color.FromRgb(0x4A, 0xDE, 0x80));
+    private static readonly Brush MarqueeFill = Frozen(Color.FromArgb(38, 0x8E, 0xC5, 0xFF));
+    private static readonly Brush RangeMask = Frozen(Color.FromArgb(76, 0x06, 0x08, 0x10));
+    private static readonly Brush RangeInBrush = Frozen(Color.FromRgb(0x4A, 0xDE, 0x80));
+    private static readonly Brush RangeOutBrush = Frozen(Color.FromRgb(0xF5, 0xA6, 0x23));
     private static readonly Pen GridPen = FrozenPen(Color.FromArgb(38, 255, 255, 255));
     private static readonly Pen SecondPen = FrozenPen(Color.FromArgb(88, 255, 255, 255));
     private static readonly Pen RowLinePen = new(RowLine, 1);
     private static readonly Pen KeyStrokePen = new(KeyStroke, 1);
     private static readonly Pen CursorPen = new(CursorBrush, 1.5);
+    private static readonly Pen MarqueePen = FrozenPen(Color.FromRgb(0x8E, 0xC5, 0xFF));
+    private static readonly Pen RangeInPen = FrozenPen(Color.FromRgb(0x4A, 0xDE, 0x80));
+    private static readonly Pen RangeOutPen = FrozenPen(Color.FromRgb(0xF5, 0xA6, 0x23));
+    private static readonly Brush MarkerBrush = Frozen(Color.FromRgb(0xC8, 0x9B, 0xFF));
+    private static readonly Pen MarkerPen = FrozenPen(Color.FromArgb(170, 0xC8, 0x9B, 0xFF));
+    private static readonly Brush EventBrush = Frozen(Color.FromRgb(0xFF, 0x9F, 0x43));
+    private static readonly Pen EventPen = FrozenPen(Color.FromRgb(0xFF, 0x9F, 0x43));
 
     private double _frameWidth = 14;
     private DragMode _drag = DragMode.None;
     private int _dragAnchorFrame;
+    private AnimationKeyRef? _anchorKey;
+    private string _filter = "";
+    private Point _marqueeStart;
+    private Point _marqueeEnd;
+    private bool _editGroupOpen;
+    private bool _rangeEnabled;
+    private int _rangeStart;
+    private int _rangeEnd;
 
     public AnimationEditSession? Session { get; private set; }
     public event EventHandler? FrameChanged;
     public event EventHandler? SelectionChanged;
     public event EventHandler? SessionChanged;
+    public event Action<int, int>? RangeChanged;
 
     public DopesheetView()
     {
@@ -62,10 +86,25 @@ public sealed class DopesheetView : FrameworkElement
         }
     }
 
+    /// <summary>Row filter text: shows only rows whose bone name or property label contains it.</summary>
+    public string Filter
+    {
+        get => _filter;
+        set
+        {
+            string next = value ?? "";
+            if (_filter == next) return;
+            _filter = next;
+            InvalidateMeasure();
+            InvalidateVisual();
+        }
+    }
+
     public void SetSession(AnimationEditSession? session)
     {
         Session = session;
         _drag = DragMode.None;
+        _editGroupOpen = false;
         InvalidateMeasure();
         InvalidateVisual();
     }
@@ -76,6 +115,32 @@ public sealed class DopesheetView : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>Sets the playback range marks drawn on the timeline (in and out frames).</summary>
+    public void SetPlaybackRange(bool enabled, int start, int end)
+    {
+        _rangeEnabled = enabled;
+        _rangeStart = Math.Max(0, start);
+        _rangeEnd = Math.Max(_rangeStart, end);
+        InvalidateVisual();
+    }
+
+    private List<AnimationPropertyRow> GetRows()
+    {
+        var rows = Session?.Rows() ?? (IReadOnlyList<AnimationPropertyRow>)Array.Empty<AnimationPropertyRow>();
+        if (string.IsNullOrWhiteSpace(_filter)) return rows.ToList();
+        string filter = _filter.Trim();
+        return rows.Where(r => r.NodeName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                               KindLabel(r.Kind).Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    private static string KindLabel(AnimationPropertyKind kind) => kind switch
+    {
+        AnimationPropertyKind.Position => Loc.T("yoink.editor.property.position"),
+        AnimationPropertyKind.Rotation => Loc.T("yoink.editor.property.rotation"),
+        AnimationPropertyKind.Scale => Loc.T("yoink.editor.property.scale"),
+        _ => kind.ToString()
+    };
+
     protected override Size MeasureOverride(Size availableSize)
     {
         double width = 240;
@@ -83,8 +148,8 @@ public sealed class DopesheetView : FrameworkElement
         if (Session != null)
         {
             width = LeftPad * 2 + (Session.LastFrame + 1) * FrameWidth;
-            int rows = Session.Rows().Count;
-            height = RulerHeight + Math.Max(1, rows) * RowHeight + 10;
+            int rows = GetRows().Count;
+            height = HeaderHeight + Math.Max(1, rows) * RowHeight + 10;
         }
         return new Size(width, height);
     }
@@ -94,7 +159,7 @@ public sealed class DopesheetView : FrameworkElement
         if (Session == null) return;
         double width = ActualWidth;
         double height = ActualHeight;
-        var rows = Session.Rows();
+        var rows = GetRows();
         double frameWidth = FrameWidth;
         int lastFrame = Session.LastFrame;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -104,13 +169,15 @@ public sealed class DopesheetView : FrameworkElement
 
         for (int r = 0; r < rows.Count; r++)
         {
-            double y = RulerHeight + r * RowHeight;
+            double y = HeaderHeight + r * RowHeight;
             if ((r & 1) == 1) dc.DrawRectangle(RowAlternate, null, new Rect(0, y, width, RowHeight));
             dc.DrawLine(RowLinePen, new Point(0, y + RowHeight), new Point(width, y + RowHeight));
         }
 
         dc.DrawRectangle(RulerBackground, null, new Rect(0, 0, width, RulerHeight));
+        dc.DrawRectangle(MasterRowBackground, null, new Rect(0, RulerHeight, width, MasterRowHeight));
         dc.DrawLine(RowLinePen, new Point(0, RulerHeight), new Point(width, RulerHeight));
+        dc.DrawLine(RowLinePen, new Point(0, HeaderHeight), new Point(width, HeaderHeight));
 
         int fps = Math.Max(1, (int)Math.Round(Session.Fps));
         bool drawEveryFrame = frameWidth >= 7;
@@ -134,7 +201,7 @@ public sealed class DopesheetView : FrameworkElement
         for (int r = 0; r < rows.Count; r++)
         {
             var row = rows[r];
-            double cy = RulerHeight + r * RowHeight + RowHeight / 2;
+            double cy = HeaderHeight + r * RowHeight + RowHeight / 2;
             foreach (int frame in row.Frames)
             {
                 double cx = X(frame);
@@ -153,6 +220,50 @@ public sealed class DopesheetView : FrameworkElement
             }
         }
 
+        // Master keys: one diamond per frame with keys in any row. Clicking or dragging a master key affects
+        // every key at that frame (all rows below).
+        var masterFrames = MasterFrames(rows);
+        double masterCy = RulerHeight + MasterRowHeight / 2;
+        foreach (int frame in masterFrames)
+        {
+            double cx = X(frame);
+            bool selected = MasterFrameSelected(rows, frame);
+            double s = selected ? 5.5 : 4.5;
+            var geometry = new StreamGeometry();
+            using (var g = geometry.Open())
+            {
+                g.BeginFigure(new Point(cx, masterCy - s), true, true);
+                g.LineTo(new Point(cx + s, masterCy), true, false);
+                g.LineTo(new Point(cx, masterCy + s), true, false);
+                g.LineTo(new Point(cx - s, masterCy), true, false);
+            }
+            geometry.Freeze();
+            dc.DrawGeometry(selected ? KeySelectedBrush : MasterKeyBrush, KeyStrokePen, geometry);
+        }
+
+        // Markers and events: vertical lines for markers, small diamonds on the ruler for events.
+        foreach (var marker in Session.Markers)
+        {
+            double mx = X((int)Math.Round(marker.Time * Session.Fps));
+            dc.DrawLine(MarkerPen, new Point(mx, RulerHeight), new Point(mx, height));
+            var label = new FormattedText(marker.Name, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 9, MarkerBrush, dpi);
+            dc.DrawText(label, new Point(mx + 3, RulerHeight + 2));
+        }
+        foreach (var ev in Session.Events)
+        {
+            double ex = X((int)Math.Round(ev.Time * Session.Fps));
+            var geometry = new StreamGeometry();
+            using (var g = geometry.Open())
+            {
+                g.BeginFigure(new Point(ex, 12), true, true);
+                g.LineTo(new Point(ex + 4, 16), true, false);
+                g.LineTo(new Point(ex, 20), true, false);
+                g.LineTo(new Point(ex - 4, 16), true, false);
+            }
+            geometry.Freeze();
+            dc.DrawGeometry(EventBrush, EventPen, geometry);
+        }
+
         double cursorX = X(Session.CurrentFrame);
         dc.DrawLine(CursorPen, new Point(cursorX, 0), new Point(cursorX, height));
         var triangle = new StreamGeometry();
@@ -164,6 +275,28 @@ public sealed class DopesheetView : FrameworkElement
         }
         triangle.Freeze();
         dc.DrawGeometry(CursorBrush, null, triangle);
+
+        if (_rangeEnabled && lastFrame > 0)
+        {
+            double xIn = X(Math.Clamp(_rangeStart, 0, lastFrame));
+            double xOut = X(Math.Clamp(_rangeEnd, 0, lastFrame));
+            double xEnd = X(lastFrame);
+            if (xIn > 0) dc.DrawRectangle(RangeMask, null, new Rect(0, RulerHeight, xIn, Math.Max(0, height - RulerHeight)));
+            if (xOut < xEnd) dc.DrawRectangle(RangeMask, null, new Rect(xOut, RulerHeight, xEnd - xOut, Math.Max(0, height - RulerHeight)));
+            dc.DrawLine(RangeInPen, new Point(xIn, 0), new Point(xIn, height));
+            dc.DrawLine(RangeOutPen, new Point(xOut, 0), new Point(xOut, height));
+            var inLabel = new FormattedText("In", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 9, RangeInBrush, dpi);
+            var outLabel = new FormattedText("Out", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 9, RangeOutBrush, dpi);
+            dc.DrawText(inLabel, new Point(Math.Min(width - inLabel.Width - 2, xIn + 3), RulerHeight - inLabel.Height - 1));
+            dc.DrawText(outLabel, new Point(Math.Max(2, Math.Min(width - outLabel.Width - 2, xOut - outLabel.Width - 3)), RulerHeight - outLabel.Height - 1));
+        }
+        if (_drag == DragMode.Marquee)
+        {
+            double x = Math.Min(_marqueeStart.X, _marqueeEnd.X);
+            double y = Math.Min(_marqueeStart.Y, _marqueeEnd.Y);
+            var rect = new Rect(x, y, Math.Abs(_marqueeStart.X - _marqueeEnd.X), Math.Abs(_marqueeStart.Y - _marqueeEnd.Y));
+            dc.DrawRectangle(MarqueeFill, MarqueePen, rect);
+        }
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -174,40 +307,93 @@ public sealed class DopesheetView : FrameworkElement
         var p = e.GetPosition(this);
         if (p.Y < RulerHeight)
         {
+            if (_rangeEnabled && Session != null)
+            {
+                double inX = LeftPad + Math.Clamp(_rangeStart, 0, Session.LastFrame) * FrameWidth;
+                double outX = LeftPad + Math.Clamp(_rangeEnd, 0, Session.LastFrame) * FrameWidth;
+                double dIn = Math.Abs(p.X - inX);
+                double dOut = Math.Abs(p.X - outX);
+                if (dIn <= 6 || dOut <= 6)
+                {
+                    _drag = dIn <= dOut ? DragMode.RangeStart : DragMode.RangeEnd;
+                    CaptureMouse();
+                    e.Handled = true;
+                    return;
+                }
+            }
             _drag = DragMode.Cursor;
             CaptureMouse();
             SetCursorFromX(p.X);
             e.Handled = true;
             return;
         }
-        var rows = Session.Rows();
-        int rowIndex = (int)((p.Y - RulerHeight) / RowHeight);
-        if (rowIndex < 0 || rowIndex >= rows.Count)
+        var rows = GetRows();
+        if (p.Y < HeaderHeight)
         {
-            Session.ClearSelection();
-            SelectionChanged?.Invoke(this, EventArgs.Empty);
-            InvalidateVisual();
+            int masterFrame = FrameFromX(p.X);
+            double masterCenter = LeftPad + masterFrame * FrameWidth;
+            if (MasterFrames(rows).Contains(masterFrame) && Math.Abs(p.X - masterCenter) <= Math.Max(7, FrameWidth * 0.45))
+            {
+                bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                Session.SelectKeysAtFrame(masterFrame, ctrl);
+                _anchorKey = null;
+                _dragAnchorFrame = masterFrame;
+                _drag = Session.SelectedKeys.Count > 0 ? DragMode.Keys : DragMode.None;
+                if (_drag == DragMode.Keys)
+                {
+                    Session.BeginEditGroup();
+                    _editGroupOpen = true;
+                    CaptureMouse();
+                }
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+            _drag = DragMode.Marquee;
+            _marqueeStart = _marqueeEnd = p;
+            CaptureMouse();
+            e.Handled = true;
             return;
         }
-        var row = rows[rowIndex];
-        int hit = HitKey(row, p.X);
-        if (hit >= 0)
+        int rowIndex = (int)((p.Y - HeaderHeight) / RowHeight);
+        if (rowIndex >= 0 && rowIndex < rows.Count)
         {
-            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-            Session.SelectKey(new AnimationKeyRef(row.NodeIndex, row.Kind, hit), ctrl);
-            _drag = DragMode.Keys;
-            _dragAnchorFrame = FrameFromX(p.X);
-            CaptureMouse();
-            SelectionChanged?.Invoke(this, EventArgs.Empty);
-            InvalidateVisual();
-            e.Handled = true;
+            var row = rows[rowIndex];
+            int hit = HitKey(row, p.X);
+            if (hit >= 0)
+            {
+                bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                var keyHit = new AnimationKeyRef(row.NodeIndex, row.Kind, hit);
+                if (shift && _anchorKey is { } anchor && anchor.NodeIndex == keyHit.NodeIndex && anchor.Kind == keyHit.Kind)
+                {
+                    Session.SelectKeyRange(anchor, keyHit, ctrl);
+                }
+                else
+                {
+                    Session.SelectKey(keyHit, ctrl);
+                    _anchorKey = keyHit;
+                }
+                _dragAnchorFrame = hit;
+                _drag = Session.SelectedKeys.Contains(keyHit) ? DragMode.Keys : DragMode.None;
+                if (_drag == DragMode.Keys)
+                {
+                    Session.BeginEditGroup();
+                    _editGroupOpen = true;
+                    CaptureMouse();
+                }
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
         }
-        else
-        {
-            Session.ClearSelection();
-            SelectionChanged?.Invoke(this, EventArgs.Empty);
-            InvalidateVisual();
-        }
+        // Empty area: start a selection rectangle (Ctrl adds to the selection).
+        _drag = DragMode.Marquee;
+        _marqueeStart = _marqueeEnd = p;
+        CaptureMouse();
+        e.Handled = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -218,6 +404,30 @@ public sealed class DopesheetView : FrameworkElement
         if (_drag == DragMode.Cursor)
         {
             SetCursorFromX(p.X);
+            return;
+        }
+        if (_drag == DragMode.Marquee)
+        {
+            _marqueeEnd = p;
+            InvalidateVisual();
+            return;
+        }
+        if (_drag == DragMode.RangeStart)
+        {
+            int start = Math.Clamp(FrameFromX(p.X), 0, _rangeEnd);
+            if (start == _rangeStart) return;
+            _rangeStart = start;
+            RangeChanged?.Invoke(_rangeStart, _rangeEnd);
+            InvalidateVisual();
+            return;
+        }
+        if (_drag == DragMode.RangeEnd)
+        {
+            int end = Math.Clamp(FrameFromX(p.X), _rangeStart, Session?.LastFrame ?? _rangeEnd);
+            if (end == _rangeEnd) return;
+            _rangeEnd = end;
+            RangeChanged?.Invoke(_rangeStart, _rangeEnd);
+            InvalidateVisual();
             return;
         }
         int frame = FrameFromX(p.X);
@@ -235,8 +445,75 @@ public sealed class DopesheetView : FrameworkElement
     {
         base.OnMouseLeftButtonUp(e);
         if (_drag == DragMode.None) return;
+        if (_drag == DragMode.Marquee)
+        {
+            _marqueeEnd = e.GetPosition(this);
+            var rect = new Rect(Math.Min(_marqueeStart.X, _marqueeEnd.X), Math.Min(_marqueeStart.Y, _marqueeEnd.Y),
+                Math.Abs(_marqueeStart.X - _marqueeEnd.X), Math.Abs(_marqueeStart.Y - _marqueeEnd.Y));
+            if (rect.Width < 3 && rect.Height < 3)
+            {
+                if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+                {
+                    Session?.ClearSelection();
+                    _anchorKey = null;
+                    SelectionChanged?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            else
+            {
+                SelectKeysInRect(rect, (Keyboard.Modifiers & ModifierKeys.Control) != 0);
+            }
+        }
+        if (_editGroupOpen)
+        {
+            Session?.EndEditGroup();
+            _editGroupOpen = false;
+        }
         _drag = DragMode.None;
         ReleaseMouseCapture();
+        InvalidateMeasure();
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    private void SelectKeysInRect(Rect rect, bool add)
+    {
+        if (Session == null) return;
+        if (!add) Session.ClearSelection();
+        var rows = GetRows();
+        // The yellow master keys at the top select every key at that frame, including all bones and properties.
+        double masterCy = RulerHeight + MasterRowHeight / 2;
+        foreach (int frame in MasterFrames(rows))
+        {
+            double cx = LeftPad + frame * FrameWidth;
+            if (!new Rect(cx - 5, masterCy - 5, 10, 10).IntersectsWith(rect)) continue;
+            Session.SelectKeysAtFrame(frame, true);
+        }
+        AnimationKeyRef? last = null;
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            double cy = HeaderHeight + r * RowHeight + RowHeight / 2;
+            foreach (int frame in row.Frames)
+            {
+                var point = new Point(LeftPad + frame * FrameWidth, cy);
+                if (!rect.Contains(point)) continue;
+                var keyRef = new AnimationKeyRef(row.NodeIndex, row.Kind, frame);
+                if (!Session.SelectedKeys.Contains(keyRef)) Session.SelectKey(keyRef, true);
+                last = keyRef;
+            }
+        }
+        if (last is { } anchor) _anchorKey = anchor;
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        FrameWidth = FrameWidth + (e.Delta > 0 ? 2 : -2);
+        SessionChanged?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
     }
 
@@ -245,10 +522,10 @@ public sealed class DopesheetView : FrameworkElement
         base.OnMouseRightButtonDown(e);
         if (Session == null) return;
         var p = e.GetPosition(this);
-        var rows = Session.Rows();
-        int rowIndex = p.Y >= RulerHeight ? (int)((p.Y - RulerHeight) / RowHeight) : -1;
+        var rows = GetRows();
+        int rowIndex = p.Y >= HeaderHeight ? (int)((p.Y - HeaderHeight) / RowHeight) : -1;
         AnimationPropertyRow? row = rowIndex >= 0 && rowIndex < rows.Count ? rows[rowIndex] : null;
-        int clickedFrame = p.Y >= RulerHeight ? FrameFromX(p.X) : Session.CurrentFrame;
+        int clickedFrame = p.Y >= HeaderHeight ? FrameFromX(p.X) : Session.CurrentFrame;
         if (row != null)
         {
             int hit = HitKey(row, p.X);
@@ -299,6 +576,31 @@ public sealed class DopesheetView : FrameworkElement
             Session.PasteAtCursor();
             RefreshAndNotify();
         };
+        var duplicate = new MenuItem { Header = Loc.T("yoink.editor.duplicateKey") };
+        duplicate.Click += (_, _) =>
+        {
+            if (Session == null) return;
+            if (Session.DuplicateSelectedKeys() > 0) RefreshAndNotify();
+        };
+        var pasteRow = new MenuItem { Header = Loc.T("yoink.editor.pasteRow"), IsEnabled = row != null && Session.HasClipboard };
+        if (row != null)
+        {
+            var pasteRowTarget = row;
+            pasteRow.Click += (_, _) =>
+            {
+                if (Session == null) return;
+                if (Session.PasteKeysToRow(pasteRowTarget.NodeIndex, pasteRowTarget.Kind, clickedFrame) > 0) RefreshAndNotify();
+            };
+        }
+        var mirrorKeys = new MenuItem { Header = Loc.T("yoink.editor.mirrorKeys"), IsEnabled = Session.SelectedKeys.Count > 0 };
+        mirrorKeys.Click += (_, _) =>
+        {
+            if (Session == null) return;
+            if (Session.MirrorSelectedKeys() > 0) RefreshAndNotify();
+        };
+        menu.Items.Add(duplicate);
+        menu.Items.Add(pasteRow);
+        menu.Items.Add(mirrorKeys);
         menu.Items.Add(delete);
         menu.Items.Add(copy);
         menu.Items.Add(paste);
@@ -318,6 +620,8 @@ public sealed class DopesheetView : FrameworkElement
     {
         if (Session == null) return;
         int frame = FrameFromX(x);
+        if (Session.PlaybackRangeEnabled)
+            frame = Math.Clamp(frame, Session.PlaybackRangeStart, Session.PlaybackRangeEnd);
         if (Session.CurrentFrame == frame) return;
         Session.SetCurrentFrame(frame);
         InvalidateVisual();
@@ -336,6 +640,27 @@ public sealed class DopesheetView : FrameworkElement
         double center = LeftPad + frame * FrameWidth;
         if (Math.Abs(x - center) > Math.Max(7, FrameWidth * 0.45)) return -1;
         return Array.BinarySearch(row.Frames, frame) >= 0 ? frame : -1;
+    }
+
+    private static SortedSet<int> MasterFrames(List<AnimationPropertyRow> rows)
+    {
+        var frames = new SortedSet<int>();
+        foreach (var row in rows)
+            foreach (int frame in row.Frames) frames.Add(frame);
+        return frames;
+    }
+
+    private bool MasterFrameSelected(List<AnimationPropertyRow> rows, int frame)
+    {
+        if (Session == null) return false;
+        bool any = false;
+        foreach (var row in rows)
+        {
+            if (Array.BinarySearch(row.Frames, frame) < 0) continue;
+            any = true;
+            if (!Session.SelectedKeys.Contains(new AnimationKeyRef(row.NodeIndex, row.Kind, frame))) return false;
+        }
+        return any;
     }
 
     private static Brush Frozen(Color color)

@@ -30,6 +30,8 @@ public static class FbxExporter
         var writer = new Builder(scene, path, exportAnims);
         string content = writer.Build(ct);
         File.WriteAllText(path, content, new UTF8Encoding(false));
+        // Engines ignore custom animation stack properties, so the portable copy is a JSON sidecar.
+        AnimationEventsExport.WriteSidecar(path, exportAnims);
     }
 
     private sealed class Builder
@@ -114,6 +116,18 @@ public static class FbxExporter
             while (!used.Add(name))
                 name = $"{baseName}_{suffix++}";
             return name;
+        }
+
+        private static string SafeString(string? raw)
+        {
+            string text = raw ?? "";
+            var sb = new StringBuilder(text.Length);
+            foreach (char ch in text)
+            {
+                if (ch == '"' || ch == '\\' || char.IsControl(ch)) sb.Append(' ');
+                else sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private static string SafeName(string? raw, string fallback)
@@ -729,6 +743,20 @@ public static class FbxExporter
                 Line(_objects, 3, $"P: \"LocalStop\", \"KTime\", \"Time\", \"\",{stopTicks}");
                 Line(_objects, 3, "P: \"ReferenceStart\", \"KTime\", \"Time\", \"\",0");
                 Line(_objects, 3, $"P: \"ReferenceStop\", \"KTime\", \"Time\", \"\",{stopTicks}");
+                for (int ei = 0; ei < anim.Events.Count; ei++)
+                {
+                    var ev = anim.Events[ei];
+                    string timeText = AnimationEventsExport.FormatTime(ev.Time);
+                    string payload = SafeString(timeText + "|" + ev.Name + "|" + ev.Data);
+                    Line(_objects, 3, $"P: \"ChowmeEvent{ei}\", \"KString\", \"\", \"\",\"{payload}\"");
+                }
+                for (int mi = 0; mi < anim.Markers.Count; mi++)
+                {
+                    var marker = anim.Markers[mi];
+                    string timeText = AnimationEventsExport.FormatTime(marker.Time);
+                    string payload = SafeString(timeText + "|" + marker.Name + "|" + marker.Note);
+                    Line(_objects, 3, $"P: \"ChowmeMarker{mi}\", \"KString\", \"\", \"\",\"{payload}\"");
+                }
                 Line(_objects, 2, "}");
                 Line(_objects, 1, "}");
 

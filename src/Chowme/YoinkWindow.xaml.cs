@@ -208,10 +208,18 @@ public partial class YoinkWindow : Window
         _backend = backend;
         InitializeComponent();
         _shortcuts = YoinkShortcuts.LoadOrCreate(AppSettings.YoinkShortcutsPath, out _shortcutWarnings);
-        // Default size is large; shrink it only when the screen work area is smaller.
-        var workArea = SystemParameters.WorkArea;
-        Width = Math.Min(Width, Math.Max(MinWidth, workArea.Width - 40));
-        Height = Math.Min(Height, Math.Max(MinHeight, workArea.Height - 40));
+        var placement = WindowPlacement.Resolve(_appSettings.YoinkWindowLeft, _appSettings.YoinkWindowTop,
+            _appSettings.YoinkWindowWidth, _appSettings.YoinkWindowHeight, MinWidth, MinHeight, 1480, 920);
+        Width = placement.Width;
+        Height = placement.Height;
+        if (placement.HasPosition)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = placement.Left;
+            Top = placement.Top;
+        }
+        if (_appSettings.YoinkWindowMaximized) WindowState = WindowState.Maximized;
+        ColLeft.Width = new GridLength(Math.Clamp(_appSettings.YoinkLeftPaneWidth, ColLeft.MinWidth, Math.Max(ColLeft.MinWidth, Width - 400)));
 
         var previewSettings = new SceneSettings
         {
@@ -3396,7 +3404,7 @@ public partial class YoinkWindow : Window
         if (_exporting) return;
         int index = SelectedTargetIndex;
         var session = new AnimationEditSession(_target, _target.Animations[index]);
-        var window = new AnimationEditorWindow(session, _target, _backend) { Owner = this };
+        var window = new AnimationEditorWindow(session, _target, _backend, _appSettings) { Owner = this };
         window.ShowDialog();
         if (!session.HasChanges) return;
         var edited = session.Animation;
@@ -3411,6 +3419,16 @@ public partial class YoinkWindow : Window
             if (addedIndex < 0 || addedIndex >= _addedTakes.Count) return;
             _addedTakes[addedIndex].Animation = edited;
             _addedTakes[addedIndex].NeedsExport = true;
+        }
+        var newTakes = new List<AnimationData>();
+        for (int ci = 0; ci < session.Clips.Count; ci++)
+            if (ci != session.ActiveClipIndex) newTakes.Add(session.Clips[ci]);
+        newTakes.AddRange(session.GeneratedClips);
+        foreach (var extra in newTakes)
+        {
+            string extraName = UniqueAnimName(extra.Name, null);
+            extra.Name = extraName;
+            _addedTakes.Add(new AddedTake { Name = extraName, Animation = extra, Loop = extra.Loop, NeedsExport = true });
         }
         RebuildTargetAnimations();
         RefreshTargetAnimList(index, edited.Name);
@@ -3952,7 +3970,22 @@ public partial class YoinkWindow : Window
                 }
             }
         }
+        SaveWindowPlacement();
         base.OnClosing(e);
+    }
+
+    private void SaveWindowPlacement()
+    {
+        if (WindowPlacement.TryCapture(this, out double left, out double top, out double width, out double height, out bool maximized))
+        {
+            _appSettings.YoinkWindowLeft = left;
+            _appSettings.YoinkWindowTop = top;
+            _appSettings.YoinkWindowWidth = width;
+            _appSettings.YoinkWindowHeight = height;
+            _appSettings.YoinkWindowMaximized = maximized;
+        }
+        if (ColLeft.ActualWidth > 0) _appSettings.YoinkLeftPaneWidth = ColLeft.ActualWidth;
+        _appSettings.Save();
     }
 
     private static double ParseExportFps(string value)

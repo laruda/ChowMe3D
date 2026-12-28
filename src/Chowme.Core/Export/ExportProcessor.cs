@@ -23,6 +23,13 @@ public static class ExportProcessor
 
         var scene = SceneCloner.Clone(source);
         var anims = (animations ?? source.Animations).Where(a => a.Playable).Select(SceneCloner.CloneAnimation).ToList();
+        for (int i = 0; i < anims.Count; i++)
+        {
+            bool hasLayers = anims[i].Layers.Any(l => l.Enabled && l.Weight > 1e-6f);
+            bool hasConstraints = anims[i].Constraints.Any(c => c.Enabled && c.Weight > 1e-6f);
+            if (hasLayers || hasConstraints)
+                anims[i] = AnimationStudio.Bake(source, anims[i]);
+        }
 
         if (options.StripBonePrefixes) StripBonePrefixes(scene);
         if (options.PruneWeights) PruneWeights(scene);

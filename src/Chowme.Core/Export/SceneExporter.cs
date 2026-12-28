@@ -43,7 +43,7 @@ public static class SceneExporter
         string fullPath = Path.GetFullPath(path);
         string? directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        WriteSideFiles(prepared, options, directory ?? "", Path.GetFileNameWithoutExtension(fullPath), ct);
+        WriteSideFiles(prepared, options, format, directory ?? "", Path.GetFileNameWithoutExtension(fullPath), ct);
         ExportCore(prepared.Scene, fullPath, format, prepared.Animations, humanoid, options, ct);
     }
 
@@ -51,9 +51,11 @@ public static class SceneExporter
     /// Applies the engine options and writes each file next to the model: PNG textures in
     /// &lt;name&gt;_Textures, colliders in &lt;name&gt;_colliders.json and, optionally, LOD meshes in the model.
     /// </summary>
-    private static void WriteSideFiles(ExportPrepared prepared, ExportOptions options, string folder, string baseName, CancellationToken ct)
+    private static void WriteSideFiles(ExportPrepared prepared, ExportOptions options, ModelExportFormat format, string folder, string baseName, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(folder)) return;
+        if (format == ModelExportFormat.Fbx && options.UnityEventsScript)
+            UnityEventsScript.Write(folder);
         if (options.ExportTextures || options.TexturePack != TexturePackMode.None)
         {
             string texFolder = Path.Combine(folder, baseName + "_Textures");
@@ -105,7 +107,7 @@ public static class SceneExporter
             exportScene = prepared.Scene;
             exportAnims = prepared.Animations;
             string modelStem = Sanitize(Path.GetFileNameWithoutExtension((modelName ?? "").Trim()), "model");
-            WriteSideFiles(prepared, options, folder, modelStem, ct);
+            WriteSideFiles(prepared, options, format, folder, modelStem, ct);
         }
 
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -64,11 +64,14 @@ public sealed class ExportOptions
     /// <summary>Writes real curves (FBX tangents, glTF CUBICSPLINE/STEP) instead of baking them to linear keys.</summary>
     public bool RealTangents { get; set; }
 
+    /// <summary>Copies a Unity AssetPostprocessor script next to the FBX that applies the _events.json events to each clip.</summary>
+    public bool UnityEventsScript { get; set; }
+
     public bool IsDefault =>
         Axis == ExportAxis.YUp && Forward == ExportForward.NegZ && MathF.Abs(Scale - 1f) < 1e-6f
         && Naming == ExportNaming.Default && !StripBonePrefixes && !PruneWeights
         && !ExportTextures && TexturePack == TexturePackMode.None && !FlipNormalGreen
-        && LodLevels <= 0 && !Colliders && !SeparateRootMotion && !RealTangents;
+        && LodLevels <= 0 && !Colliders && !SeparateRootMotion && !RealTangents && !UnityEventsScript;
 
     public ExportOptions Clone() => (ExportOptions)MemberwiseClone();
 
@@ -115,7 +118,7 @@ public sealed class ExportProfile
             Options = new ExportOptions
             {
                 Naming = ExportNaming.Unity, StripBonePrefixes = true, PruneWeights = true,
-                ExportTextures = true, TexturePack = TexturePackMode.MetallicSmoothness
+                ExportTextures = true, TexturePack = TexturePackMode.MetallicSmoothness, UnityEventsScript = true
             }
         },
         new ExportProfile

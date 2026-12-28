@@ -25,12 +25,22 @@ public static class AnimationComposer
             if (newChannel.PositionKeys.Length > 0 || newChannel.RotationKeys.Length > 0 || newChannel.ScalingKeys.Length > 0)
                 result.Channels.Add(newChannel);
         }
-        return result.Channels.Count > 0 ? result : null;
+        foreach (var mc in anim.MorphChannels)
+        {
+            if (mc.Keys.Length == 0) continue;
+            result.MorphChannels.Add(new MorphChannelData
+            {
+                MeshIndex = mc.MeshIndex,
+                TargetIndex = mc.TargetIndex,
+                Keys = new[] { new MorphKeyData { Time = 0, Value = AnimationSampler.SampleMorph(mc.Keys, tick) } }
+            });
+        }
+        return result.Channels.Count > 0 || result.MorphChannels.Count > 0 ? result : null;
     }
 
     /// <summary>
     /// Blends two animations of the scene: factor 0 gives <paramref name="a"/>, factor 1 gives <paramref name="b"/>.
-    /// Missing channels fall back to the node rest pose.
+    /// Missing channels fall back to the node rest pose (or morph weight 0).
     /// </summary>
     public static AnimationData? Blend(ModelScene scene, AnimationData? a, AnimationData? b, double factor, string name, double fps = AnimationRetargeter.DefaultFps)
     {
@@ -47,6 +57,8 @@ public static class AnimationComposer
         var mapB = new Dictionary<int, AnimationChannelData>();
         foreach (var ch in b.Channels)
             if (ch.NodeIndex >= 0 && ch.NodeIndex < scene.Nodes.Count) mapB.TryAdd(ch.NodeIndex, ch);
+        var morphA = MorphMap(a);
+        var morphB = MorphMap(b);
 
         var result = new AnimationData { Name = name, TicksPerSecond = fps, Duration = frames / fps };
         foreach (int nodeIndex in mapA.Keys.Union(mapB.Keys).OrderBy(i => i))
@@ -88,7 +100,21 @@ public static class AnimationComposer
             if (sclKeys != null) channel.ScalingKeys = sclKeys;
             result.Channels.Add(channel);
         }
-        return result.Channels.Count > 0 ? result : null;
+        foreach (var key in morphA.Keys.Union(morphB.Keys).OrderBy(k => k.MeshIndex).ThenBy(k => k.TargetIndex))
+        {
+            morphA.TryGetValue(key, out var ma);
+            morphB.TryGetValue(key, out var mb);
+            var keys = new MorphKeyData[frames + 1];
+            for (int f = 0; f <= frames; f++)
+            {
+                double t = f / fps;
+                float va = ma != null && ma.Keys.Length > 0 ? AnimationSampler.SampleMorph(ma.Keys, t * a.TicksPerSecond) : 0f;
+                float vb = mb != null && mb.Keys.Length > 0 ? AnimationSampler.SampleMorph(mb.Keys, t * b.TicksPerSecond) : 0f;
+                keys[f] = new MorphKeyData { Time = f, Value = va + (vb - va) * (float)factor };
+            }
+            result.MorphChannels.Add(new MorphChannelData { MeshIndex = key.MeshIndex, TargetIndex = key.TargetIndex, Keys = keys });
+        }
+        return result.Channels.Count > 0 || result.MorphChannels.Count > 0 ? result : null;
     }
 
     /// <summary>
@@ -114,6 +140,8 @@ public static class AnimationComposer
         var mapB = new Dictionary<int, AnimationChannelData>();
         foreach (var ch in b.Channels)
             if (ch.NodeIndex >= 0 && (scene == null || ch.NodeIndex < scene.Nodes.Count)) mapB.TryAdd(ch.NodeIndex, ch);
+        var morphA = MorphMap(a);
+        var morphB = MorphMap(b);
 
         var restPos = Vector3.Zero;
         var restRot = Quaternion.Identity;
@@ -168,7 +196,33 @@ public static class AnimationComposer
             if (sclKeys != null) channel.ScalingKeys = sclKeys;
             result.Channels.Add(channel);
         }
-        return result.Channels.Count > 0 ? result : null;
+        foreach (var key in morphA.Keys.Union(morphB.Keys).OrderBy(k => k.MeshIndex).ThenBy(k => k.TargetIndex))
+        {
+            morphA.TryGetValue(key, out var ma);
+            morphB.TryGetValue(key, out var mb);
+            var keys = new MorphKeyData[frames + 1];
+            for (int f = 0; f <= frames; f++)
+            {
+                double t = (double)f / fps;
+                double raw = blend > 1e-9 ? Math.Clamp((t - bStart) / blend, 0, 1) : (t >= bStart ? 1 : 0);
+                float w = (float)(raw * raw * (3 - 2 * raw));
+                double ta = Math.Clamp(t, 0, a.Duration) * a.TicksPerSecond;
+                double tb = Math.Clamp(t - bStart, 0, b.Duration) * b.TicksPerSecond;
+                float va = ma != null && ma.Keys.Length > 0 ? AnimationSampler.SampleMorph(ma.Keys, ta) : 0f;
+                float vb = mb != null && mb.Keys.Length > 0 ? AnimationSampler.SampleMorph(mb.Keys, tb) : 0f;
+                keys[f] = new MorphKeyData { Time = f, Value = va + (vb - va) * w };
+            }
+            result.MorphChannels.Add(new MorphChannelData { MeshIndex = key.MeshIndex, TargetIndex = key.TargetIndex, Keys = keys });
+        }
+        return result.Channels.Count > 0 || result.MorphChannels.Count > 0 ? result : null;
+    }
+
+    private static Dictionary<(int MeshIndex, int TargetIndex), MorphChannelData> MorphMap(AnimationData anim)
+    {
+        var map = new Dictionary<(int MeshIndex, int TargetIndex), MorphChannelData>();
+        foreach (var mc in anim.MorphChannels)
+            if (mc.Keys.Length > 0) map.TryAdd((mc.MeshIndex, mc.TargetIndex), mc);
+        return map;
     }
 
     private static Quaternion SafeQuat(Quaternion q)

@@ -76,6 +76,7 @@ public sealed class ExportOptionValues
     public bool Colliders { get; set; }
     public bool SeparateRootMotion { get; set; }
     public bool RealTangents { get; set; }
+    public bool UnityEventsScript { get; set; }
 
     public ExportOptions ToOptions()
     {
@@ -93,7 +94,8 @@ public sealed class ExportOptionValues
             LodLevels = Lods,
             Colliders = Colliders,
             SeparateRootMotion = SeparateRootMotion,
-            RealTangents = RealTangents
+            RealTangents = RealTangents,
+            UnityEventsScript = UnityEventsScript
         };
         options.Normalize();
         return options;
@@ -119,7 +121,8 @@ public sealed class ExportOptionValues
             Lods = o.LodLevels,
             Colliders = o.Colliders,
             SeparateRootMotion = o.SeparateRootMotion,
-            RealTangents = o.RealTangents
+            RealTangents = o.RealTangents,
+            UnityEventsScript = o.UnityEventsScript
         };
     }
 }

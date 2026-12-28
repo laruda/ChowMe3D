@@ -22,7 +22,8 @@ public static class ExportSettingsAdapter
             Lods = settings.ExportLods,
             Colliders = settings.ExportColliders,
             SeparateRootMotion = settings.ExportSeparateRootMotion,
-            RealTangents = settings.ExportRealTangents
+            RealTangents = settings.ExportRealTangents,
+            UnityEventsScript = settings.ExportUnityEventsScript
         };
         return values.ToOptions();
     }
@@ -44,5 +45,6 @@ public static class ExportSettingsAdapter
         settings.ExportColliders = values.Colliders;
         settings.ExportSeparateRootMotion = values.SeparateRootMotion;
         settings.ExportRealTangents = values.RealTangents;
+        settings.ExportUnityEventsScript = values.UnityEventsScript;
     }
 }

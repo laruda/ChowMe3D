@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Chowme.Core;
 using Chowme.Rendering;
 
@@ -601,6 +602,581 @@ if (args.Length >= 2 && args[0] == "--detect-test")
     return detectFailures == 0 ? 0 : 1;
 }
 
+// Curve key dialog Apply test: frame, value, tangents, weights, occupied frame and undo grouping.
+// Usage: --key-edit-test
+if (args.Length >= 1 && args[0] == "--key-edit-test")
+{
+    int keyFailures = 0;
+    void CheckKey(string name, bool ok, string detail = "")
+    {
+        if (!ok) keyFailures++;
+        Console.WriteLine($"[{(ok ? "PASS" : "FAIL")}] {name} {detail}");
+    }
+    const int Node = 7;
+    AnimationData MakeAnim(KeyInterpolation interpolation, bool auto = false, bool weighted = false)
+    {
+        var anim = new AnimationData { Name = "KeyEdit", Duration = 1.0, TicksPerSecond = 30, Fps = 30 };
+        var channel = new AnimationChannelData { NodeIndex = Node };
+        channel.PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(0, 0, 0), Interpolation = interpolation, InWeight = 0.5f, OutWeight = 0.5f },
+            new VectorKeyData
+            {
+                Time = 10, Value = new Vector3(1, 2, 3), Interpolation = interpolation,
+                InTangent = new Vector3(0.1f, 0.2f, 0.3f), OutTangent = new Vector3(0.15f, 0.4f, 0.25f),
+                InWeight = 0.5f, OutWeight = 0.75f, AutoTangent = auto, WeightedTangent = weighted
+            },
+            new VectorKeyData { Time = 20, Value = new Vector3(2, 4, 6), Interpolation = interpolation, InWeight = 0.5f, OutWeight = 0.5f }
+        };
+        anim.Channels.Add(channel);
+        return anim;
+    }
+    VectorKeyData? KeyAt(AnimationEditSession s, int frame) =>
+        s.GetCurveKeys(Node, AnimationPropertyKind.Position)?.FirstOrDefault(k => s.FrameOfTime(k.Time) == frame);
+    float KeyAxis(Vector3 v, int axis) => axis == 0 ? v.X : axis == 1 ? v.Y : v.Z;
+    const int Axis = 1;
+    var keyRef = new AnimationKeyRef(Node, AnimationPropertyKind.Position, 10);
+    const float Tps = 30f;
+
+    // 1. Apply changes all fields, moves the frame and undoes in one step.
+    {
+        var session = new AnimationEditSession(null, MakeAnim(KeyInterpolation.Linear));
+        bool ok = session.TryApplyKeyEdit(keyRef, 15, Axis, 7.25f, 12f, -6f, 1.5f, 2f, true, out var updated);
+        var key = KeyAt(session, 15);
+        bool fields = ok && updated.Frame == 15 && key != null && KeyAt(session, 10) == null &&
+            MathF.Abs(key!.Value.Y - 7.25f) < 1e-5f && MathF.Abs(key.Value.X - 1f) < 1e-5f && MathF.Abs(key.Value.Z - 3f) < 1e-5f &&
+            MathF.Abs(key.InWeight - 1.5f) < 1e-5f && MathF.Abs(key.OutWeight - 2f) < 1e-5f &&
+            key.Interpolation == KeyInterpolation.Cubic && key.WeightedTangent && !key.AutoTangent &&
+            MathF.Abs(KeyAxis(key.InTangent, Axis) * key.InWeight * Tps - 12f) < 1e-3f &&
+            MathF.Abs(KeyAxis(key.OutTangent, Axis) * key.OutWeight * Tps - (-6f)) < 1e-3f &&
+            session.SelectedKeys.Count == 1 && session.SelectedKeys[0] == updated;
+        CheckKey("apply-all-fields", fields, ok ? "" : "returned false");
+        session.Undo();
+        var back = KeyAt(session, 10);
+        bool undo = KeyAt(session, 15) == null && back != null && back.Interpolation == KeyInterpolation.Linear &&
+            MathF.Abs(back.Value.Y - 2f) < 1e-5f && MathF.Abs(back.InWeight - 0.5f) < 1e-5f &&
+            MathF.Abs(back.OutWeight - 0.75f) < 1e-5f && MathF.Abs(back.InTangent.Y - 0.2f) < 1e-5f &&
+            MathF.Abs(back.OutTangent.Y - 0.4f) < 1e-5f;
+        CheckKey("apply-single-undo", undo);
+    }
+
+    // 2. Occupied frame rejects the whole edit with no changes and no undo entry.
+    {
+        var session = new AnimationEditSession(null, MakeAnim(KeyInterpolation.Linear));
+        bool ok = session.TryApplyKeyEdit(keyRef, 20, Axis, 9f, 30f, -30f, 2f, 2f, true, out var updated);
+        var k10 = KeyAt(session, 10);
+        var k20 = KeyAt(session, 20);
+        bool intact = !ok && updated == keyRef && !session.CanUndo && !session.CanRedo && k10 != null && k20 != null &&
+            MathF.Abs(k10!.Value.Y - 2f) < 1e-5f && k10.Interpolation == KeyInterpolation.Linear &&
+            MathF.Abs(k10.InWeight - 0.5f) < 1e-5f && MathF.Abs(k10.OutWeight - 0.75f) < 1e-5f &&
+            MathF.Abs(k10.InTangent.Y - 0.2f) < 1e-5f && MathF.Abs(k10.OutTangent.Y - 0.4f) < 1e-5f &&
+            MathF.Abs(k20!.Value.Y - 4f) < 1e-5f;
+        CheckKey("occupied-frame-atomic", intact, $"returned={ok} canUndo={session.CanUndo}");
+        bool badFrame = session.TryApplyKeyEdit(keyRef, 31, Axis, 9f, 30f, -30f, 2f, 2f, true, out _) ||
+            session.TryApplyKeyEdit(keyRef, -1, Axis, 9f, 30f, -30f, 2f, 2f, true, out _) ||
+            session.TryApplyKeyEdit(keyRef, 12, Axis, float.NaN, 3f, 9f, 0.5f, 0.75f, true, out _);
+        CheckKey("invalid-edit-rejected", !badFrame && !session.CanUndo && KeyAt(session, 10) != null && KeyAt(session, 12) == null);
+    }
+
+    // 3. Changing only frame/value keeps a Linear key Linear; identical Apply does not add undo.
+    {
+        var anim = MakeAnim(KeyInterpolation.Linear);
+        var session = new AnimationEditSession(null, anim);
+        bool noop = session.TryApplyKeyEdit(keyRef, 10, Axis, 2f, 3f, 9f, 0.5f, 0.75f, true, out var same);
+        CheckKey("noop-apply-no-undo", noop && same == keyRef && !session.CanUndo && KeyAt(session, 10)!.Interpolation == KeyInterpolation.Linear);
+        bool ok = session.TryApplyKeyEdit(keyRef, 12, Axis, 5f, 3f, 9f, 0.5f, 0.75f, true, out var updated);
+        var key = KeyAt(session, 12);
+        bool keep = ok && updated.Frame == 12 && key != null && key.Interpolation == KeyInterpolation.Linear &&
+            !key.AutoTangent && !key.WeightedTangent && MathF.Abs(key.Value.Y - 5f) < 1e-5f &&
+            MathF.Abs(key.InTangent.Y - 0.2f) < 1e-5f && MathF.Abs(key.OutTangent.Y - 0.4f) < 1e-5f &&
+            MathF.Abs(key.InWeight - 0.5f) < 1e-5f && MathF.Abs(key.OutWeight - 0.75f) < 1e-5f;
+        CheckKey("linear-preserved-frame-value", keep);
+        session.Undo();
+        CheckKey("linear-preserved-undo", KeyAt(session, 10) != null && KeyAt(session, 12) == null && KeyAt(session, 10)!.Interpolation == KeyInterpolation.Linear);
+    }
+
+    // 4. Weight change keeps the shown effective slope (value per second).
+    {
+        var session = new AnimationEditSession(null, MakeAnim(KeyInterpolation.Cubic, weighted: true));
+        bool ok = session.TryApplyKeyEdit(keyRef, 10, Axis, 2f, 3f, 9f, 1.25f, 0.25f, true, out _);
+        var key = KeyAt(session, 10);
+        bool weights = ok && key != null && key.Interpolation == KeyInterpolation.Cubic && key.WeightedTangent &&
+            MathF.Abs(key.InWeight - 1.25f) < 1e-5f && MathF.Abs(key.OutWeight - 0.25f) < 1e-5f &&
+            MathF.Abs(KeyAxis(key.InTangent, Axis) * key.InWeight * Tps - 3f) < 1e-3f &&
+            MathF.Abs(KeyAxis(key.OutTangent, Axis) * key.OutWeight * Tps - 9f) < 1e-3f;
+        CheckKey("weight-change-keeps-slope", weights);
+    }
+
+    // 5. Changing only the value keeps an Auto key Auto.
+    {
+        var session = new AnimationEditSession(null, MakeAnim(KeyInterpolation.Cubic, auto: true));
+        bool ok = session.TryApplyKeyEdit(keyRef, 10, Axis, 8f, 3f, 9f, 0.5f, 0.75f, true, out _);
+        var key = KeyAt(session, 10);
+        bool auto = ok && key != null && key.AutoTangent && key.Interpolation == KeyInterpolation.Cubic &&
+            MathF.Abs(key.Value.Y - 8f) < 1e-5f && MathF.Abs(key.InTangent.Y - 0.2f) < 1e-5f &&
+            MathF.Abs(key.OutTangent.Y - 0.4f) < 1e-5f && MathF.Abs(key.InWeight - 0.5f) < 1e-5f;
+        CheckKey("auto-preserved-value-change", auto);
+    }
+
+    Console.WriteLine(keyFailures == 0 ? "key-edit-test: all passed" : $"key-edit-test: {keyFailures} failed");
+    return keyFailures == 0 ? 0 : 1;
+}
+
+// Muscle groups test with a real humanoid model. Usage: --muscle-test [model]
+if (args.Length >= 1 && args[0] == "--muscle-test")
+{
+    string root = Environment.CurrentDirectory;
+    string assetsDir = Path.Combine(root, "tests", "assets");
+    if (!Directory.Exists(assetsDir))
+        assetsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "assets"));
+    string modelPath = args.Length > 1 ? args[1] : Path.Combine(assetsDir, "RobotExpressive.glb");
+    int muscleFailures = 0;
+    void Check(string name, bool ok, string detail)
+    {
+        if (!ok) muscleFailures++;
+        Console.WriteLine($"[{(ok ? "PASS" : "FAIL")}] {name} {detail}");
+    }
+    var scene = ModelLoader.Load(modelPath);
+    var map = HumanoidRigDetector.Detect(scene);
+    Console.WriteLine($"muscle model={Path.GetFileName(modelPath)} humanoid={map.Count}");
+    // Use the model rest pose (no channels) so direction checks do not depend on the clip pose at frame 0.
+    var anim = new AnimationData { Name = "Rest", Duration = 1.0, TicksPerSecond = 30, Fps = 30 };
+    var session = new AnimationEditSession(scene, anim) { AutoKey = AutoKeyMode.Off };
+    var driver = new MuscleGroupDriver(session, map);
+    Vector3 Pos(HumanBoneId id) => map.TryGetValue(id, out int n) && session.TryGetWorkingWorldPosition(n, out var p) ? p : Vector3.Zero;
+    bool Has(params HumanBoneId[] ids) => ids.All(map.ContainsKey);
+    MuscleControlDef Def(string key) => MuscleGroups.Controls.First(c => c.Key == key);
+    static int KeyCount(AnimationEditSession s)
+    {
+        int count = 0;
+        foreach (var ch in s.Animation.Channels)
+        {
+            count += ch.PositionKeys.Length + ch.ScalingKeys.Length;
+            count += ch.RotationMode == RotationMode.Euler && ch.EulerKeys.Length > 0
+                ? ch.EulerKeys.Length : ch.RotationKeys.Length;
+        }
+        return count;
+    }
+    static Dictionary<int, (Vector3 P, Quaternion R, Vector3 S)> CaptureLocals(AnimationEditSession s, int nodeCount)
+    {
+        var result = new Dictionary<int, (Vector3 P, Quaternion R, Vector3 S)>();
+        for (int i = 0; i < nodeCount; i++)
+            if (s.TryGetWorkingLocal(i, out var p, out var r, out var sc))
+                result[i] = (p, Quaternion.Normalize(r), sc);
+        return result;
+    }
+    static bool LocalsMatch(Dictionary<int, (Vector3 P, Quaternion R, Vector3 S)> a,
+        Dictionary<int, (Vector3 P, Quaternion R, Vector3 S)> b, float tolerance)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var (node, v) in a)
+        {
+            if (!b.TryGetValue(node, out var w)) return false;
+            if (Vector3.Distance(v.P, w.P) > tolerance) return false;
+            if (MathF.Abs(Quaternion.Dot(v.R, w.R)) < 1f - 1e-5f) return false;
+            if (Vector3.Distance(v.S, w.S) > tolerance) return false;
+        }
+        return true;
+    }
+    static float PinDrift(AnimationEditSession s, MuscleGroupDriver d)
+    {
+        float max = 0f;
+        foreach (var (node, target) in d.PinTargets)
+            if (s.TryGetWorkingWorldPosition(node, out var now))
+                max = MathF.Max(max, Vector3.Distance(now, target));
+        return max;
+    }
+    static double QuatAngleDeg(Quaternion a, Quaternion b)
+    {
+        a = Quaternion.Normalize(a);
+        b = Quaternion.Normalize(b);
+        return 2.0 * Math.Acos(Math.Min(1.0, Math.Abs(Quaternion.Dot(a, b)))) * 180.0 / Math.PI;
+    }
+    void Reset()
+    {
+        session.ResetPose();
+        driver.PinAnkles = false;
+        driver.PinToes = false;
+        driver.CapturePins(true);
+    }
+
+    Check("humanoid-map", Has(HumanBoneId.Hips, HumanBoneId.Head, HumanBoneId.LeftUpperArm, HumanBoneId.RightUpperArm,
+        HumanBoneId.LeftHand, HumanBoneId.RightHand, HumanBoneId.LeftUpperLeg, HumanBoneId.RightUpperLeg,
+        HumanBoneId.LeftLowerLeg, HumanBoneId.RightLowerLeg, HumanBoneId.LeftFoot, HumanBoneId.RightFoot,
+        HumanBoneId.LeftToes, HumanBoneId.RightToes), $"{map.Count} bones");
+
+    Vector3 Up = Vector3.Normalize(Pos(HumanBoneId.Head) - Pos(HumanBoneId.Hips));
+    Vector3 Left = Pos(HumanBoneId.LeftUpperArm) - Pos(HumanBoneId.RightUpperArm);
+    Left -= Up * Vector3.Dot(Left, Up);
+    Left = Left.LengthSquared() > 1e-8f ? Vector3.Normalize(Left) : Vector3.Cross(Up, Vector3.UnitZ);
+    Vector3 Fwd = Pos(HumanBoneId.LeftToes) - Pos(HumanBoneId.LeftFoot);
+    Fwd -= Up * Vector3.Dot(Fwd, Up);
+    Fwd = Fwd.LengthSquared() > 1e-8f ? Vector3.Normalize(Fwd) : Vector3.Normalize(Vector3.Cross(Left, Up));
+    float height = Vector3.Distance(Pos(HumanBoneId.Hips), Pos(HumanBoneId.Head));
+    float thr = MathF.Max(0.02f, height * 0.01f);
+    float smallThr = MathF.Max(0.002f, height * 0.001f);
+    Console.WriteLine($"axes up={Up} left={Left} fwd={Fwd} height={height:F2}");
+
+    // Upper body.
+    Reset();
+    {
+        var before = Pos(HumanBoneId.Head);
+        driver.Apply(Def("upper.bend"), 0.5f);
+        Vector3 d = Pos(HumanBoneId.Head) - before;
+        Check("upper.bend-forward", Vector3.Dot(d, Fwd) > thr, $"dFwd={Vector3.Dot(d, Fwd):F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftHand);
+        var r0 = Pos(HumanBoneId.RightHand);
+        driver.Apply(Def("upper.twist"), 0.5f);
+        float dl = Vector3.Dot(Pos(HumanBoneId.LeftHand) - l0, Fwd);
+        float dr = Vector3.Dot(Pos(HumanBoneId.RightHand) - r0, Fwd);
+        Check("upper.twist-left", dl < -thr && dr > thr, $"leftFwd={dl:F2} rightFwd={dr:F2}");
+    }
+    Reset();
+    {
+        var before = Pos(HumanBoneId.Head);
+        driver.Apply(Def("upper.side"), 0.5f);
+        float dl = Vector3.Dot(Pos(HumanBoneId.Head) - before, Left);
+        Check("upper.side-left", dl > thr, $"dLeft={dl:F2}");
+    }
+    Reset();
+    {
+        var before = Pos(HumanBoneId.Head);
+        driver.Apply(Def("upper.head.nod"), 0.5f);
+        Vector3 d = Pos(HumanBoneId.Head) - before;
+        Check("head.nod-up", Vector3.Dot(d, Fwd) < -smallThr && Vector3.Dot(d, Up) > 0, $"dFwd={Vector3.Dot(d, Fwd):F2} dUp={Vector3.Dot(d, Up):F2}");
+    }
+    Reset();
+    {
+        var before = Pos(HumanBoneId.Head);
+        driver.Apply(Def("upper.head.turn"), 0.5f);
+        float dl = Vector3.Dot(Pos(HumanBoneId.Head) - before, Left);
+        Check("head.turn-left", dl > 0, $"dLeft={dl:F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftHand);
+        var r0 = Pos(HumanBoneId.RightHand);
+        driver.Apply(Def("upper.arm.raise"), 0.5f);
+        float lu = Vector3.Dot(Pos(HumanBoneId.LeftHand) - l0, Up);
+        float ru = Vector3.Dot(Pos(HumanBoneId.RightHand) - r0, Up);
+        Check("arm.raise-up", lu > thr && ru > thr, $"leftUp={lu:F2} rightUp={ru:F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftHand);
+        var r0 = Pos(HumanBoneId.RightHand);
+        driver.Apply(Def("upper.arm.forward"), 0.5f);
+        float lf = Vector3.Dot(Pos(HumanBoneId.LeftHand) - l0, Fwd);
+        float rf = Vector3.Dot(Pos(HumanBoneId.RightHand) - r0, Fwd);
+        Check("arm.forward", lf > thr && rf > thr, $"leftFwd={lf:F2} rightFwd={rf:F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftHand);
+        var r0 = Pos(HumanBoneId.RightHand);
+        driver.Apply(Def("upper.elbow"), 0.5f);
+        float lf = Vector3.Dot(Pos(HumanBoneId.LeftHand) - l0, Fwd);
+        float rf = Vector3.Dot(Pos(HumanBoneId.RightHand) - r0, Fwd);
+        Check("elbow.forward", lf > thr && rf > thr, $"leftFwd={lf:F2} rightFwd={rf:F2}");
+    }
+
+    // Lower body.
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftLowerLeg);
+        var r0 = Pos(HumanBoneId.RightLowerLeg);
+        driver.Apply(Def("lower.legs.flex"), 0.5f);
+        float lf = Vector3.Dot(Pos(HumanBoneId.LeftLowerLeg) - l0, Fwd);
+        float rf = Vector3.Dot(Pos(HumanBoneId.RightLowerLeg) - r0, Fwd);
+        Check("legs.flex-knees-forward", lf > thr && rf > thr, $"leftFwd={lf:F2} rightFwd={rf:F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftLowerLeg);
+        var r0 = Pos(HumanBoneId.RightLowerLeg);
+        driver.Apply(Def("lower.hip"), 0.5f);
+        float lf = Vector3.Dot(Pos(HumanBoneId.LeftLowerLeg) - l0, Fwd);
+        float rf = Vector3.Dot(Pos(HumanBoneId.RightLowerLeg) - r0, Fwd);
+        Check("hip-forward", lf > thr && rf > thr, $"leftFwd={lf:F2} rightFwd={rf:F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftFoot);
+        var r0 = Pos(HumanBoneId.RightFoot);
+        driver.Apply(Def("lower.knee"), 0.5f);
+        Vector3 ld = Pos(HumanBoneId.LeftFoot) - l0;
+        Vector3 rd = Pos(HumanBoneId.RightFoot) - r0;
+        Check("knee-back", Vector3.Dot(ld, Fwd) < -thr && Vector3.Dot(rd, Fwd) < -thr && Vector3.Dot(ld, Up) > 0,
+            $"leftFwd={Vector3.Dot(ld, Fwd):F2} rightFwd={Vector3.Dot(rd, Fwd):F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftToes);
+        var r0 = Pos(HumanBoneId.RightToes);
+        driver.Apply(Def("lower.ankle"), 0.5f);
+        float lUp = Vector3.Dot(Pos(HumanBoneId.LeftToes) - l0, Up);
+        float rUp = Vector3.Dot(Pos(HumanBoneId.RightToes) - r0, Up);
+        Check("ankle-down", lUp < -smallThr && rUp < -smallThr, $"leftUp={lUp:F2} rightUp={rUp:F2}");
+    }
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftLowerLeg);
+        var r0 = Pos(HumanBoneId.RightLowerLeg);
+        driver.Apply(Def("lower.open"), 0.5f);
+        float ll = Vector3.Dot(Pos(HumanBoneId.LeftLowerLeg) - l0, Left);
+        float rl = Vector3.Dot(Pos(HumanBoneId.RightLowerLeg) - r0, Left);
+        Check("legs.open", ll > thr && rl < -thr, $"leftLeft={ll:F2} rightLeft={rl:F2}");
+    }
+
+    // Hands.
+    Reset();
+    {
+        var l0 = Pos(HumanBoneId.LeftIndexDistal);
+        var r0 = Pos(HumanBoneId.RightIndexDistal);
+        driver.Apply(Def("hands.wrist"), 0.5f);
+        float lu = Vector3.Dot(Pos(HumanBoneId.LeftIndexDistal) - l0, Up);
+        float ru = Vector3.Dot(Pos(HumanBoneId.RightIndexDistal) - r0, Up);
+        Check("wrist-down", lu < -smallThr && ru < -smallThr, $"leftUp={lu:F2} rightUp={ru:F2}");
+    }
+    (string Key, HumanBoneId Left, HumanBoneId Right)[] fingerChecks =
+    {
+        ("hands.thumb", HumanBoneId.LeftThumbDistal, HumanBoneId.RightThumbDistal),
+        ("hands.index", HumanBoneId.LeftIndexDistal, HumanBoneId.RightIndexDistal),
+        ("hands.middle", HumanBoneId.LeftMiddleDistal, HumanBoneId.RightMiddleDistal),
+        ("hands.ring", HumanBoneId.LeftRingDistal, HumanBoneId.RightRingDistal),
+        ("hands.little", HumanBoneId.LeftLittleDistal, HumanBoneId.RightLittleDistal)
+    };
+    foreach (var (key, leftTip, rightTip) in fingerChecks)
+    {
+        if (!Has(leftTip, rightTip, HumanBoneId.LeftHand, HumanBoneId.RightHand)) continue;
+        Reset();
+        float lb = Vector3.Distance(Pos(leftTip), Pos(HumanBoneId.LeftHand));
+        float rb = Vector3.Distance(Pos(rightTip), Pos(HumanBoneId.RightHand));
+        driver.Apply(Def(key), 0.5f);
+        float la = Vector3.Distance(Pos(leftTip), Pos(HumanBoneId.LeftHand));
+        float ra = Vector3.Distance(Pos(rightTip), Pos(HumanBoneId.RightHand));
+        float minGain = MathF.Max(0.001f, height * 0.001f);
+        Check(key + "-curl", lb - la > minGain && rb - ra > minGain,
+            $"left {lb:F2}->{la:F2} right {rb:F2}->{ra:F2}");
+    }
+    Reset();
+    {
+        float lb = Vector3.Distance(Pos(HumanBoneId.LeftIndexDistal), Pos(HumanBoneId.LeftHand));
+        float rb = Vector3.Distance(Pos(HumanBoneId.RightIndexDistal), Pos(HumanBoneId.RightHand));
+        driver.Apply(Def("hands.fist"), 0.5f);
+        float la = Vector3.Distance(Pos(HumanBoneId.LeftIndexDistal), Pos(HumanBoneId.LeftHand));
+        float ra = Vector3.Distance(Pos(HumanBoneId.RightIndexDistal), Pos(HumanBoneId.RightHand));
+        float minGain = MathF.Max(0.001f, height * 0.001f);
+        Check("hands.fist-curl", lb - la > minGain && rb - ra > minGain, $"left {lb:F2}->{la:F2} right {rb:F2}->{ra:F2}");
+    }
+
+    // Undo/Redo must restore muscle pose edits even with Auto-key Off (no curve changes).
+    Reset();
+    {
+        var before = Pos(HumanBoneId.Head);
+        session.BeginEditGroup();
+        driver.Apply(Def("upper.bend"), 1.0f);
+        session.EndEditGroup();
+        float moved = Vector3.Distance(Pos(HumanBoneId.Head), before);
+        bool undoOk = session.Undo();
+        float afterUndo = Vector3.Distance(Pos(HumanBoneId.Head), before);
+        bool redoOk = session.Redo();
+        float afterRedo = Vector3.Distance(Pos(HumanBoneId.Head), before);
+        float undoDriftMax = MathF.Max(1e-4f, height * 5e-4f);
+        Check("undo-redo-pose-auto-off", moved > thr && undoOk && afterUndo < undoDriftMax && redoOk && afterRedo > thr,
+            $"moved={moved:F2} undoDrift={afterUndo:F5} redoDist={afterRedo:F2}");
+    }
+
+    // Auto-key Generate: one grouped slider adjustment is one undo step, including pinned ankles or toes.
+    float historyPoseTolerance = MathF.Max(1e-4f, height * 5e-4f);
+    float pinTolerance = MathF.Max(1e-4f, height * 5e-4f);
+    void RunAutoKeyHistoryCase(string name, string controlKey, bool ankles, bool toes, AnimationData? source = null)
+    {
+        var s = new AnimationEditSession(scene, source ?? new AnimationData { Name = "History", Duration = 1.0, TicksPerSecond = 30, Fps = 30 })
+        {
+            AutoKey = AutoKeyMode.Generate
+        };
+        var d = new MuscleGroupDriver(s, map) { PinAnkles = ankles, PinToes = toes };
+        s.ResetPose();
+        d.CapturePins(true);
+        var before = CaptureLocals(s, scene.Nodes.Count);
+        int keysBefore = KeyCount(s);
+        s.BeginEditGroup();
+        d.Apply(Def(controlKey), 1.0f);
+        s.EndEditGroup();
+        var after = CaptureLocals(s, scene.Nodes.Count);
+        int keysAfter = KeyCount(s);
+        float driftAfter = PinDrift(s, d);
+        bool changed = !LocalsMatch(before, after, historyPoseTolerance);
+        bool pinOk = (!ankles && !toes) || driftAfter < pinTolerance;
+
+        bool undoOk = s.Undo();
+        int keysUndo = KeyCount(s);
+        bool undoState = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), before, historyPoseTolerance)
+            && keysUndo == keysBefore && !s.CanUndo && s.CanRedo;
+        s.ResetPose();
+        bool undoKeys = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), before, historyPoseTolerance);
+
+        bool redoOk = s.Redo();
+        int keysRedo = KeyCount(s);
+        bool redoState = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), after, historyPoseTolerance)
+            && keysRedo == keysAfter && s.CanUndo && !s.CanRedo;
+        float driftRedo = PinDrift(s, d);
+        bool pinRedo = (!ankles && !toes) || driftRedo < pinTolerance;
+        s.ResetPose();
+        bool redoKeys = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), after, historyPoseTolerance);
+
+        Check(name, changed && keysAfter > 0 && keysAfter >= keysBefore && pinOk && undoOk && undoState && undoKeys
+            && redoOk && redoState && pinRedo && redoKeys,
+            $"changed={changed} keys={keysBefore}->{keysAfter} undoKeys={keysUndo} redoKeys={keysRedo} undo={undoOk} redo={redoOk} pinDrift={driftAfter:F5}/{driftRedo:F5}");
+    }
+    RunAutoKeyHistoryCase("undo-redo-autokey-slider", "upper.bend", false, false);
+    RunAutoKeyHistoryCase("undo-redo-autokey-pin-ankles", "lower.legs.flex", true, false);
+    RunAutoKeyHistoryCase("undo-redo-autokey-pin-toes", "lower.legs.flex", false, true);
+
+    // Auto-key Update with pinned ankles: existing keys are updated, the group is one undo step, and pose and keys stay consistent.
+    {
+        var s = new AnimationEditSession(scene, new AnimationData { Name = "HistoryUpdate", Duration = 1.0, TicksPerSecond = 30, Fps = 30 })
+        {
+            AutoKey = AutoKeyMode.Generate
+        };
+        var d = new MuscleGroupDriver(s, map) { PinAnkles = true };
+        s.ResetPose();
+        d.CapturePins(true);
+        s.BeginEditGroup();
+        d.Apply(Def("lower.legs.flex"), 0.5f);
+        s.EndEditGroup();
+        var baseline = CaptureLocals(s, scene.Nodes.Count);
+        int keysBaseline = KeyCount(s);
+        s.AutoKey = AutoKeyMode.Update;
+        s.BeginEditGroup();
+        d.Apply(Def("lower.legs.flex"), 0.5f);
+        s.EndEditGroup();
+        var updated = CaptureLocals(s, scene.Nodes.Count);
+        int keysUpdated = KeyCount(s);
+        float driftUpdated = PinDrift(s, d);
+        bool changed = !LocalsMatch(baseline, updated, historyPoseTolerance);
+
+        bool undoOk = s.Undo();
+        bool undoState = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), baseline, historyPoseTolerance)
+            && KeyCount(s) == keysBaseline && s.CanRedo;
+        s.ResetPose();
+        bool undoKeys = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), baseline, historyPoseTolerance);
+
+        bool redoOk = s.Redo();
+        float driftRedo = PinDrift(s, d);
+        bool redoState = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), updated, historyPoseTolerance)
+            && KeyCount(s) == keysUpdated && !s.CanRedo;
+        s.ResetPose();
+        bool redoKeys = LocalsMatch(CaptureLocals(s, scene.Nodes.Count), updated, historyPoseTolerance);
+
+        Check("undo-redo-autokey-update-pin-ankles", changed && keysUpdated == keysBaseline && driftUpdated < pinTolerance
+            && undoOk && undoState && undoKeys && redoOk && redoState && redoKeys && driftRedo < pinTolerance,
+            $"changed={changed} keys={keysBaseline}->{keysUpdated} undo={undoOk} redo={redoOk} pinDrift={driftUpdated:F5}/{driftRedo:F5}");
+    }
+
+    // Pin tests: pinned parts stay in place and the hips move down.
+    Reset();
+    driver.PinAnkles = true;
+    driver.CapturePins(true);
+    Vector3 pinLeftFoot = Pos(HumanBoneId.LeftFoot), pinRightFoot = Pos(HumanBoneId.RightFoot), hips = Pos(HumanBoneId.Hips);
+    driver.Apply(Def("lower.legs.flex"), 0.5f);
+    driver.Apply(Def("lower.knee"), 0.3f);
+    float lfDrift = Vector3.Distance(pinLeftFoot, Pos(HumanBoneId.LeftFoot));
+    float rfDrift = Vector3.Distance(pinRightFoot, Pos(HumanBoneId.RightFoot));
+    float hipDrop = -Vector3.Dot(Pos(HumanBoneId.Hips) - hips, Up);
+    Check("pin-ankles", lfDrift < pinTolerance && rfDrift < pinTolerance && hipDrop > smallThr,
+        $"leftDrift={lfDrift:F5} rightDrift={rfDrift:F5} hipDown={hipDrop:F2}");
+
+    Reset();
+    driver.PinToes = true;
+    driver.CapturePins(true);
+    Vector3 lt = Pos(HumanBoneId.LeftToes), rt = Pos(HumanBoneId.RightToes), hips2 = Pos(HumanBoneId.Hips);
+    driver.Apply(Def("lower.legs.flex"), 0.5f);
+    driver.Apply(Def("lower.ankle"), 0.3f);
+    float ltDrift = Vector3.Distance(lt, Pos(HumanBoneId.LeftToes));
+    float rtDrift = Vector3.Distance(rt, Pos(HumanBoneId.RightToes));
+    float hipDrop2 = -Vector3.Dot(Pos(HumanBoneId.Hips) - hips2, Up);
+    Check("pin-toes", ltDrift < pinTolerance && rtDrift < pinTolerance && hipDrop2 > smallThr,
+        $"leftDrift={ltDrift:F5} rightDrift={rtDrift:F5} hipDown={hipDrop2:F2}");
+
+    Reset();
+    driver.PinAnkles = true;
+    driver.PinToes = true;
+    driver.CapturePins(true);
+    Vector3 bothLeftFoot = Pos(HumanBoneId.LeftFoot), bothRightFoot = Pos(HumanBoneId.RightFoot);
+    driver.Apply(Def("lower.legs.flex"), 0.5f);
+    Check("pin-both-ankles-priority",
+        Vector3.Distance(bothLeftFoot, Pos(HumanBoneId.LeftFoot)) < pinTolerance && Vector3.Distance(bothRightFoot, Pos(HumanBoneId.RightFoot)) < pinTolerance,
+        $"leftDrift={Vector3.Distance(bothLeftFoot, Pos(HumanBoneId.LeftFoot)):F5} rightDrift={Vector3.Distance(bothRightFoot, Pos(HumanBoneId.RightFoot)):F5}");
+
+    // Pin check on a real clip pose (if the file has an animation), to cover rotated or scaled roots.
+    var clip = scene.Animations.FirstOrDefault(a => a.Channels.Count > 0);
+    if (clip != null)
+    {
+        var clipSession = new AnimationEditSession(scene, clip) { AutoKey = AutoKeyMode.Off };
+        var clipDriver = new MuscleGroupDriver(clipSession, map);
+        clipSession.ResetPose();
+        clipDriver.PinAnkles = true;
+        clipDriver.CapturePins(true);
+        Vector3 ClipPos(HumanBoneId id) => map.TryGetValue(id, out int n) && clipSession.TryGetWorkingWorldPosition(n, out var p) ? p : Vector3.Zero;
+        Vector3 clipLeftFoot = ClipPos(HumanBoneId.LeftFoot), clipRightFoot = ClipPos(HumanBoneId.RightFoot);
+        clipDriver.Apply(Def("lower.legs.flex"), 0.5f);
+        float clipLeftDrift = Vector3.Distance(clipLeftFoot, ClipPos(HumanBoneId.LeftFoot));
+        float clipRightDrift = Vector3.Distance(clipRightFoot, ClipPos(HumanBoneId.RightFoot));
+        float exactPinTolerance = MathF.Max(1e-3f, height * 2e-5f);
+        Check("pin-ankles-animated-asymmetric", clipLeftDrift < exactPinTolerance && clipRightDrift < exactPinTolerance,
+            $"leftDrift={clipLeftDrift:F5} rightDrift={clipRightDrift:F5}");
+        RunAutoKeyHistoryCase("undo-redo-autokey-pin-animated", "lower.legs.flex", true, false, clip);
+    }
+
+    // IK on the real rig: the left foot reaches a nearby target by rotating the humanoid leg bones, skipping
+    // Assimp transform helper nodes (they stay untouched and get no keys).
+    if (Has(HumanBoneId.LeftFoot, HumanBoneId.LeftUpperLeg, HumanBoneId.LeftLowerLeg))
+    {
+        var ikSession = new AnimationEditSession(scene, new AnimationData { Name = "IK", Duration = 1.0, TicksPerSecond = 30, Fps = 30 })
+        {
+            AutoKey = AutoKeyMode.Generate, IkPlane = IkPlane.XY
+        };
+        int footNode = map[HumanBoneId.LeftFoot];
+        int upperNode = map[HumanBoneId.LeftUpperLeg];
+        int lowerNode = map[HumanBoneId.LeftLowerLeg];
+        ikSession.TryGetWorkingWorldPosition(footNode, out var ikFootStart);
+        ikSession.TryGetWorkingLocal(upperNode, out _, out var ikUpperBefore, out _);
+        ikSession.TryGetWorkingLocal(lowerNode, out _, out var ikLowerBefore, out _);
+        Vector3 ikTarget = ikFootStart + Up * (height * 0.05f) + Fwd * (height * 0.12f);
+        bool ikSolved = ikSession.SolveIk(footNode, ikTarget);
+        ikSession.TryGetWorkingWorldPosition(footNode, out var ikFootEnd);
+        ikSession.TryGetWorkingLocal(upperNode, out _, out var ikUpperAfter, out _);
+        ikSession.TryGetWorkingLocal(lowerNode, out _, out var ikLowerAfter, out _);
+        float ikError = Vector3.Distance(ikFootEnd, ikTarget);
+        double ikUpperDeg = QuatAngleDeg(ikUpperAfter, ikUpperBefore);
+        double ikLowerDeg = QuatAngleDeg(ikLowerAfter, ikLowerBefore);
+        bool ikHelpersKept = true;
+        for (int i = 0; i < scene.Nodes.Count && ikHelpersKept; i++)
+        {
+            string name = scene.Nodes[i].Name ?? "";
+            if (!name.Contains("$AssimpFbx$", StringComparison.OrdinalIgnoreCase)) continue;
+            ikSession.TryGetWorkingLocal(i, out var hp, out var hr, out var hs);
+            ikHelpersKept = Vector3.Distance(hp, scene.Nodes[i].BasePosition) < 1e-4f
+                && QuatAngleDeg(hr, scene.Nodes[i].BaseRotation) < 0.01
+                && Vector3.Distance(hs, scene.Nodes[i].BaseScale) < 1e-4f;
+        }
+        bool ikHelperKeys = ikSession.Animation.Channels.Any(c => c.NodeIndex >= 0 && c.NodeIndex < scene.Nodes.Count
+            && (scene.Nodes[c.NodeIndex].Name ?? "").Contains("$AssimpFbx$", StringComparison.OrdinalIgnoreCase));
+        bool ikRealKeys = ikSession.Animation.Channels.Any(c => c.NodeIndex == upperNode || c.NodeIndex == lowerNode);
+        Check("ik-real-rig", ikSolved && ikError < MathF.Max(1e-3f, height * 1e-3f) && (ikUpperDeg > 0.1 || ikLowerDeg > 0.1)
+            && ikHelpersKept && !ikHelperKeys && ikRealKeys,
+            $"err={ikError:F5} upper={ikUpperDeg:0.##} lower={ikLowerDeg:0.##} helpers={ikHelpersKept} helperKeys={ikHelperKeys} realKeys={ikRealKeys}");
+    }
+
+    Console.WriteLine(muscleFailures == 0 ? "muscle-test: all passed" : $"muscle-test: {muscleFailures} failed");
+    return muscleFailures == 0 ? 0 : 1;
+}
+
 // Retarget + FBX export round-trip test. Usage: --retarget-test [target] [source]
 if (args.Length >= 1 && args[0] == "--retarget-test")
 {
@@ -856,6 +1432,30 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     Check("compose-blend", blend != null && blendA != null
         && Math.Abs(QuatAngleDeg(SampleTestRot(blend, 0)) - 45.0) < 3.0 && Math.Abs(QuatAngleDeg(SampleTestRot(blendA, 0))) < 1.0,
         blend == null ? "null" : $"angle={QuatAngleDeg(SampleTestRot(blend, 0)):0.##}");
+    var morphBlendA = new AnimationData { Name = "morphA", Duration = 1.0, TicksPerSecond = 10 };
+    morphBlendA.MorphChannels.Add(new MorphChannelData
+    {
+        MeshIndex = 0,
+        TargetIndex = 2,
+        Keys = new[] { new MorphKeyData { Time = 0, Value = 0f }, new MorphKeyData { Time = 10, Value = 1f } }
+    });
+    var morphBlendB = new AnimationData { Name = "morphB", Duration = 1.0, TicksPerSecond = 10 };
+    morphBlendB.MorphChannels.Add(new MorphChannelData
+    {
+        MeshIndex = 0,
+        TargetIndex = 2,
+        Keys = new[] { new MorphKeyData { Time = 0, Value = 1f }, new MorphKeyData { Time = 10, Value = 1f } }
+    });
+    var morphBlend = AnimationComposer.Blend(composeScene, morphBlendA, morphBlendB, 0.5, "morphmix", 10);
+    float morphBlendMid = morphBlend != null && morphBlend.MorphChannels.Count == 1
+        ? AnimationSampler.SampleMorph(morphBlend.MorphChannels[0].Keys, 5)
+        : float.NaN;
+    var morphJoin = AnimationComposer.JoinWithCrossfade(composeScene, morphBlendA, morphBlendB, 0.0, "morphjoin", 10);
+    bool morphJoinOk = morphJoin != null && morphJoin.MorphChannels.Count == 1 && morphJoin.Playable;
+    Check("compose-blend-morph", morphBlend != null && morphBlend.MorphChannels.Count == 1
+        && morphBlend.MorphChannels[0].MeshIndex == 0 && morphBlend.MorphChannels[0].TargetIndex == 2
+        && Math.Abs(morphBlendMid - 0.75f) < 1e-3f && morphJoinOk,
+        $"mid={morphBlendMid:0.###} join={morphJoinOk}");
 
     // Loop check and join with crossfade.
     var loopBefore = LoopCloser.Check(spin);
@@ -1450,8 +2050,9 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     bool h5Chain3Solved = h5IkChain3.SolveIk(3, h5Chain3Target);
     h5IkChain3.TryGetWorkingWorldPosition(3, out var h5Chain3Hand);
     h5IkChain3.TryGetWorkingLocal(0, out _, out var h5Chain3RootRot, out _);
-    bool h5Chain3Ok = h5Chain2FarShort && h5Chain3Solved && Vector3.Distance(h5Chain3Hand, h5Chain3Target) < 0.05f
-        && AngleBetweenDeg(h5Chain3RootRot, Quaternion.Identity) > 0.5;
+    // Even with a longer chain setting, the scene root is never rotated; the chain stops at the arm bones.
+    bool h5Chain3Ok = h5Chain2FarShort && h5Chain3Solved && h5Chain3Hand.X < -0.9f
+        && AngleBetweenDeg(h5Chain3RootRot, Quaternion.Identity) < 0.01;
     var h5IkBlend = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY, IkBlend = 0.5f };
     bool h5BlendSolved = h5IkBlend.SolveIk(3, new Vector3(1f, 1f, 0f));
     h5IkBlend.TryGetWorkingWorldPosition(3, out var h5BlendHand);
@@ -1972,6 +2573,824 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     Check("workflow-end-to-end", h7WfRootMove && h7WfIk && h7WfLockOk && h7WfCurve && h7WfMirrorOk
         && h7WfLibOk && h7WfPasteOk && h7WfUndoOk && h7WfExportOk && h7WfSession.Loop && Math.Abs(h7WfSession.Fps - 20) < 1e-9,
         $"move={h7WfRootMove} ik={h7WfIk} lock={h7WfLockOk} curve={h7WfCurve} lib={h7WfLibOk} paste={h7WfPasteOk} undo={h7WfUndoOk} export={h7WfExportOk} fps={h7WfSession.Fps} loop={h7WfSession.Loop}");
+
+    // Curve editing: multiple key selection, horizontal key move and tangent handles moved in X (weight) and Y.
+    var h8Scene = new ModelScene { FileName = "h8edit", FilePath = "h8edit" };
+    h8Scene.Nodes.Add(new NodeData { Name = "Root" });
+    h8Scene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0 });
+    var h8Anim = new AnimationData { Name = "h8edit", Duration = 2.0, TicksPerSecond = 10 };
+    h8Anim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(0, 0, 0), Interpolation = KeyInterpolation.Cubic, OutTangent = new Vector3(1, 0, 0) },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 0, 0), Interpolation = KeyInterpolation.Cubic },
+            new VectorKeyData { Time = 20, Value = new Vector3(0, 0, 0), Interpolation = KeyInterpolation.Cubic }
+        },
+        ScalingKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = Vector3.One },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 2, 2) },
+            new VectorKeyData { Time = 20, Value = Vector3.One }
+        }
+    });
+    var h8Session = new AnimationEditSession(h8Scene, h8Anim);
+    var h8PosRef = new AnimationKeyRef(1, AnimationPropertyKind.Position, 0);
+    var h8ScaleRef = new AnimationKeyRef(1, AnimationPropertyKind.Scale, 10);
+    h8Session.SelectKey(h8PosRef, false);
+    h8Session.SelectKey(h8ScaleRef, true);
+    bool h8MultiSelect = h8Session.SelectedKeys.Count == 2;
+    int h8MoveDelta = h8Session.MoveSelectedKeys(3);
+    bool h8MoveOk = h8MoveDelta == 3
+        && h8Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Position, 3))
+        && h8Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Scale, 13))
+        && !h8Session.KeyExists(h8PosRef) && !h8Session.KeyExists(h8ScaleRef);
+    int h8Range = h8Session.SelectKeyRange(new AnimationKeyRef(1, AnimationPropertyKind.Position, 3),
+        new AnimationKeyRef(1, AnimationPropertyKind.Position, 20), false);
+    bool h8RangeOk = h8Range == 3 && h8Session.SelectedKeys.All(k => k.Kind == AnimationPropertyKind.Position);
+    int h8All = h8Session.SelectAllKeys();
+    bool h8AllOk = h8All == 6 && h8Session.SelectedKeys.Any(k => k.Kind == AnimationPropertyKind.Scale && k.Frame == 13);
+    var h8TanRef = new AnimationKeyRef(1, AnimationPropertyKind.Position, 10);
+    bool h8TanSet = h8Session.SetKeyTangentHandle(h8TanRef, 0, true, 4f, 0.5f);
+    var h8TanKeys = h8Session.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>();
+    var h8TanKey = h8TanKeys.FirstOrDefault(k => h8Session.FrameOfTime(k.Time) == 10);
+    bool h8TanFields = h8TanSet && h8TanKey != null && h8TanKey.Interpolation == KeyInterpolation.Cubic
+        && !h8TanKey.AutoTangent && h8TanKey.WeightedTangent
+        && MathF.Abs(h8TanKey.OutTangent.X - 4f) < 1e-5f && MathF.Abs(h8TanKey.OutWeight - 0.5f) < 1e-5f
+        && MathF.Abs(h8TanKey.InWeight - 1f) < 1e-5f;
+    float h8TanMid = h8TanKeys.Length > 0 ? AnimationSampler.SampleVector(h8TanKeys, 15).X : float.NaN;
+    bool h8TanValue = MathF.Abs(h8TanMid - 3.5f) < 1e-3f;
+    bool h8TanUndo = h8Session.Undo();
+    var h8UndoKey = (h8Session.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>())
+        .FirstOrDefault(k => h8Session.FrameOfTime(k.Time) == 10);
+    bool h8UndoOk = h8TanUndo && h8UndoKey != null && MathF.Abs(h8UndoKey.OutWeight - 1f) < 1e-5f
+        && MathF.Abs(h8UndoKey.OutTangent.X) < 1e-5f;
+    var h8EdgeRef = new AnimationKeyRef(1, AnimationPropertyKind.Position, 20);
+    bool h8EdgeSet = h8Session.SetKeyTangentHandle(h8EdgeRef, 1, false, 3f, 0.75f);
+    var h8EdgeKey = (h8Session.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>())
+        .FirstOrDefault(k => h8Session.FrameOfTime(k.Time) == 20);
+    bool h8EdgeOk = h8EdgeSet && h8EdgeKey != null && h8EdgeKey.WeightedTangent
+        && MathF.Abs(h8EdgeKey.InTangent.Y - 3f) < 1e-5f && MathF.Abs(h8EdgeKey.InWeight - 0.75f) < 1e-5f;
+    Check("curve-multiselect-move", h8MultiSelect && h8MoveOk && h8RangeOk && h8AllOk,
+        $"multi={h8MultiSelect} move={h8MoveDelta}/{h8MoveOk} range={h8Range} all={h8All}");
+    Check("curve-tangent-handle-weight", h8TanFields && h8TanValue && h8UndoOk && h8EdgeOk,
+        $"fields={h8TanFields} mid={h8TanMid:0.###} undo={h8UndoOk} edge={h8EdgeOk}");
+
+    var h8OneAnim = new AnimationData { Name = "h8one", Duration = 1.0, TicksPerSecond = 10 };
+    h8OneAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[] { new VectorKeyData { Time = 0, Value = Vector3.Zero, Interpolation = KeyInterpolation.Cubic } }
+    });
+    var h8OneSession = new AnimationEditSession(h8Scene, h8OneAnim);
+    bool h8OneSet = h8OneSession.SetKeyTangentHandle(new AnimationKeyRef(1, AnimationPropertyKind.Position, 0), 2, true, -2f, 0.25f);
+    var h8OneKey = (h8OneSession.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>()).FirstOrDefault();
+    bool h8OneOk = h8OneSet && h8OneKey != null && MathF.Abs(h8OneKey.OutTangent.Z + 2f) < 1e-5f
+        && MathF.Abs(h8OneKey.OutWeight - 0.25f) < 1e-5f;
+    Check("curve-tangent-single-key", h8OneOk,
+        $"set={h8OneSet} z={(h8OneKey != null ? h8OneKey.OutTangent.Z : float.NaN):0.###} w={(h8OneKey != null ? h8OneKey.OutWeight : float.NaN):0.###}");
+
+    // Rotation curves load for selected bones even when the channel stores quaternion keys.
+    var h9Scene = new ModelScene { FileName = "h9rot", FilePath = "h9rot" };
+    h9Scene.Nodes.Add(new NodeData { Name = "Root" });
+    h9Scene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0, BasePosition = new Vector3(1, 0, 0) });
+    var h9Anim = new AnimationData { Name = "h9rot", Duration = 1.0, TicksPerSecond = 10 };
+    h9Anim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        RotationKeys = new[]
+        {
+            new QuaternionKeyData { Time = 0, Value = Quaternion.Identity },
+            new QuaternionKeyData { Time = 10, Value = AnimationSampler.FromEuler(new Vector3(0, 90, 0)) }
+        }
+    });
+    var h9Session = new AnimationEditSession(h9Scene, h9Anim);
+    bool h9Before = h9Session.GetCurveKeys(1, AnimationPropertyKind.Rotation) == null;
+    bool h9Ensure = h9Session.EnsureEditableRotationCurve(1);
+    bool h9NoChange = !h9Session.HasChanges;
+    var h9Keys = h9Session.GetCurveKeys(1, AnimationPropertyKind.Rotation);
+    bool h9Curve = h9Ensure && h9Keys != null && h9Keys.Length == 2;
+    var h9Channel = h9Session.Animation.Channels[0];
+    double h9MidDeg = AngleBetweenDeg(AnimationSampler.SampleRotation(h9Channel, 5), AnimationSampler.FromEuler(new Vector3(0, 45, 0)));
+    bool h9PoseOk = h9Curve && h9Channel.RotationMode == RotationMode.Euler && h9MidDeg < 0.2;
+    bool h9Edit = h9Session.SetKeyValue(new AnimationKeyRef(1, AnimationPropertyKind.Rotation, 10), 1, 120f);
+    var h9Edited = h9Session.GetCurveKeys(1, AnimationPropertyKind.Rotation);
+    bool h9EditOk = h9Edit && h9Edited != null && h9Edited.Length == 2 && MathF.Abs(h9Edited[1].Value.Y - 120f) < 1e-3f;
+    Check("curve-rotation-quaternion-load", h9Before && h9Curve && h9NoChange && h9PoseOk && h9EditOk,
+        $"before={h9Before} curve={h9Curve} unchanged={h9NoChange} midDeg={h9MidDeg:0.###} edit={h9EditOk}");
+
+    // Preview handle: axis rotate, move and scale edits on the working pose.
+    var h9gScene = new ModelScene { FileName = "h9gizmo", FilePath = "h9gizmo" };
+    h9gScene.Nodes.Add(new NodeData { Name = "Root" });
+    h9gScene.Nodes.Add(new NodeData { Name = "Arm", Parent = 0, BasePosition = new Vector3(2, 0, 0) });
+    var h9gAnim = new AnimationData { Name = "h9gizmo", Duration = 1.0, TicksPerSecond = 10 };
+    h9gAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        RotationKeys = new[] { new QuaternionKeyData { Time = 0, Value = Quaternion.Identity } },
+        PositionKeys = new[] { new VectorKeyData { Time = 0, Value = new Vector3(2, 0, 0) } },
+        ScalingKeys = new[] { new VectorKeyData { Time = 0, Value = Vector3.One } }
+    });
+    var h9gSession = new AnimationEditSession(h9gScene, h9gAnim);
+    h9gSession.AutoKey = AutoKeyMode.Off;
+    bool h9gRot = h9gSession.RotateBoneAlongAxis(1, 2, MathF.PI / 2f);
+    h9gSession.TryGetWorkingLocal(1, out var h9gPos1, out var h9gRot1, out _);
+    double h9gRotDeg = AngleBetweenDeg(h9gRot1, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f));
+    bool h9gRotOk = h9gRot && h9gRotDeg < 0.05;
+    bool h9gMove = h9gSession.MoveBoneAlongAxis(1, 0, 2f);
+    h9gSession.TryGetWorkingLocal(1, out var h9gPos2, out _, out _);
+    bool h9gMoveOk = h9gMove && Vector3.Distance(h9gPos2, new Vector3(2, 2, 0)) < 1e-3f;
+    bool h9gScale = h9gSession.ScaleBone(1, new Vector3(2f, 1f, 1f));
+    h9gSession.TryGetWorkingLocal(1, out _, out _, out var h9gScale1);
+    bool h9gScaleOk = h9gScale && Vector3.Distance(h9gScale1, new Vector3(2f, 1f, 1f)) < 1e-4f;
+    Check("preview-gizmo-axis-edit", h9gRotOk && h9gMoveOk && h9gScaleOk,
+        $"rot={h9gRotDeg:0.###} pos=({h9gPos2.X:0.##},{h9gPos2.Y:0.##},{h9gPos2.Z:0.##}) scale=({h9gScale1.X:0.##},{h9gScale1.Y:0.##},{h9gScale1.Z:0.##})");
+
+    // Editor edit groups (one undo per drag), weights above 1 and key duplication.
+    var h10Scene = new ModelScene { FileName = "h10edit", FilePath = "h10edit" };
+    h10Scene.Nodes.Add(new NodeData { Name = "Root" });
+    h10Scene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0 });
+    var h10Anim = new AnimationData { Name = "h10edit", Duration = 2.0, TicksPerSecond = 10 };
+    h10Anim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = Vector3.Zero, Interpolation = KeyInterpolation.Cubic },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 0, 0), Interpolation = KeyInterpolation.Cubic },
+            new VectorKeyData { Time = 20, Value = Vector3.Zero, Interpolation = KeyInterpolation.Cubic }
+        },
+        ScalingKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = Vector3.One },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 2, 2) }
+        }
+    });
+    var h10Session = new AnimationEditSession(h10Scene, h10Anim);
+    var h10Pos = new AnimationKeyRef(1, AnimationPropertyKind.Position, 10);
+    var h10Scale = new AnimationKeyRef(1, AnimationPropertyKind.Scale, 10);
+    h10Session.SetSelection(new[] { h10Pos, h10Scale });
+    bool h10SetSel = h10Session.SelectedKeys.Count == 2;
+    h10Session.BeginEditGroup();
+    int h10GroupMove = h10Session.MoveSelectedKeys(2);
+    bool h10GroupMoveOk = h10GroupMove == 2
+        && h10Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Position, 12))
+        && h10Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Scale, 12));
+    bool h10GroupEdit = h10Session.SetKeyValue(new AnimationKeyRef(1, AnimationPropertyKind.Position, 12), 0, 3f);
+    bool h10GroupWeights = h10Session.SetKeyWeights(new AnimationKeyRef(1, AnimationPropertyKind.Position, 12), 2.5f, 5f);
+    h10Session.EndEditGroup();
+    bool h10Undo = h10Session.Undo();
+    var h10PosKeys = h10Session.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>();
+    var h10ScaleKeys = h10Session.GetCurveKeys(1, AnimationPropertyKind.Scale) ?? Array.Empty<VectorKeyData>();
+    var h10BackPos = h10PosKeys.FirstOrDefault(k => h10Session.FrameOfTime(k.Time) == 10);
+    var h10BackScale = h10ScaleKeys.FirstOrDefault(k => h10Session.FrameOfTime(k.Time) == 10);
+    bool h10UndoOk = h10SetSel && h10Undo && h10GroupMoveOk && h10GroupEdit && h10BackPos != null && h10BackScale != null
+        && MathF.Abs(h10BackPos.Value.X - 2f) < 1e-5f && !h10Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Position, 12))
+        && !h10Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Scale, 12)) && !h10Session.CanUndo;
+    Check("editor-edit-group-undo", h10UndoOk,
+        $"sel={h10SetSel} move={h10GroupMove}/{h10GroupMoveOk} edit={h10GroupEdit} undo={h10Undo} canUndo={h10Session.CanUndo}");
+
+    bool h10WeightTwo = h10Session.SetKeyTangentHandle(h10Pos, 0, true, 1f, 2f);
+    var h10WeightKey = (h10Session.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>())
+        .FirstOrDefault(k => h10Session.FrameOfTime(k.Time) == 10);
+    bool h10WeightTwoOk = h10WeightTwo && h10WeightKey != null && h10WeightKey.WeightedTangent
+        && MathF.Abs(h10WeightKey.OutWeight - 2f) < 1e-5f;
+    bool h10WeightSet = h10Session.SetKeyWeights(h10Pos, 2.5f, 5f);
+    var h10WeightKey2 = (h10Session.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>())
+        .FirstOrDefault(k => h10Session.FrameOfTime(k.Time) == 10);
+    bool h10WeightClamp = h10WeightSet && h10WeightKey2 != null
+        && MathF.Abs(h10WeightKey2.InWeight - 2.5f) < 1e-5f && MathF.Abs(h10WeightKey2.OutWeight - AnimationEditSession.MaxWeight) < 1e-5f;
+    Check("curve-weight-over-one", h10WeightTwoOk && h10WeightClamp,
+        $"two={h10WeightTwoOk} clamp={(h10WeightKey2 != null ? h10WeightKey2.OutWeight : float.NaN):0.##}");
+
+    h10Session.SelectKey(h10Pos, false);
+    int h10Dup = h10Session.DuplicateSelectedKeys();
+    bool h10DupOk = h10Dup == 1 && h10Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Position, 11))
+        && h10Session.SelectedKeys.Count == 1 && h10Session.SelectedKeys[0].Frame == 11;
+    int h10DupFar = h10Session.DuplicateSelectedKeys(5);
+    bool h10DupFarOk = h10DupFar == 1 && h10Session.KeyExists(new AnimationKeyRef(1, AnimationPropertyKind.Position, 16));
+    Check("editor-duplicate-keys", h10DupOk && h10DupFarOk, $"dup={h10Dup} far={h10DupFar}");
+
+    // IK CCD bends a straight chain when the target lies on the chain axis, and a moved IK pin is used by SolveIk.
+    var ccdScene = new ModelScene { FileName = "ccd", FilePath = "ccd" };
+    ccdScene.Nodes.Add(new NodeData { Name = "Root" });
+    ccdScene.Nodes.Add(new NodeData { Name = "Shoulder", Parent = 0, BasePosition = new Vector3(1, 0, 0) });
+    ccdScene.Nodes.Add(new NodeData { Name = "Elbow", Parent = 1, BasePosition = new Vector3(1, 0, 0) });
+    ccdScene.Nodes.Add(new NodeData { Name = "Hand", Parent = 2, BasePosition = new Vector3(1, 0, 0) });
+    var ccdSession = new AnimationEditSession(ccdScene, new AnimationData { Name = "ccd", Duration = 1.0, TicksPerSecond = 10 })
+    {
+        AutoKey = AutoKeyMode.Off, IkChainLength = 3, IkPlane = IkPlane.XY
+    };
+    bool ccdSolved = ccdSession.SolveIk(3, new Vector3(2.5f, 0, 0));
+    ccdSession.TryGetWorkingWorldPosition(3, out var ccdHand);
+    ccdSession.TryGetWorkingWorldPosition(2, out var ccdElbow);
+    bool ccdReach = ccdSolved && Vector3.Distance(ccdHand, new Vector3(2.5f, 0, 0)) < 0.03f;
+    bool ccdBent = MathF.Abs(ccdElbow.Y) > 0.05f;
+    Check("ik-ccd-bent-on-axis", ccdReach && ccdBent, $"hand={ccdHand} elbow={ccdElbow}");
+
+    var pinSetSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5())
+    {
+        AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY, IkPinning = true
+    };
+    pinSetSession.SolveIk(3, new Vector3(1f, 1f, 0));
+    Vector3 pinB = new(0f, 1.2f, 0f);
+    pinSetSession.SetIkPin(3, pinB);
+    bool pinSetStored = pinSetSession.TryGetIkPin(3, out var pinStored) && Vector3.Distance(pinStored, pinB) < 1e-5f;
+    bool pinSetSolved = pinSetSession.SolveIk(3, new Vector3(-1f, 0, 0));
+    pinSetSession.TryGetWorkingWorldPosition(3, out var pinSetHand);
+    bool pinSetOk = pinSetStored && pinSetSolved && Vector3.Distance(pinSetHand, pinB) < 2e-3f;
+    Check("ik-pin-set-position", pinSetOk, $"stored={pinStored} hand={pinSetHand}");
+
+    // IK on a knee helper (FBX rotation helper between the upper leg and the lower leg) must never rotate the
+    // hips or the other leg; solving the whole leg bends the knee and keeps the hips still.
+    var kneeScene = new ModelScene { FileName = "ikKnee", FilePath = "ikKnee" };
+    kneeScene.Nodes.Add(new NodeData { Name = "Root" });
+    kneeScene.Nodes.Add(new NodeData { Name = "Hips", Parent = 0 });
+    kneeScene.Nodes.Add(new NodeData { Name = "RightUpLeg", Parent = 1, BasePosition = new Vector3(0.25f, 0f, 0f) });
+    kneeScene.Nodes.Add(new NodeData { Name = "RightLeg", Parent = 2, BasePosition = new Vector3(0f, -1f, 0f) });
+    kneeScene.Nodes.Add(new NodeData { Name = "RightFoot", Parent = 3, BasePosition = new Vector3(0f, -1f, 0f) });
+    kneeScene.Nodes.Add(new NodeData { Name = "LeftUpLeg", Parent = 1, BasePosition = new Vector3(-0.25f, 0f, 0f) });
+    kneeScene.Nodes.Add(new NodeData { Name = "LeftLeg_$AssimpFbx$_Rotation", Parent = 5, BasePosition = new Vector3(0f, -1f, 0f) });
+    kneeScene.Nodes.Add(new NodeData { Name = "LeftLeg", Parent = 6 });
+    kneeScene.Nodes.Add(new NodeData { Name = "LeftFoot", Parent = 7, BasePosition = new Vector3(0f, -1f, 0f) });
+    var kneeSession = new AnimationEditSession(kneeScene, MakeIkAnimH5())
+    {
+        AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY, IkPlaneAuto = true
+    };
+    bool kneeHelperSolved = kneeSession.SolveIk(6, new Vector3(-0.25f, -0.4f, 0.6f));
+    kneeSession.TryGetWorkingLocal(1, out _, out var kneeHipsRot, out _);
+    kneeSession.TryGetWorkingLocal(2, out _, out var kneeRightRot, out _);
+    bool kneeHelperSafe = kneeHelperSolved
+        && AngleBetweenDeg(kneeHipsRot, Quaternion.Identity) < 0.01
+        && AngleBetweenDeg(kneeRightRot, Quaternion.Identity) < 0.01;
+
+    var kneeLegSession = new AnimationEditSession(kneeScene, MakeIkAnimH5())
+    {
+        AutoKey = AutoKeyMode.Off, IkPlaneAuto = true
+    };
+    Vector3 kneeFootTarget = new(-0.25f, -1.55f, 0.5f);
+    bool kneeLegSolved = kneeLegSession.SolveIk(8, kneeFootTarget);
+    kneeLegSession.TryGetWorkingWorldPosition(8, out var kneeFootEnd);
+    kneeLegSession.TryGetWorkingWorldPosition(7, out var kneeJoint);
+    kneeLegSession.TryGetWorkingLocal(1, out _, out var kneeLegHipsRot, out _);
+    kneeLegSession.TryGetWorkingLocal(2, out _, out var kneeLegRightRot, out _);
+    kneeLegSession.TryGetWorkingLocal(5, out _, out var kneeLegUpperRot, out _);
+    kneeLegSession.TryGetWorkingLocal(7, out _, out var kneeLegLowerRot, out _);
+    bool kneeLegOk = kneeLegSolved && Vector3.Distance(kneeFootEnd, kneeFootTarget) < 0.02f
+        && kneeJoint.Z > 0.1f
+        && AngleBetweenDeg(kneeLegHipsRot, Quaternion.Identity) < 0.01
+        && AngleBetweenDeg(kneeLegRightRot, Quaternion.Identity) < 0.01
+        && AngleBetweenDeg(kneeLegUpperRot, Quaternion.Identity) > 0.5
+        && AngleBetweenDeg(kneeLegLowerRot, Quaternion.Identity) > 0.5;
+    Check("ik-knee-helper-guard", kneeHelperSafe && kneeLegOk,
+        $"helper={kneeHelperSolved} hips={AngleBetweenDeg(kneeHipsRot, Quaternion.Identity):0.###} r={AngleBetweenDeg(kneeRightRot, Quaternion.Identity):0.###} foot={kneeFootEnd} knee={kneeJoint} legHips={AngleBetweenDeg(kneeLegHipsRot, Quaternion.Identity):0.###}");
+
+    // Automatic IK plane keeps the current bend of a bent limb, and a free pole world position steers the knee/elbow.
+    var autoIkSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY };
+    autoIkSession.SolveIk(3, new Vector3(1f, 1f, 0f));
+    autoIkSession.IkPlaneAuto = true;
+    autoIkSession.IkPlane = IkPlane.XZ;
+    autoIkSession.SolveIk(3, new Vector3(1.2f, 0.8f, 0.1f));
+    autoIkSession.TryGetWorkingWorldPosition(2, out var autoElbow);
+    autoIkSession.TryGetWorkingWorldPosition(3, out var autoHand);
+    bool autoBendKept = Vector3.Distance(autoHand, new Vector3(1.2f, 0.8f, 0.1f)) < 0.02f
+        && autoElbow.Y > 0.2f && MathF.Abs(autoElbow.Z) < 0.4f;
+
+    var poleWorldSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY };
+    poleWorldSession.IkPoleWorld = new Vector3(0f, 0f, 5f);
+    poleWorldSession.SolveIk(3, new Vector3(1f, 1f, 0f));
+    poleWorldSession.TryGetWorkingWorldPosition(2, out var poleWorldForward);
+    poleWorldSession.IkPoleWorld = new Vector3(0f, 0f, -5f);
+    poleWorldSession.SolveIk(3, new Vector3(1f, 1f, 0f));
+    poleWorldSession.TryGetWorkingWorldPosition(2, out var poleWorldBack);
+    bool poleWorldSteers = poleWorldForward.Z > 0.5f && poleWorldBack.Z < -0.5f;
+    Check("ik-pole-world-auto", autoBendKept && poleWorldSteers,
+        $"autoElbow={autoElbow} hand={autoHand} poleFwd={poleWorldForward} poleBack={poleWorldBack}");
+
+    // IK target clamp keeps the handle inside the reach of the two-bone chain.
+    var clampSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY };
+    bool clampFarOk = clampSession.TryClampIkTarget(3, new Vector3(10f, 0f, 0f), out var clampFar);
+    bool clampNearOk = clampSession.TryClampIkTarget(3, new Vector3(0.0001f, 0f, 0f), out var clampNear);
+    bool clampInsideNoChange = !clampSession.TryClampIkTarget(3, new Vector3(1f, 1f, 0f), out _);
+    bool clampFarReach = clampFarOk && Vector3.Distance(clampFar, Vector3.Zero) <= 2f + 1e-3f && clampFar.X > 1.9f;
+    bool clampNearReach = clampNearOk && Vector3.Distance(clampNear, Vector3.Zero) < 0.05f;
+    bool clampSolve = clampSession.SolveIk(3, clampFar);
+    clampSession.TryGetWorkingWorldPosition(3, out var clampHand);
+    bool clampSolveOk = clampSolve && Vector3.Distance(clampHand, clampFar) < 0.05f
+        && float.IsFinite(clampHand.X) && float.IsFinite(clampHand.Y) && float.IsFinite(clampHand.Z);
+    Check("ik-clamp-target-reach", clampFarReach && clampNearReach && clampInsideNoChange && clampSolveOk,
+        $"far={clampFar} near={clampNear} hand={clampHand}");
+
+    // IK on FBX rigs with Assimp transform helper nodes: rotates the real bones (not the helpers), and moves root
+    // bones (hips) toward the target in world space, with keys, position locks and one undo step.
+    var helperIkScene = new ModelScene { FileName = "ikHelper", FilePath = "ikHelper" };
+    helperIkScene.Nodes.Add(new NodeData { Name = "Root" });
+    helperIkScene.Nodes.Add(new NodeData { Name = "LeftArm", Parent = 0, BasePosition = new Vector3(1f, 0f, 0f) });
+    helperIkScene.Nodes.Add(new NodeData { Name = "LeftArm_$AssimpFbx$_PreRotation", Parent = 1, BasePosition = new Vector3(0.5f, 0f, 0f) });
+    helperIkScene.Nodes.Add(new NodeData { Name = "LeftForeArm", Parent = 2, BasePosition = new Vector3(0.5f, 0f, 0f) });
+    helperIkScene.Nodes.Add(new NodeData { Name = "LeftForeArm_$AssimpFbx$_Rotation", Parent = 3, BasePosition = new Vector3(1f, 0f, 0f) });
+    helperIkScene.Nodes.Add(new NodeData { Name = "LeftHand", Parent = 4, BasePosition = new Vector3(1f, 0f, 0f) });
+    var helperIkSession = new AnimationEditSession(helperIkScene, MakeIkAnimH5())
+    {
+        AutoKey = AutoKeyMode.Generate, IkPlane = IkPlane.XY
+    };
+    Vector3 helperTarget = new(2.2f, 1.4f, 0f);
+    bool helperSolved = helperIkSession.SolveIk(5, helperTarget);
+    helperIkSession.TryGetWorkingWorldPosition(5, out var helperHand);
+    helperIkSession.TryGetWorkingLocal(1, out _, out var helperUpper, out _);
+    helperIkSession.TryGetWorkingLocal(3, out _, out var helperLower, out _);
+    helperIkSession.TryGetWorkingLocal(2, out _, out var helperNodeA, out _);
+    helperIkSession.TryGetWorkingLocal(4, out _, out var helperNodeB, out _);
+    var helperChannels = helperIkSession.Animation.Channels.ToList();
+    bool helperIkOk = helperSolved && Vector3.Distance(helperHand, helperTarget) < 1e-3f
+        && AngleBetweenDeg(helperUpper, Quaternion.Identity) > 0.5f
+        && AngleBetweenDeg(helperLower, Quaternion.Identity) > 0.5f
+        && AngleBetweenDeg(helperNodeA, Quaternion.Identity) < 0.01f
+        && AngleBetweenDeg(helperNodeB, Quaternion.Identity) < 0.01f
+        && helperChannels.Any(c => c.NodeIndex == 1 && c.RotationKeys.Length > 0)
+        && helperChannels.Any(c => c.NodeIndex == 3 && c.RotationKeys.Length > 0)
+        && !helperChannels.Any(c => c.NodeIndex == 2 || c.NodeIndex == 4);
+    bool helperUndoOk = helperIkSession.Undo();
+    helperIkSession.TryGetWorkingWorldPosition(5, out var helperHandBack);
+    helperUndoOk = helperUndoOk && Vector3.Distance(helperHandBack, new Vector3(4f, 0f, 0f)) < 1e-3f && !helperIkSession.CanUndo;
+    Check("ik-assimp-helper-chain", helperIkOk && helperUndoOk,
+        $"hand={helperHand} upper={AngleBetweenDeg(helperUpper, Quaternion.Identity):0.##} lower={AngleBetweenDeg(helperLower, Quaternion.Identity):0.##} helperA={AngleBetweenDeg(helperNodeA, Quaternion.Identity):0.###} helperB={AngleBetweenDeg(helperNodeB, Quaternion.Identity):0.###} undo={helperUndoOk}");
+
+    var hipsIkScene = new ModelScene { FileName = "ikHips", FilePath = "ikHips" };
+    hipsIkScene.Nodes.Add(new NodeData { Name = "Root" });
+    hipsIkScene.Nodes.Add(new NodeData { Name = "mixamorig:Hips_$AssimpFbx$_Translation", Parent = 0, BasePosition = new Vector3(0f, 1f, 0f) });
+    hipsIkScene.Nodes.Add(new NodeData { Name = "mixamorig:Hips", Parent = 1 });
+    var hipsIk = new AnimationEditSession(hipsIkScene, new AnimationData { Name = "ikHips", Duration = 1.0, TicksPerSecond = 10 })
+    {
+        AutoKey = AutoKeyMode.Generate
+    };
+    Vector3 hipsTarget = new(0.5f, 0.25f, -0.25f);
+    bool hipsIkMoved = hipsIk.SolveIk(2, hipsTarget);
+    hipsIk.TryGetWorkingWorldPosition(2, out var hipsIkWorld);
+    var hipsIkChannel = hipsIk.Animation.Channels.FirstOrDefault(c => c.NodeIndex == 2);
+    hipsIk.TryGetWorkingLocal(0, out _, out var hipsRootRot, out _);
+    bool hipsIkState = hipsIkMoved && Vector3.Distance(hipsIkWorld, hipsTarget) < 1e-4f
+        && hipsIkChannel != null && hipsIkChannel.PositionKeys.Any(k => hipsIk.FrameOfTime(k.Time) == 0)
+        && AngleBetweenDeg(hipsRootRot, Quaternion.Identity) < 0.01f;
+    bool hipsIkUndo = hipsIk.Undo();
+    hipsIk.TryGetWorkingWorldPosition(2, out var hipsIkBack);
+    hipsIkUndo = hipsIkUndo && Vector3.Distance(hipsIkBack, new Vector3(0f, 1f, 0f)) < 1e-4f && !hipsIk.CanUndo;
+    var hipsLock = new AnimationEditSession(hipsIkScene, new AnimationData { Name = "ikHips", Duration = 1.0, TicksPerSecond = 10 })
+    {
+        AutoKey = AutoKeyMode.Off
+    };
+    hipsLock.SetAxisLock(AnimationPropertyKind.Position, 1, true);
+    bool hipsLockSolved = hipsLock.SolveIk(2, hipsTarget);
+    hipsLock.TryGetWorkingWorldPosition(2, out var hipsLockWorld);
+    bool hipsLockOk = hipsLockSolved && Vector3.Distance(hipsLockWorld, new Vector3(0.5f, 1f, -0.25f)) < 1e-4f;
+    Check("ik-root-translate", hipsIkState && hipsIkUndo && hipsLockOk,
+        $"hips={hipsIkWorld} undo={hipsIkUndo} locked={hipsLockWorld}");
+
+    // Real FBX rig (when the target has Assimp helper nodes): IK on the left foot rotates the humanoid leg bones,
+    // not the helpers, and reaches a nearby target.
+    if (targetMap.TryGetValue(HumanBoneId.LeftFoot, out int realFoot)
+        && targetMap.TryGetValue(HumanBoneId.LeftUpperLeg, out int realUpperLeg)
+        && targetMap.TryGetValue(HumanBoneId.LeftLowerLeg, out int realLowerLeg)
+        && target.Nodes.Any(n => !string.IsNullOrEmpty(n.Name) && n.Name.Contains("$AssimpFbx$", StringComparison.OrdinalIgnoreCase)))
+    {
+        var realIk = new AnimationEditSession(target, new AnimationData { Name = "ik-real", Duration = 1.0, TicksPerSecond = 30 })
+        {
+            AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY
+        };
+        realIk.TryGetWorkingWorldPosition(realFoot, out var realFootStart);
+        float realHeight = MathF.Max(target.Bounds.Size.Y, 1e-3f);
+        Vector3 realTarget = realFootStart + new Vector3(0f, realHeight * 0.04f, -realHeight * 0.08f);
+        bool realSolved = realIk.SolveIk(realFoot, realTarget);
+        realIk.TryGetWorkingWorldPosition(realFoot, out var realFootEnd);
+        realIk.TryGetWorkingLocal(realUpperLeg, out _, out var realUpperRot, out _);
+        realIk.TryGetWorkingLocal(realLowerLeg, out _, out var realLowerRot, out _);
+        float realFootError = Vector3.Distance(realFootEnd, realTarget);
+        bool realLegRotated = AngleBetweenDeg(realUpperRot, target.Nodes[realUpperLeg].BaseRotation) > 0.1f
+            || AngleBetweenDeg(realLowerRot, target.Nodes[realLowerLeg].BaseRotation) > 0.1f;
+        bool realHelpersKept = true;
+        for (int i = 0; i < target.Nodes.Count && realHelpersKept; i++)
+        {
+            var node = target.Nodes[i];
+            if (string.IsNullOrEmpty(node.Name) || !node.Name.Contains("$AssimpFbx$", StringComparison.OrdinalIgnoreCase)) continue;
+            realIk.TryGetWorkingLocal(i, out var hp, out var hr, out var hs);
+            realHelpersKept = Vector3.Distance(hp, node.BasePosition) < 1e-4f
+                && AngleBetweenDeg(hr, node.BaseRotation) < 0.01f
+                && Vector3.Distance(hs, node.BaseScale) < 1e-4f;
+        }
+        Check("ik-real-fbx-leg", realSolved && realFootError < realHeight * 0.005f && realLegRotated && realHelpersKept,
+            $"footErr={realFootError:0.#####} rotated={realLegRotated} helpers={realHelpersKept} target={realTarget} foot={realFootEnd}");
+    }
+
+    // Mirror a pose with unnamed symmetric bones (geometric pairing) and in an offset skeleton (plane plane).
+    var mirScene = new ModelScene { FileName = "mirror", FilePath = "mirror" };
+    mirScene.Nodes.Add(new NodeData { Name = "Center" });
+    mirScene.Nodes.Add(new NodeData { Name = "LimbA", Parent = 0, BasePosition = new Vector3(1, 1, 0) });
+    mirScene.Nodes.Add(new NodeData { Name = "LimbB", Parent = 0, BasePosition = new Vector3(-1, 1, 0) });
+    mirScene.Nodes.Add(new NodeData { Name = "Spine", Parent = 0, BasePosition = new Vector3(0, 2, 0) });
+    var mirSession = new AnimationEditSession(mirScene, new AnimationData { Name = "mirror", Duration = 1.0, TicksPerSecond = 10 })
+    {
+        AutoKey = AutoKeyMode.Off
+    };
+    mirSession.RotateBone(1, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f));
+    mirSession.MoveBone(1, new Vector3(0.5f, 0, 0));
+    mirSession.MoveBone(3, new Vector3(0.25f, 0, 0));
+    mirSession.TryGetWorkingWorldPosition(1, out var mirLeftWorld);
+    mirSession.TryGetWorkingWorldPosition(3, out var mirCenterWorld);
+    var mirPose = mirSession.MirrorPose(mirSession.CapturePose());
+    int mirPaste = mirSession.PastePose(mirPose);
+    mirSession.TryGetWorkingWorldPosition(2, out var mirRightWorld);
+    mirSession.TryGetWorkingWorldPosition(3, out var mirCenterAfter);
+    Vector3 mirExpectedRight = new(-mirLeftWorld.X, mirLeftWorld.Y, mirLeftWorld.Z);
+    Vector3 mirExpectedCenter = new(-mirCenterWorld.X, mirCenterWorld.Y, mirCenterWorld.Z);
+    bool mirGeoOk = mirPaste > 0 && Vector3.Distance(mirRightWorld, mirExpectedRight) < 1e-3f
+        && Vector3.Distance(mirCenterAfter, mirExpectedCenter) < 1e-3f;
+    Check("pose-mirror-geometric", mirGeoOk, $"right={mirRightWorld} expected={mirExpectedRight} center={mirCenterAfter}/{mirExpectedCenter}");
+
+    var offMirrorScene = new ModelScene { FileName = "mirroroff", FilePath = "mirroroff" };
+    offMirrorScene.Nodes.Add(new NodeData { Name = "Root", BasePosition = new Vector3(5, 0, 0) });
+    offMirrorScene.Nodes.Add(new NodeData { Name = "UpperArm_L", Parent = 0, BasePosition = new Vector3(1, 2, 0) });
+    offMirrorScene.Nodes.Add(new NodeData { Name = "UpperArm_R", Parent = 0, BasePosition = new Vector3(-1, 2, 0) });
+    offMirrorScene.Nodes.Add(new NodeData { Name = "Hand_L", Parent = 1, BasePosition = new Vector3(0, 1, 0) });
+    offMirrorScene.Nodes.Add(new NodeData { Name = "Hand_R", Parent = 2, BasePosition = new Vector3(0, 1, 0) });
+    offMirrorScene.Nodes.Add(new NodeData { Name = "Head", Parent = 0, BasePosition = new Vector3(0, 3, 0) });
+    var offMirrorSession = new AnimationEditSession(offMirrorScene, new AnimationData { Name = "mirroroff", Duration = 1.0, TicksPerSecond = 10 })
+    {
+        AutoKey = AutoKeyMode.Off
+    };
+    offMirrorSession.RotateBone(1, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 4f));
+    offMirrorSession.MoveBone(1, new Vector3(0.4f, 0, 0));
+    offMirrorSession.MoveBone(5, new Vector3(0.3f, 0, 0));
+    offMirrorSession.TryGetWorkingWorldPosition(3, out var offHandLBefore);
+    offMirrorSession.TryGetWorkingWorldPosition(5, out var offHeadBefore);
+    var offMirrorPose = offMirrorSession.MirrorPose(offMirrorSession.CapturePose());
+    offMirrorSession.PastePose(offMirrorPose);
+    offMirrorSession.TryGetWorkingWorldPosition(4, out var offHandRAfter);
+    offMirrorSession.TryGetWorkingWorldPosition(5, out var offHeadAfter);
+    offMirrorSession.TryGetWorkingWorldPosition(0, out var offRootAfter);
+    Vector3 ReflectX5(Vector3 p) => new(10f - p.X, p.Y, p.Z);
+    bool offMirrorOk = Vector3.Distance(offHandRAfter, ReflectX5(offHandLBefore)) < 1e-3f
+        && Vector3.Distance(offHeadAfter, ReflectX5(offHeadBefore)) < 1e-3f
+        && Vector3.Distance(offRootAfter, new Vector3(5, 0, 0)) < 1e-3f;
+    Check("pose-mirror-offset-plane", offMirrorOk,
+        $"handR={offHandRAfter} expectedHand={ReflectX5(offHandLBefore)} head={offHeadAfter} root={offRootAfter}");
+
+    // Direct bone drag helper: a world delta must move the bone by that world delta even under a rotated parent.
+    var dragScene = new ModelScene { FileName = "drag", FilePath = "drag" };
+    dragScene.Nodes.Add(new NodeData { Name = "Root", BaseRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2f) });
+    dragScene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0, BasePosition = new Vector3(1, 0, 0) });
+    var dragSession = new AnimationEditSession(dragScene, new AnimationData { Name = "drag", Duration = 1.0, TicksPerSecond = 10 })
+    {
+        AutoKey = AutoKeyMode.Off
+    };
+    dragSession.TryGetWorkingWorldPosition(1, out var dragBefore);
+    Vector3 dragDelta = new(0.5f, 0.25f, -0.4f);
+    bool dragMoved = dragSession.MoveBoneWorldDelta(1, dragDelta);
+    dragSession.TryGetWorkingWorldPosition(1, out var dragAfter);
+    bool dragOk = dragMoved && Vector3.Distance(dragAfter - dragBefore, dragDelta) < 1e-3f;
+    Check("pose-direct-drag-world", dragOk, $"before={dragBefore} after={dragAfter}");
+
+    // Onion skin sampling: world positions of the animation at other frames without changing the working pose.
+    var onionScene = new ModelScene { FileName = "onion", FilePath = "onion" };
+    onionScene.Nodes.Add(new NodeData { Name = "Root" });
+    onionScene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0 });
+    var onionAnim = new AnimationData { Name = "onion", Duration = 2.0, TicksPerSecond = 10 };
+    onionAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(0, 0, 0), Interpolation = KeyInterpolation.Linear },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 0, 0), Interpolation = KeyInterpolation.Linear }
+        }
+    });
+    var onionSession = new AnimationEditSession(onionScene, onionAnim) { AutoKey = AutoKeyMode.Off };
+    var onionPositions = new Vector3[onionScene.Nodes.Count];
+    bool onionMidOk = onionSession.TryGetWorldPositionsAtFrame(5, onionPositions) && MathF.Abs(onionPositions[1].X - 1f) < 1e-3f;
+    bool onionEndOk = onionSession.TryGetWorldPositionsAtFrame(10, onionPositions) && MathF.Abs(onionPositions[1].X - 2f) < 1e-3f;
+    bool onionNoChange = !onionSession.HasChanges && onionSession.CurrentFrame == 0;
+    Check("editor-onion-ghost-positions", onionMidOk && onionEndOk && onionNoChange,
+        $"mid={(onionMidOk ? 1 : 0)} end={(onionEndOk ? 2 : 0)} changed={onionSession.HasChanges}");
+
+    // Motion path of the active bone: sampled polyline over the clip and key points at its key frames.
+    var pathSession = new AnimationEditSession(onionScene, onionAnim) { AutoKey = AutoKeyMode.Off };
+    bool pathOk = pathSession.TryGetMotionPath(1, 240, out var bonePath, out var bonePathKeys);
+    bool pathShape = pathOk && bonePath.Length >= 3 && bonePath[0].X < 0.01f
+        && MathF.Abs(bonePath[5].X - 1f) < 0.05f && MathF.Abs(bonePath[^1].X - 2f) < 1e-3f;
+    bool pathKeysOk = bonePathKeys.Length == 2 && bonePathKeys[0].X < 0.01f && MathF.Abs(bonePathKeys[1].X - 2f) < 1e-3f;
+    bool pathNoChange = !pathSession.HasChanges;
+    Check("editor-motion-path-sampling", pathOk && pathShape && pathKeysOk && pathNoChange,
+        $"points={bonePath.Length} keys={bonePathKeys.Length} mid={(bonePath.Length > 5 ? bonePath[5].X : float.NaN):0.###}");
+
+    // Copy/paste keys across rows and bones (with rotation conversion and new channels) and mirror keys.
+    var pasteScene = new ModelScene { FileName = "paste", FilePath = "paste" };
+    pasteScene.Nodes.Add(new NodeData { Name = "Root" });
+    pasteScene.Nodes.Add(new NodeData { Name = "BoneA", Parent = 0 });
+    pasteScene.Nodes.Add(new NodeData { Name = "BoneB", Parent = 0 });
+    pasteScene.Nodes.Add(new NodeData { Name = "BoneC", Parent = 0 });
+    var pasteAnim = new AnimationData { Name = "paste", Duration = 4.0, TicksPerSecond = 10 };
+    pasteAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(1, 0, 0), Interpolation = KeyInterpolation.Linear },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 0, 0), Interpolation = KeyInterpolation.Linear }
+        },
+        RotationMode = RotationMode.Euler,
+        EulerKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = Vector3.Zero, Interpolation = KeyInterpolation.Linear },
+            new VectorKeyData { Time = 10, Value = new Vector3(0, 0, 90), Interpolation = KeyInterpolation.Linear }
+        }
+    });
+    pasteAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 2,
+        PositionKeys = new[] { new VectorKeyData { Time = 0, Value = new Vector3(-1, 0, 0) } },
+        RotationKeys = new[] { new QuaternionKeyData { Time = 0, Value = Quaternion.Identity } }
+    });
+    var pasteSession = new AnimationEditSession(pasteScene, pasteAnim) { AutoKey = AutoKeyMode.Off };
+    pasteSession.SetSelection(new[]
+    {
+        new AnimationKeyRef(1, AnimationPropertyKind.Position, 0),
+        new AnimationKeyRef(1, AnimationPropertyKind.Position, 10),
+        new AnimationKeyRef(1, AnimationPropertyKind.Rotation, 10)
+    });
+    pasteSession.CopySelectedKeys();
+    int pasteBPos = pasteSession.PasteKeysToRow(2, AnimationPropertyKind.Position, 20);
+    var pasteBKeys = pasteSession.GetCurveKeys(2, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>();
+    var pasteBPos30 = pasteBKeys.FirstOrDefault(k => pasteSession.FrameOfTime(k.Time) == 30);
+    bool pasteBPosOk = pasteBPos == 2 && pasteBKeys.Length == 3 && pasteBPos30 != null
+        && Vector3.Distance(pasteBPos30.Value, new Vector3(2, 0, 0)) < 1e-4f
+        && pasteBKeys.Any(k => pasteSession.FrameOfTime(k.Time) == 20 && Vector3.Distance(k.Value, new Vector3(1, 0, 0)) < 1e-4f);
+    int pasteBRot = pasteSession.PasteKeysToRow(2, AnimationPropertyKind.Rotation, 0);
+    var pasteBAnim = pasteSession.Animation.Channels.First(c => c.NodeIndex == 2);
+    var pasteBRot10 = pasteBAnim.RotationKeys.FirstOrDefault(k => pasteSession.FrameOfTime(k.Time) == 10);
+    bool pasteBRotOk = pasteBRot == 1 && pasteBRot10 != null
+        && AngleBetweenDeg(pasteBRot10.Value, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f)) < 0.1;
+    int pasteCPos = pasteSession.PasteKeysToRow(3, AnimationPropertyKind.Position, 0);
+    int pasteCRot = pasteSession.PasteKeysToRow(3, AnimationPropertyKind.Rotation, 0);
+    var pasteCKeys = pasteSession.GetCurveKeys(3, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>();
+    var pasteCRotKeys = pasteSession.GetCurveKeys(3, AnimationPropertyKind.Rotation) ?? Array.Empty<VectorKeyData>();
+    var pasteCRot10 = pasteCRotKeys.FirstOrDefault(k => pasteSession.FrameOfTime(k.Time) == 10);
+    bool pasteCOk = pasteCPos == 2 && pasteCKeys.Length == 2 && pasteCRot == 1 && pasteCRot10 != null
+        && MathF.Abs(pasteCRot10.Value.Z - 90f) < 0.1f && pasteSession.HasClipboard;
+    Check("keys-paste-across-rows", pasteBPosOk && pasteBRotOk && pasteCOk,
+        $"bpos={pasteBPos} brot={pasteBRot} cpos={pasteCPos} crot={pasteCRot} rotZ={(pasteCRot10 != null ? pasteCRot10.Value.Z : float.NaN):0.##}");
+
+    var keyMirrorScene = new ModelScene { FileName = "keymirror", FilePath = "keymirror" };
+    keyMirrorScene.Nodes.Add(new NodeData { Name = "Root" });
+    keyMirrorScene.Nodes.Add(new NodeData { Name = "Arm_L", Parent = 0, BasePosition = new Vector3(1, 0, 0) });
+    keyMirrorScene.Nodes.Add(new NodeData { Name = "Arm_R", Parent = 0, BasePosition = new Vector3(-1, 0, 0) });
+    var keyMirrorAnim = new AnimationData { Name = "keymirror", Duration = 1.0, TicksPerSecond = 10 };
+    keyMirrorAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(1, 0, 0), Interpolation = KeyInterpolation.Linear },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 1, 0), Interpolation = KeyInterpolation.Linear }
+        },
+        RotationKeys = new[]
+        {
+            new QuaternionKeyData { Time = 0, Value = Quaternion.Identity },
+            new QuaternionKeyData { Time = 10, Value = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f) }
+        }
+    });
+    keyMirrorAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 2,
+        PositionKeys = new[] { new VectorKeyData { Time = 0, Value = new Vector3(-1, 0, 0) } },
+        RotationKeys = new[] { new QuaternionKeyData { Time = 0, Value = Quaternion.Identity } }
+    });
+    var keyMirrorSession = new AnimationEditSession(keyMirrorScene, keyMirrorAnim) { AutoKey = AutoKeyMode.Off };
+    keyMirrorSession.SetSelection(new[]
+    {
+        new AnimationKeyRef(1, AnimationPropertyKind.Position, 10),
+        new AnimationKeyRef(1, AnimationPropertyKind.Rotation, 10)
+    });
+    int keyMirrorCount = keyMirrorSession.MirrorSelectedKeys();
+    var keyMirrorRPos = keyMirrorSession.GetCurveKeys(2, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>();
+    var keyMirrorRPos10 = keyMirrorRPos.FirstOrDefault(k => keyMirrorSession.FrameOfTime(k.Time) == 10);
+    var keyMirrorRAnim = keyMirrorSession.Animation.Channels.First(c => c.NodeIndex == 2);
+    var keyMirrorRRot10 = keyMirrorRAnim.RotationKeys.FirstOrDefault(k => keyMirrorSession.FrameOfTime(k.Time) == 10);
+    var keyMirrorLPos = keyMirrorSession.GetCurveKeys(1, AnimationPropertyKind.Position) ?? Array.Empty<VectorKeyData>();
+    var keyMirrorLPos10 = keyMirrorLPos.FirstOrDefault(k => keyMirrorSession.FrameOfTime(k.Time) == 10);
+    bool keyMirrorOk = keyMirrorCount == 2 && keyMirrorRPos10 != null && Vector3.Distance(keyMirrorRPos10.Value, new Vector3(-2, 1, 0)) < 1e-3f
+        && keyMirrorRRot10 != null && AngleBetweenDeg(keyMirrorRRot10.Value, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 2f)) < 0.2
+        && keyMirrorLPos10 != null && Vector3.Distance(keyMirrorLPos10.Value, new Vector3(2, 1, 0)) < 1e-4f
+        && keyMirrorSession.SelectedKeys.Count == 2 && keyMirrorSession.SelectedKeys.All(k => k.NodeIndex == 2);
+    Check("keys-mirror-across-bones", keyMirrorOk,
+        $"count={keyMirrorCount} pos={(keyMirrorRPos10 != null ? keyMirrorRPos10.Value : default)} rot={(keyMirrorRRot10 != null ? keyMirrorRRot10.Value : default)}");
+
+    // Playback range: cursor, preview frame and playback stay inside the in/out marks.
+    var rangeAnim = new AnimationData { Name = "range", Duration = 2.0, TicksPerSecond = 10 };
+    var rangeSession = new AnimationEditSession(null, rangeAnim) { AutoKey = AutoKeyMode.Off };
+    rangeSession.SetPlaybackRange(5, 10);
+    rangeSession.PlaybackRangeEnabled = true;
+    rangeSession.SetCurrentFrame(0);
+    bool rangeStartClamped = rangeSession.CurrentFrame == 5;
+    rangeSession.SetCurrentFrame(99);
+    bool rangeEndClamped = rangeSession.CurrentFrame == 10;
+    rangeSession.SetCurrentFrame(5);
+    var rangeSteps = new List<int>();
+    for (int i = 0; i < 12; i++)
+    {
+        bool continuing = rangeSession.AdvancePlaybackFrame(false);
+        rangeSteps.Add(rangeSession.CurrentFrame);
+        if (!continuing) break;
+    }
+    bool rangeStopOk = rangeSteps.Count == 6 && rangeSteps[^1] == 10 && rangeSteps[0] == 6 && rangeSession.CurrentFrame == 10;
+    bool rangeLoopOk = rangeSession.AdvancePlaybackFrame(true) && rangeSession.CurrentFrame == 5;
+    rangeSession.SetPlaybackRange(18, 3);
+    bool rangeSwapOk = rangeSession.PlaybackRangeStart == 3 && rangeSession.PlaybackRangeEnd == 18;
+    rangeSession.SetPlaybackRange(-4, 50);
+    bool rangeClampOk = rangeSession.PlaybackRangeStart == 0 && rangeSession.PlaybackRangeEnd == rangeSession.LastFrame;
+    rangeSession.PlaybackRangeEnabled = false;
+    rangeSession.SetCurrentFrame(19);
+    bool rangeDisabledOk = rangeSession.CurrentFrame == 19;
+    Check("editor-playback-range", rangeStartClamped && rangeEndClamped && rangeStopOk && rangeLoopOk && rangeSwapOk && rangeClampOk && rangeDisabledOk,
+        $"start={rangeStartClamped} end={rangeEndClamped} stop={rangeStopOk} loop={rangeLoopOk} swap={rangeSwapOk} clamp={rangeClampOk} off={rangeDisabledOk}");
+
+    // Tangent weights: Weight mode starts at 0.5, low weights stay stable, and master keys move all rows.
+    var tuneScene = new ModelScene { FileName = "tune", FilePath = "tune" };
+    tuneScene.Nodes.Add(new NodeData { Name = "Root" });
+    tuneScene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0 });
+    var tuneAnim = new AnimationData { Name = "tune", Duration = 2.0, TicksPerSecond = 10 };
+    tuneAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(0, 0, 0) },
+            new VectorKeyData { Time = 10, Value = new Vector3(10, 0, 0) },
+            new VectorKeyData { Time = 20, Value = new Vector3(0, 0, 0) }
+        },
+        ScalingKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = Vector3.One },
+            new VectorKeyData { Time = 10, Value = new Vector3(2, 2, 2) },
+            new VectorKeyData { Time = 20, Value = Vector3.One }
+        }
+    });
+    var tuneSession = new AnimationEditSession(tuneScene, tuneAnim) { AutoKey = AutoKeyMode.Off };
+    var tuneMiddle = new AnimationKeyRef(1, AnimationPropertyKind.Position, 10);
+    tuneSession.SelectKey(tuneMiddle, false);
+    bool tuneWeightMode = tuneSession.SetTangentMode(new[] { tuneMiddle }, CurveTangentMode.Weight) == 1;
+    VectorKeyData TuneMiddleData() => tuneSession.GetCurveKeys(1, AnimationPropertyKind.Position)!.First(k => tuneSession.FrameOfTime(k.Time) == 10);
+    var tuneWeightKey = TuneMiddleData();
+    bool tuneDefaultWeight = tuneWeightMode && tuneSession.GetTangentMode(tuneMiddle) == CurveTangentMode.Weight
+        && MathF.Abs(tuneWeightKey.InWeight - 0.5f) < 1e-4f && MathF.Abs(tuneWeightKey.OutWeight - 0.5f) < 1e-4f;
+    bool tuneLowWeights = tuneSession.SetKeyWeights(tuneMiddle, 0.1f, 0.1f);
+    bool tuneHandle = tuneSession.SetKeyTangentHandle(tuneMiddle, 0, true, 120f, 0.1f);
+    var tuneLowKey = TuneMiddleData();
+    float tuneSample = AnimationSampler.SampleVector(tuneSession.GetCurveKeys(1, AnimationPropertyKind.Position)!, tuneSession.TickAtFrame(15)).X;
+    bool tuneStable = tuneLowWeights && tuneHandle && float.IsFinite(tuneSample) && MathF.Abs(tuneSample) < 1000f
+        && float.IsFinite(tuneLowKey.OutTangent.X) && tuneLowKey.OutWeight >= AnimationEditSession.MinWeight - 1e-6f;
+    Check("curve-tangent-default-weight", tuneDefaultWeight && tuneStable,
+        $"mode={tuneWeightMode} weights={(tuneWeightKey.InWeight):0.###}/{(tuneWeightKey.OutWeight):0.###} sample={tuneSample:0.###} low={tuneStable}");
+
+    int masterCount = tuneSession.SelectKeysAtFrame(10, false);
+    bool masterSelected = masterCount == 2 && tuneSession.SelectedKeys.Count == 2
+        && tuneSession.SelectedKeys.Any(k => k.Kind == AnimationPropertyKind.Position && k.Frame == 10)
+        && tuneSession.SelectedKeys.Any(k => k.Kind == AnimationPropertyKind.Scale && k.Frame == 10);
+    int masterMoved = tuneSession.MoveSelectedKeys(2);
+    var tuneRows = tuneSession.Rows();
+    bool masterMoveOk = masterMoved == 2
+        && tuneRows.First(r => r.Kind == AnimationPropertyKind.Position).Frames.SequenceEqual(new[] { 0, 12, 20 })
+        && tuneRows.First(r => r.Kind == AnimationPropertyKind.Scale).Frames.SequenceEqual(new[] { 0, 12, 20 });
+    Check("editor-master-key-all-rows", masterSelected && masterMoveOk,
+        $"count={masterCount} moved={masterMoved} pos={string.Join(",", tuneRows.First(r => r.Kind == AnimationPropertyKind.Position).Frames)} scale={string.Join(",", tuneRows.First(r => r.Kind == AnimationPropertyKind.Scale).Frames)}");
+
+    // Studio tools: layers, constraints, events, clips, root motion and curve cleanup.
+    var studioScene = new ModelScene { FileName = "studio", FilePath = "studio" };
+    studioScene.Nodes.Add(new NodeData { Name = "Root" });
+    studioScene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0, BasePosition = Vector3.Zero, BaseRotation = Quaternion.Identity, BaseLocal = Matrix4x4.Identity });
+    studioScene.Nodes.Add(new NodeData { Name = "Target", Parent = 0, BasePosition = new Vector3(1, 0, 0), BaseLocal = Matrix4x4.CreateTranslation(1, 0, 0) });
+    AnimationData MakeStudioAnim(string name)
+    {
+        var anim = new AnimationData { Name = name, Duration = 1.0, TicksPerSecond = 10, Fps = 10 };
+        anim.Channels.Add(new AnimationChannelData
+        {
+            NodeIndex = 0,
+            PositionKeys = new[]
+            {
+                new VectorKeyData { Time = 0, Value = Vector3.Zero, Interpolation = KeyInterpolation.Linear },
+                new VectorKeyData { Time = 10, Value = new Vector3(2, 0, 0), Interpolation = KeyInterpolation.Linear }
+            }
+        });
+        anim.Channels.Add(new AnimationChannelData
+        {
+            NodeIndex = 1,
+            PositionKeys = new[]
+            {
+                new VectorKeyData { Time = 0, Value = Vector3.Zero, Interpolation = KeyInterpolation.Linear },
+                new VectorKeyData { Time = 10, Value = new Vector3(1, 0, 0), Interpolation = KeyInterpolation.Linear }
+            }
+        });
+        return anim;
+    }
+    var studioAnim = MakeStudioAnim("base");
+    var layerAnim = new AnimationData { Name = "base", Duration = 1.0, TicksPerSecond = 10, Fps = 10 };
+    layerAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = Vector3.Zero },
+            new VectorKeyData { Time = 10, Value = new Vector3(0.5f, 0, 0) }
+        }
+    });
+    studioAnim.Layers.Add(new AnimationLayerData { Name = "Add", Weight = 0.5f, Blend = AnimationLayerBlend.Additive, Animation = layerAnim });
+    var layerPos = new Vector3[3]; var layerRot = new Quaternion[3]; var layerScale = new Vector3[3];
+    AnimationStudio.SampleLocals(studioScene, studioAnim, 1.0, layerPos, layerRot, layerScale);
+    var bakedStudio = AnimationStudio.Bake(studioScene, studioAnim, 10);
+    var bakedBone = bakedStudio.Channels.FirstOrDefault(c => c.NodeIndex == 1);
+    bool layerOk = bakedStudio.Layers.Count == 0 && bakedBone != null
+        && MathF.Abs(layerPos[1].X - 1.25f) < 1e-3f
+        && bakedBone!.PositionKeys.Length == 11 && MathF.Abs(bakedBone.PositionKeys[^1].Value.X - 1.25f) < 1e-3f;
+    Check("studio-layers-bake", layerOk, $"sample={layerPos[1].X:0.###} baked={(bakedBone != null ? bakedBone.PositionKeys[^1].Value.X : float.NaN):0.###}");
+
+    var constraintScene = new ModelScene { FileName = "constraint", FilePath = "constraint" };
+    constraintScene.Nodes.Add(new NodeData { Name = "Bone", Parent = -1, BaseRotation = Quaternion.Identity, BaseLocal = Matrix4x4.Identity });
+    constraintScene.Nodes.Add(new NodeData { Name = "Target", Parent = -1, BasePosition = new Vector3(1, 0, 0), BaseLocal = Matrix4x4.CreateTranslation(1, 0, 0) });
+    var constraintAnim = new AnimationData { Name = "look", Duration = 1, TicksPerSecond = 10 };
+    constraintAnim.Constraints.Add(new AnimationConstraintData { Kind = AnimationConstraintKind.LookAt, NodeIndex = 0, TargetNode = 1, Weight = 1f });
+    var conPos = new Vector3[2]; var conRot = new Quaternion[2]; var conScale = new Vector3[2];
+    AnimationStudio.SampleLocals(constraintScene, constraintAnim, 0, conPos, conRot, conScale);
+    Vector3 forward = Vector3.Transform(Vector3.UnitZ, conRot[0]);
+    bool constraintOk = forward.X > 0.99f && MathF.Abs(forward.Y) < 0.05f;
+    Check("studio-constraints", constraintOk, $"forward=({forward.X:0.###},{forward.Y:0.###},{forward.Z:0.###})");
+
+    var toolSession = new AnimationEditSession(studioScene, MakeStudioAnim("tools"));
+    toolSession.AddClip("extra", true);
+    bool clipAdded = toolSession.Clips.Count == 2 && toolSession.ActiveClipIndex == 1 && toolSession.RenameClip(1, "renamed");
+    toolSession.SelectClip(0);
+    bool clipSwitch = toolSession.ActiveClipIndex == 0 && toolSession.Animation.Name == "tools";
+    bool clipDelete = toolSession.DeleteClip(1) && toolSession.Clips.Count == 1;
+    toolSession.AddEvent("hit", 0.5, "dmg=3");
+    toolSession.AddMarker("loop", 0.25, "note");
+    bool eventMarkerOk = toolSession.Events.Count == 1 && toolSession.Events[0].Name == "hit" && toolSession.Markers.Count == 1;
+    int simplify = toolSession.SimplifyCurves(0.001f);
+    var rootExtracted = toolSession.ExtractRootMotion(0);
+    var inPlaceChannel = toolSession.Animation.Channels.FirstOrDefault(c => c.NodeIndex == 0);
+    var rootChannel = rootExtracted?.Channels.FirstOrDefault(c => c.NodeIndex == 0);
+    bool rootOk = rootExtracted != null && toolSession.GeneratedClips.Count == 1
+        && inPlaceChannel != null && inPlaceChannel.PositionKeys.All(k => MathF.Abs(k.Value.X) < 1e-4f)
+        && rootChannel != null && MathF.Abs(rootChannel.PositionKeys[^1].Value.X - 2f) < 1e-3f;
+    Check("studio-clips-events-root", clipAdded && clipSwitch && clipDelete && eventMarkerOk && rootOk,
+        $"clips={clipAdded}/{clipSwitch}/{clipDelete} events={eventMarkerOk} root={rootOk} simplify={simplify}");
+
+    // FBX events and markers: stack properties plus the portable JSON sidecar.
+    string eventFbx = Path.Combine(curveDir, "studio-events.fbx");
+    var eventAnim = MakeStudioAnim("hit_take");
+    eventAnim.Events.Add(new AnimationEventData { Name = "hit", Time = 0.5, Data = "dmg=3" });
+    eventAnim.Markers.Add(new AnimationMarkerData { Name = "loop", Time = 0.25, Note = "note" });
+    FbxExporter.Export(studioScene, eventFbx, new[] { eventAnim });
+    string eventFbxText = File.ReadAllText(eventFbx);
+    string eventSidecar = AnimationEventsExport.SidecarPath(eventFbx);
+    JsonNode? eventSideJson = File.Exists(eventSidecar) ? JsonNode.Parse(File.ReadAllText(eventSidecar)) : null;
+    var eventTake = eventSideJson?["takes"]?.AsArray().FirstOrDefault();
+    var sideEvent = eventTake?["events"]?.AsArray().FirstOrDefault();
+    var sideMarker = eventTake?["markers"]?.AsArray().FirstOrDefault();
+    bool sidecarOk = eventSidecar.EndsWith("studio-events_events.json", StringComparison.OrdinalIgnoreCase)
+        && eventTake != null && eventTake["name"]!.GetValue<string>() == "hit_take"
+        && sideEvent != null && Math.Abs(sideEvent["time"]!.GetValue<double>() - 0.5) < 1e-6
+        && sideEvent["frame"]!.GetValue<double>() == 5 && sideEvent["name"]!.GetValue<string>() == "hit"
+        && sideEvent["data"]!.GetValue<string>() == "dmg=3"
+        && sideMarker != null && Math.Abs(sideMarker["time"]!.GetValue<double>() - 0.25) < 1e-6
+        && sideMarker["name"]!.GetValue<string>() == "loop" && sideMarker["note"]!.GetValue<string>() == "note";
+    bool stackPropsOk = eventFbxText.Contains("\"ChowmeEvent0\"", StringComparison.Ordinal)
+        && eventFbxText.Contains("0.5|hit|dmg=3", StringComparison.Ordinal)
+        && eventFbxText.Contains("\"ChowmeMarker0\"", StringComparison.Ordinal)
+        && eventFbxText.Contains("0.25|loop|note", StringComparison.Ordinal);
+    Check("fbx-events-sidecar", sidecarOk && stackPropsOk, $"sidecar={sidecarOk} props={stackPropsOk} path={eventSidecar}");
+
+    // Unity events script option: written into an Editor folder beside an FBX export, not for GLB.
+    string unityEventsDir = Path.Combine(curveDir, "unity-events");
+    Directory.CreateDirectory(unityEventsDir);
+    string unityFbx = Path.Combine(unityEventsDir, "hero.fbx");
+    SceneExporter.Export(studioScene, unityFbx, ModelExportFormat.Fbx, new[] { eventAnim }, null,
+        new ExportOptions { UnityEventsScript = true });
+    string unityScriptPath = Path.Combine(unityEventsDir, "Editor", UnityEventsScript.ScriptFileName);
+    string unityScript = File.Exists(unityScriptPath) ? File.ReadAllText(unityScriptPath) : "";
+    bool unityScriptOk = unityScript.Contains("AssetPostprocessor", StringComparison.Ordinal)
+        && unityScript.Contains("OnPreprocessAnimation", StringComparison.Ordinal)
+        && unityScript.Contains("clipAnimations", StringComparison.Ordinal)
+        && unityScript.Contains("_events.json", StringComparison.Ordinal)
+        && unityScript.Contains("AnimationEvent", StringComparison.Ordinal);
+    bool unitySidecarOk = File.Exists(AnimationEventsExport.SidecarPath(unityFbx));
+    string unityGlbDir = Path.Combine(curveDir, "unity-events-glb");
+    Directory.CreateDirectory(unityGlbDir);
+    SceneExporter.Export(studioScene, Path.Combine(unityGlbDir, "hero.glb"), ModelExportFormat.Glb, new[] { eventAnim }, null,
+        new ExportOptions { UnityEventsScript = true });
+    bool glbNoScript = !Directory.Exists(Path.Combine(unityGlbDir, "Editor"));
+    var defaultOptions = new ExportOptions();
+    var unityProfile = ExportProfile.BuiltIn().First(p => p.Name == "Unity");
+    bool unityScriptFlag = defaultOptions.IsDefault && !defaultOptions.UnityEventsScript && unityProfile.Options.UnityEventsScript;
+    Check("fbx-unity-events-script", unityScriptOk && unitySidecarOk && glbNoScript && unityScriptFlag,
+        $"script={unityScriptOk} sidecar={unitySidecarOk} glbNoScript={glbNoScript} flag={unityScriptFlag}");
 
     // Transform mode: FK and IK pose editing baked into the animation keys.
     var poseScene = new ModelScene { FileName = "pose", FilePath = "pose" };

@@ -1,0 +1,65 @@
+<Window x:Class="Chowme.CurveKeyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Chowme 3D" Width="380" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI, pack://application:,,,/Assets/Fonts/#Noto Sans JP" FontSize="13"
+        Icon="pack://application:,,,/Assets/app.ico" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+            CornerRadius="16" MouseLeftButtonDown="OnDrag">
+        <StackPanel Margin="22,18,22,18">
+            <TextBlock x:Name="TitleText" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock x:Name="HeaderText" FontSize="11.5" Foreground="{DynamicResource TextFaintBrush}" Margin="0,4,0,12" TextWrapping="Wrap"/>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FrameLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
+                <TextBox x:Name="FrameBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+            </Grid>
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ValueLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
+                <TextBox x:Name="ValueBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+            </Grid>
+            <TextBlock x:Name="TangentInfo" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="InTangentLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
+                <TextBox x:Name="InTangentBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBlock x:Name="OutTangentLabel" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
+                <TextBox x:Name="OutTangentBox" Grid.Column="4" Style="{StaticResource DarkTextBox}" Height="30"/>
+            </Grid>
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="InWeightLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
+                <TextBox x:Name="InWeightBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBlock x:Name="OutWeightLabel" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
+                <TextBox x:Name="OutWeightBox" Grid.Column="4" Style="{StaticResource DarkTextBox}" Height="30"/>
+            </Grid>
+            <TextBlock x:Name="ErrorText" Foreground="#FFFF6B6B" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+            <UniformGrid Columns="2">
+                <Button x:Name="CancelButton" Style="{StaticResource SecondaryButton}" Click="OnCancelClick" Margin="0,0,4,0" IsCancel="True"/>
+                <Button x:Name="OkButton" Style="{StaticResource PrimaryButton}" Click="OnOkClick" Margin="4,0,0,0" IsDefault="True"/>
+            </UniformGrid>
+        </StackPanel>
+    </Border>
+</Window>

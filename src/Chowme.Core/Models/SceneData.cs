@@ -239,6 +239,63 @@ public sealed class MorphChannelData
     public MorphKeyData[] Keys { get; set; } = Array.Empty<MorphKeyData>();
 }
 
+/// <summary>Named time point of a clip, used as a cue for gameplay or tools.</summary>
+public sealed class AnimationEventData
+{
+    public string Name { get; set; } = "Event";
+    public double Time { get; set; }
+    public string Data { get; set; } = "";
+}
+
+/// <summary>Named time marker with an optional note for navigation and review.</summary>
+public sealed class AnimationMarkerData
+{
+    public string Name { get; set; } = "Marker";
+    public double Time { get; set; }
+    public string Note { get; set; } = "";
+}
+
+/// <summary>How an animation layer combines with the layers below it.</summary>
+public enum AnimationLayerBlend
+{
+    /// <summary>Blends over the lower result, property by property.</summary>
+    Override = 0,
+    /// <summary>Adds the difference from the rest pose on top of the lower result.</summary>
+    Additive = 1
+}
+
+/// <summary>Non-destructive animation layer with a weight, blend mode and optional bone mask.</summary>
+public sealed class AnimationLayerData
+{
+    public string Name { get; set; } = "Layer";
+    public float Weight { get; set; } = 1f;
+    public AnimationLayerBlend Blend { get; set; } = AnimationLayerBlend.Override;
+    public bool Enabled { get; set; } = true;
+    /// <summary>Node indices affected by this layer; empty means all nodes.</summary>
+    public HashSet<int> MaskNodes { get; set; } = new();
+    public AnimationData Animation { get; set; } = new();
+}
+
+/// <summary>Reversible procedural constraint applied after animation layers.</summary>
+public enum AnimationConstraintKind
+{
+    LookAt = 0,
+    CopyRotation = 1,
+    TwoBoneIk = 2
+}
+
+public sealed class AnimationConstraintData
+{
+    public string Name { get; set; } = "";
+    public AnimationConstraintKind Kind { get; set; }
+    public int NodeIndex { get; set; } = -1;
+    /// <summary>Target node used by LookAt, CopyRotation and TwoBoneIk; -1 uses TargetPosition.</summary>
+    public int TargetNode { get; set; } = -1;
+    public Vector3 TargetPosition { get; set; }
+    public float Weight { get; set; } = 1f;
+    public bool Enabled { get; set; } = true;
+}
+
 public sealed class AnimationData
 {
     public string Name { get; set; } = "Animation";
@@ -253,6 +310,10 @@ public sealed class AnimationData
     public List<AnimationChannelData> Channels { get; } = new();
     /// <summary>Animated morph target weights (blend shape animation).</summary>
     public List<MorphChannelData> MorphChannels { get; } = new();
+    public List<AnimationEventData> Events { get; } = new();
+    public List<AnimationMarkerData> Markers { get; } = new();
+    public List<AnimationConstraintData> Constraints { get; } = new();
+    public List<AnimationLayerData> Layers { get; } = new();
     public bool Playable => (Channels.Count > 0 || MorphChannels.Count > 0) && Duration > 0.00001;
 }
 
