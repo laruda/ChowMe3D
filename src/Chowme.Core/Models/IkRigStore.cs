@@ -11,6 +11,10 @@ public sealed class IkRigLimbRecord
     public float[] Target { get; set; } = new float[3];
     public bool HasPole { get; set; }
     public float[] Pole { get; set; } = new float[3];
+    /// <summary>True when the pole moves with the limb body bone (see PoleAnchor).</summary>
+    public bool PoleFollowsBody { get; set; }
+    public string PoleAnchor { get; set; } = "";
+    public float[] PoleLocal { get; set; } = new float[3];
     public float Blend { get; set; } = 1f;
     public Dictionary<int, float> BlendKeys { get; set; } = new();
 }
@@ -106,6 +110,8 @@ public sealed class IkRigStore
     }
 
     public static float[] ToArray(Vector3 v) => new[] { v.X, v.Y, v.Z };
+
+    public static float[]? ToArrayOrNull(Vector3? v) => v is Vector3 value ? ToArray(value) : null;
 
     public static bool TryToVector(float[]? values, out Vector3 v)
     {

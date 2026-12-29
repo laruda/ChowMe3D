@@ -327,7 +327,38 @@
                     <Button x:Name="IkFeetButton" Style="{StaticResource ActionButton}" Click="OnIkFeetClick" Padding="8,3" Margin="6,0,0,0">
                         <TextBlock x:Name="IkFeetText" FontSize="11"/>
                     </Button>
+                    <ToggleButton x:Name="IkPoleBodyToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="6,0,0,0">
+                        <TextBlock x:Name="IkPoleBodyText" FontSize="11"/>
+                    </ToggleButton>
+                    <Button x:Name="IkCopyRigButton" Style="{StaticResource ActionButton}" Click="OnIkCopyRigClick" Padding="8,3" Margin="6,0,0,0">
+                        <TextBlock x:Name="IkCopyRigText" FontSize="11"/>
+                    </Button>
+                    <Button x:Name="IkPasteRigButton" Style="{StaticResource ActionButton}" Click="OnIkPasteRigClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkPasteRigText" FontSize="11"/>
+                    </Button>
+                    <Button x:Name="IkMirrorRigButton" Style="{StaticResource ActionButton}" Click="OnIkMirrorRigClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkMirrorRigText" FontSize="11"/>
+                    </Button>
+                    <Button x:Name="IkBakeButton" Style="{StaticResource ActionButton}" Click="OnIkBakeClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkBakeText" FontSize="11"/>
+                    </Button>
                     <TextBlock x:Name="IkHandlesHint" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <WrapPanel Margin="0,4,0,0">
+                        <TextBlock x:Name="IkLimitsLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkMinXBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,2,0" GotFocus="OnVectorBoxGotFocus"/>
+                        <TextBox x:Name="IkMinYBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,2,0" GotFocus="OnVectorBoxGotFocus"/>
+                        <TextBox x:Name="IkMinZBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,6,0" GotFocus="OnVectorBoxGotFocus"/>
+                        <TextBox x:Name="IkMaxXBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,2,0" GotFocus="OnVectorBoxGotFocus"/>
+                        <TextBox x:Name="IkMaxYBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,2,0" GotFocus="OnVectorBoxGotFocus"/>
+                        <TextBox x:Name="IkMaxZBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,6,0" GotFocus="OnVectorBoxGotFocus"/>
+                        <Button x:Name="IkLimitApplyButton" Style="{StaticResource ActionButton}" Click="OnIkLimitApplyClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkLimitApplyText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkLimitClearButton" Style="{StaticResource ActionButton}" Click="OnIkLimitClearClick" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkLimitClearText" FontSize="11"/>
+                        </Button>
+                        <TextBlock x:Name="IkStatusText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
+                    </WrapPanel>
                 </WrapPanel>
                 <WrapPanel x:Name="PoseLibPanel" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="PoseLibNameLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -475,6 +506,17 @@
                                 <CheckBox x:Name="CurveSnapCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnCurveSnapChanged">
                                     <TextBlock x:Name="CurveSnapText" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
                                 </CheckBox>
+                                <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="8,0,8,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="CurveDragLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <ToggleButton x:Name="CurveDragFreeButton" Style="{StaticResource ToolToggle}" Click="OnCurveDragModeClick" Tag="0" Padding="7,2" Margin="0,0,3,0">
+                                    <TextBlock x:Name="CurveDragFreeText" FontSize="11"/>
+                                </ToggleButton>
+                                <ToggleButton x:Name="CurveDragHorizontalButton" Style="{StaticResource ToolToggle}" Click="OnCurveDragModeClick" Tag="1" Padding="7,2" Margin="0,0,3,0">
+                                    <TextBlock x:Name="CurveDragHorizontalText" FontSize="11"/>
+                                </ToggleButton>
+                                <ToggleButton x:Name="CurveDragVerticalButton" Style="{StaticResource ToolToggle}" Click="OnCurveDragModeClick" Tag="2" Padding="7,2">
+                                    <TextBlock x:Name="CurveDragVerticalText" FontSize="11"/>
+                                </ToggleButton>
                             </WrapPanel>
                             <Border Grid.Row="1" MinHeight="60" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6">
                                 <controls:CurveView x:Name="Curve"/>

@@ -26,6 +26,8 @@ public sealed class AppSettings
     public double AnimationEditorPreviewWidth { get; set; } = 340;
     public double AnimationEditorCurveHeight { get; set; } = 230;
     public double AnimationEditorAssistantHeight { get; set; } = 300;
+    /// <summary>Curve key drag direction chosen in the Animation Editor: 0 free, 1 horizontal (time), 2 vertical (value).</summary>
+    public int AnimationEditorCurveDragAxis { get; set; }
     public string LightPreset { get; set; } = "studio";
     public string EnginePreset { get; set; } = "none";
     public string EnvironmentPath { get; set; } = "";
@@ -185,6 +187,7 @@ public sealed class AppSettings
                     loaded.AnimationEditorPreviewWidth = double.IsFinite(loaded.AnimationEditorPreviewWidth) && loaded.AnimationEditorPreviewWidth > 0 ? Math.Clamp(loaded.AnimationEditorPreviewWidth, 100, 20000) : 340;
                     loaded.AnimationEditorCurveHeight = double.IsFinite(loaded.AnimationEditorCurveHeight) && loaded.AnimationEditorCurveHeight > 0 ? Math.Clamp(loaded.AnimationEditorCurveHeight, 100, 20000) : 230;
                     loaded.AnimationEditorAssistantHeight = double.IsFinite(loaded.AnimationEditorAssistantHeight) && loaded.AnimationEditorAssistantHeight > 0 ? Math.Clamp(loaded.AnimationEditorAssistantHeight, 100, 20000) : 300;
+                    loaded.AnimationEditorCurveDragAxis = Math.Clamp(loaded.AnimationEditorCurveDragAxis, 0, 2);
                     loaded.AnimationFpsCap = Math.Clamp(loaded.AnimationFpsCap <= 0 ? 60 : loaded.AnimationFpsCap, 1, 240);
                     loaded.TangentSnapStep = double.IsFinite(loaded.TangentSnapStep) && loaded.TangentSnapStep > 0 ? Math.Clamp(loaded.TangentSnapStep, 0.001, 100000.0) : 1.0;
                     loaded.OnionSkinPastColor ??= "#FF525C";

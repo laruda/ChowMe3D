@@ -17,7 +17,7 @@ public sealed class DopesheetView : FrameworkElement
     public const double RowHeight = 22;
     public const double LeftPad = 10;
 
-    private enum DragMode { None, Cursor, Keys, Marquee, RangeStart, RangeEnd }
+    private enum DragMode { None, Cursor, Keys, Marquee, RangeStart, RangeEnd, BlendKey }
 
     private static readonly Brush RulerBackground = Frozen(Color.FromRgb(0x20, 0x24, 0x33));
     private static readonly Brush MasterRowBackground = Frozen(Color.FromRgb(0x1A, 0x1E, 0x2B));
@@ -45,11 +45,17 @@ public sealed class DopesheetView : FrameworkElement
     private static readonly Pen MarkerPen = FrozenPen(Color.FromArgb(170, 0xC8, 0x9B, 0xFF));
     private static readonly Brush EventBrush = Frozen(Color.FromRgb(0xFF, 0x9F, 0x43));
     private static readonly Pen EventPen = FrozenPen(Color.FromRgb(0xFF, 0x9F, 0x43));
+    private static readonly Brush BlendKeyBrush = Frozen(Color.FromRgb(0xC8, 0x9B, 0xFF));
 
     private double _frameWidth = 14;
     private DragMode _drag = DragMode.None;
     private int _dragAnchorFrame;
+    private int _lastDragDelta;
     private AnimationKeyRef? _anchorKey;
+    private int _blendDragNode = -1;
+    private int _blendDragFrame;
+    private int _blendDragCurrent;
+    private SortedDictionary<int, float>? _blendDragStart;
     private string _filter = "";
     private Point _marqueeStart;
     private Point _marqueeEnd;
@@ -148,7 +154,7 @@ public sealed class DopesheetView : FrameworkElement
         if (Session != null)
         {
             width = LeftPad * 2 + (Session.LastFrame + 1) * FrameWidth;
-            int rows = GetRows().Count;
+            int rows = GetRows().Count + Session.IkBlendRowNodes().Count;
             height = HeaderHeight + Math.Max(1, rows) * RowHeight + 10;
         }
         return new Size(width, height);
@@ -166,8 +172,10 @@ public sealed class DopesheetView : FrameworkElement
         var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
         double X(int frame) => LeftPad + frame * frameWidth;
+        var blendNodes = Session.IkBlendRowNodes();
+        int totalRows = rows.Count + blendNodes.Count;
 
-        for (int r = 0; r < rows.Count; r++)
+        for (int r = 0; r < totalRows; r++)
         {
             double y = HeaderHeight + r * RowHeight;
             if ((r & 1) == 1) dc.DrawRectangle(RowAlternate, null, new Rect(0, y, width, RowHeight));
@@ -217,6 +225,30 @@ public sealed class DopesheetView : FrameworkElement
                 }
                 geometry.Freeze();
                 dc.DrawGeometry(selected ? KeySelectedBrush : KeyBrush, KeyStrokePen, geometry);
+            }
+        }
+
+        // IK blend keys: one extra row per rig IK limb with its FK/IK blend keys (purple diamonds).
+        for (int b = 0; b < blendNodes.Count; b++)
+        {
+            int endNode = blendNodes[b];
+            if (!Session.TryGetIkLimb(endNode, out var setup) || setup == null) continue;
+            double cy = HeaderHeight + (rows.Count + b) * RowHeight + RowHeight / 2;
+            foreach (int frame in setup.BlendKeys.Keys)
+            {
+                if (frame < 0 || frame > lastFrame) continue;
+                double cx = X(frame);
+                const double s = 4.5;
+                var geometry = new StreamGeometry();
+                using (var g = geometry.Open())
+                {
+                    g.BeginFigure(new Point(cx, cy - s), true, true);
+                    g.LineTo(new Point(cx + s, cy), true, false);
+                    g.LineTo(new Point(cx, cy + s), true, false);
+                    g.LineTo(new Point(cx - s, cy), true, false);
+                }
+                geometry.Freeze();
+                dc.DrawGeometry(BlendKeyBrush, KeyStrokePen, geometry);
             }
         }
 
@@ -305,6 +337,9 @@ public sealed class DopesheetView : FrameworkElement
         if (Session == null) return;
         Focus();
         var p = e.GetPosition(this);
+        // Alt forces the box selector anywhere, even on top of keys. Motion capture clips with a key on every
+        // frame leave no empty pixel, so this is the only way to drag a box over the yellow master keys.
+        bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
         if (p.Y < RulerHeight)
         {
             if (_rangeEnabled && Session != null)
@@ -328,11 +363,12 @@ public sealed class DopesheetView : FrameworkElement
             return;
         }
         var rows = GetRows();
+        var blendNodes = Session.IkBlendRowNodes();
         if (p.Y < HeaderHeight)
         {
             int masterFrame = FrameFromX(p.X);
             double masterCenter = LeftPad + masterFrame * FrameWidth;
-            if (MasterFrames(rows).Contains(masterFrame) && Math.Abs(p.X - masterCenter) <= Math.Max(7, FrameWidth * 0.45))
+            if (!alt && MasterFrames(rows).Contains(masterFrame) && Math.Abs(p.X - masterCenter) <= Math.Max(7, FrameWidth * 0.45))
             {
                 bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
                 Session.SelectKeysAtFrame(masterFrame, ctrl);
@@ -341,8 +377,7 @@ public sealed class DopesheetView : FrameworkElement
                 _drag = Session.SelectedKeys.Count > 0 ? DragMode.Keys : DragMode.None;
                 if (_drag == DragMode.Keys)
                 {
-                    Session.BeginEditGroup();
-                    _editGroupOpen = true;
+                    BeginKeyDrag(masterFrame);
                     CaptureMouse();
                 }
                 SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -357,7 +392,7 @@ public sealed class DopesheetView : FrameworkElement
             return;
         }
         int rowIndex = (int)((p.Y - HeaderHeight) / RowHeight);
-        if (rowIndex >= 0 && rowIndex < rows.Count)
+        if (!alt && rowIndex >= 0 && rowIndex < rows.Count)
         {
             var row = rows[rowIndex];
             int hit = HitKey(row, p.X);
@@ -379,8 +414,7 @@ public sealed class DopesheetView : FrameworkElement
                 _drag = Session.SelectedKeys.Contains(keyHit) ? DragMode.Keys : DragMode.None;
                 if (_drag == DragMode.Keys)
                 {
-                    Session.BeginEditGroup();
-                    _editGroupOpen = true;
+                    BeginKeyDrag(hit);
                     CaptureMouse();
                 }
                 SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -389,11 +423,54 @@ public sealed class DopesheetView : FrameworkElement
                 return;
             }
         }
+        int blendIndex = rowIndex - rows.Count;
+        if (!alt && blendIndex >= 0 && blendIndex < blendNodes.Count)
+        {
+            int endNode = blendNodes[blendIndex];
+            if (Session.TryGetIkLimb(endNode, out var setup) && setup != null)
+            {
+                int hitFrame = -1;
+                int frame = FrameFromX(p.X);
+                if (Math.Abs(p.X - (LeftPad + frame * FrameWidth)) <= Math.Max(7, FrameWidth * 0.45) && setup.BlendKeys.ContainsKey(frame))
+                    hitFrame = frame;
+                if (hitFrame >= 0)
+                {
+                    _drag = DragMode.BlendKey;
+                    _blendDragNode = endNode;
+                    _blendDragFrame = hitFrame;
+                    _blendDragCurrent = hitFrame;
+                    _blendDragStart = new SortedDictionary<int, float>(setup.BlendKeys);
+                    CaptureMouse();
+                    InvalidateVisual();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.ClickCount == 2)
+                {
+                    if (Session.KeyIkLimbBlend(endNode, frame)) SessionChanged?.Invoke(this, EventArgs.Empty);
+                    InvalidateVisual();
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
         // Empty area: start a selection rectangle (Ctrl adds to the selection).
         _drag = DragMode.Marquee;
         _marqueeStart = _marqueeEnd = p;
         CaptureMouse();
         e.Handled = true;
+    }
+
+    /// <summary>Starts dragging the selected keys: a preview move keeps keys passed over during the drag and only
+    /// overwrites a key when the mouse is released on top of it.</summary>
+    private void BeginKeyDrag(int originFrame)
+    {
+        if (Session == null) return;
+        _dragAnchorFrame = originFrame;
+        _lastDragDelta = 0;
+        Session.BeginKeyMove();
+        Session.BeginEditGroup();
+        _editGroupOpen = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -430,12 +507,29 @@ public sealed class DopesheetView : FrameworkElement
             InvalidateVisual();
             return;
         }
+        if (_drag == DragMode.BlendKey)
+        {
+            if (Session.TryGetIkLimb(_blendDragNode, out var blendSetup) && blendSetup != null && _blendDragStart != null)
+            {
+                int targetFrame = FrameFromX(p.X);
+                if (targetFrame == _blendDragCurrent) return;
+                _blendDragCurrent = targetFrame;
+                // Restore the keys from the drag start, then move the dragged key: passing over another blend key
+                // does not delete it; only dropping on it overwrites it.
+                blendSetup.BlendKeys.Clear();
+                foreach (var pair in _blendDragStart) blendSetup.BlendKeys[pair.Key] = pair.Value;
+                Session.MoveIkLimbBlendKey(_blendDragNode, _blendDragFrame, targetFrame);
+                InvalidateVisual();
+                SessionChanged?.Invoke(this, EventArgs.Empty);
+            }
+            return;
+        }
+        if (_drag != DragMode.Keys) return;
         int frame = FrameFromX(p.X);
         int delta = frame - _dragAnchorFrame;
-        if (delta == 0) return;
-        int applied = Session.MoveSelectedKeys(delta);
-        if (applied == 0) return;
-        _dragAnchorFrame += applied;
+        if (delta == _lastDragDelta) return;
+        _lastDragDelta = delta;
+        Session.PreviewMoveSelectedKeys(delta);
         InvalidateMeasure();
         InvalidateVisual();
         SessionChanged?.Invoke(this, EventArgs.Empty);
@@ -464,8 +558,12 @@ public sealed class DopesheetView : FrameworkElement
                 SelectKeysInRect(rect, (Keyboard.Modifiers & ModifierKeys.Control) != 0);
             }
         }
+        // Drop: the blend key stays where the mouse was released, overwriting any key already there.
+        _blendDragStart = null;
+        _blendDragNode = -1;
         if (_editGroupOpen)
         {
+            Session?.EndKeyMove();
             Session?.EndEditGroup();
             _editGroupOpen = false;
         }
@@ -497,7 +595,8 @@ public sealed class DopesheetView : FrameworkElement
             foreach (int frame in row.Frames)
             {
                 var point = new Point(LeftPad + frame * FrameWidth, cy);
-                if (!rect.Contains(point)) continue;
+                var keyBox = new Rect(point.X - 5, point.Y - 5, 10, 10);
+                if (!keyBox.IntersectsWith(rect)) continue;
                 var keyRef = new AnimationKeyRef(row.NodeIndex, row.Kind, frame);
                 if (!Session.SelectedKeys.Contains(keyRef)) Session.SelectKey(keyRef, true);
                 last = keyRef;
@@ -525,6 +624,9 @@ public sealed class DopesheetView : FrameworkElement
         var rows = GetRows();
         int rowIndex = p.Y >= HeaderHeight ? (int)((p.Y - HeaderHeight) / RowHeight) : -1;
         AnimationPropertyRow? row = rowIndex >= 0 && rowIndex < rows.Count ? rows[rowIndex] : null;
+        var blendNodes = Session.IkBlendRowNodes();
+        int blendRow = rowIndex - rows.Count;
+        int blendNode = blendRow >= 0 && blendRow < blendNodes.Count ? blendNodes[blendRow] : -1;
         int clickedFrame = p.Y >= HeaderHeight ? FrameFromX(p.X) : Session.CurrentFrame;
         if (row != null)
         {
@@ -543,6 +645,28 @@ public sealed class DopesheetView : FrameworkElement
         }
 
         var menu = new ContextMenu();
+        if (blendNode >= 0)
+        {
+            int blendFrame = FrameFromX(p.X);
+            var addBlend = new MenuItem { Header = Loc.T("yoink.editor.ik.limb.key") };
+            addBlend.Click += (_, _) =>
+            {
+                if (Session == null) return;
+                if (Session.KeyIkLimbBlend(blendNode, blendFrame)) RefreshAndNotify();
+            };
+            menu.Items.Add(addBlend);
+            bool hasBlendKey = Session.TryGetIkLimb(blendNode, out var blendSetup) && blendSetup != null && blendSetup.BlendKeys.ContainsKey(blendFrame);
+            var removeBlend = new MenuItem { Header = Loc.T("yoink.editor.deleteKey"), IsEnabled = hasBlendKey };
+            removeBlend.Click += (_, _) =>
+            {
+                if (Session == null) return;
+                if (Session.RemoveIkLimbBlendKey(blendNode, blendFrame)) RefreshAndNotify();
+            };
+            menu.Items.Add(removeBlend);
+            menu.IsOpen = true;
+            e.Handled = true;
+            return;
+        }
         if (row != null)
         {
             var add = new MenuItem { Header = Loc.T("yoink.editor.addKey") };

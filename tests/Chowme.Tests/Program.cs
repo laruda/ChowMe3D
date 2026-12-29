@@ -3366,6 +3366,114 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     Check("editor-master-key-all-rows", masterSelected && masterMoveOk,
         $"count={masterCount} moved={masterMoved} pos={string.Join(",", tuneRows.First(r => r.Kind == AnimationPropertyKind.Position).Frames)} scale={string.Join(",", tuneRows.First(r => r.Kind == AnimationPropertyKind.Scale).Frames)}");
 
+    // Dragging keys keeps the keys passed over; a key is overwritten only when the drag ends on top of it.
+    var kdScene = new ModelScene { FileName = "drag", FilePath = "drag" };
+    kdScene.Nodes.Add(new NodeData { Name = "Root" });
+    kdScene.Nodes.Add(new NodeData { Name = "Bone", Parent = 0 });
+    var dragAnim = new AnimationData { Name = "drag", Duration = 2.0, TicksPerSecond = 10 };
+    dragAnim.Channels.Add(new AnimationChannelData
+    {
+        NodeIndex = 1,
+        PositionKeys = new[]
+        {
+            new VectorKeyData { Time = 0, Value = new Vector3(0, 0, 0) },
+            new VectorKeyData { Time = 5, Value = new Vector3(5, 0, 0) },
+            new VectorKeyData { Time = 10, Value = new Vector3(10, 0, 0) }
+        }
+    });
+    var kdSession = new AnimationEditSession(kdScene, dragAnim) { AutoKey = AutoKeyMode.Off };
+    int[] DragFrames() => kdSession.Rows().First(r => r.Kind == AnimationPropertyKind.Position).Frames;
+    kdSession.SelectKey(new AnimationKeyRef(1, AnimationPropertyKind.Position, 5), false);
+    kdSession.BeginEditGroup();
+    kdSession.BeginKeyMove();
+    kdSession.PreviewMoveSelectedKeys(6);
+    bool dragPassedOver = DragFrames().SequenceEqual(new[] { 0, 10, 11 });
+    kdSession.PreviewMoveSelectedKeys(-1);
+    bool dragReturned = DragFrames().SequenceEqual(new[] { 0, 4, 10 });
+    kdSession.PreviewMoveSelectedKeys(5);
+    bool dragDropOverwrites = DragFrames().SequenceEqual(new[] { 0, 10 });
+    kdSession.EndKeyMove();
+    kdSession.EndEditGroup();
+    bool dragKeptDrop = DragFrames().SequenceEqual(new[] { 0, 10 });
+    bool dragUndoRestores = kdSession.Undo() && DragFrames().SequenceEqual(new[] { 0, 5, 10 });
+    kdSession.Redo();
+    kdSession.SelectKey(new AnimationKeyRef(1, AnimationPropertyKind.Position, 10), false);
+    kdSession.BeginKeyMove();
+    kdSession.PreviewMoveSelectedKeys(-3);
+    kdSession.CancelKeyMove();
+    bool dragCancelRestores = DragFrames().SequenceEqual(new[] { 0, 10 });
+    Check("editor-key-drag-keeps-passed-keys",
+        dragPassedOver && dragReturned && dragDropOverwrites && dragKeptDrop && dragUndoRestores && dragCancelRestores,
+        $"passed={dragPassedOver} back={dragReturned} drop={dragDropOverwrites} kept={dragKeptDrop} undo={dragUndoRestores} cancel={dragCancelRestores}");
+
+    // IK blend keys move between frames; the pole can follow the body; a mirrored limb copies target, pole, blend and keys.
+    var blendMoveSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off };
+    blendMoveSession.SetIkLimb(3, new Vector3(1f, 1f, 0f), 0.5f);
+    blendMoveSession.KeyIkLimbBlend(3, 0);
+    blendMoveSession.SetIkLimbBlend(3, 1f);
+    blendMoveSession.KeyIkLimbBlend(3, 10);
+    bool blendMoved = blendMoveSession.MoveIkLimbBlendKey(3, 10, 8) && blendMoveSession.MoveIkLimbBlendKey(3, 0, 8);
+    blendMoveSession.TryGetIkLimb(3, out var blendMoveSetup);
+    bool blendMoveOk = blendMoved && blendMoveSetup != null && blendMoveSetup.BlendKeys.Count == 1
+        && blendMoveSetup.BlendKeys.TryGetValue(8, out float movedBlend) && MathF.Abs(movedBlend - 0.5f) < 1e-4f
+        && blendMoveSession.IkBlendRowNodes().SequenceEqual(new[] { 3 });
+
+    var followSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off };
+    followSession.SetIkLimb(3, new Vector3(1f, 1f, 0f));
+    followSession.SetIkLimbPole(3, new Vector3(0f, 0f, 5f));
+    followSession.SetIkLimbPoleFollowsBody(3, true);
+    followSession.TryGetIkLimbPoleWorld(3, out var poleBefore);
+    followSession.RotateBone(0, AnimationSampler.FromEuler(new Vector3(0f, 90f, 0f)));
+    followSession.TryGetIkLimbPoleWorld(3, out var poleAfter);
+    bool poleFollowOk = Vector3.Distance(poleBefore, new Vector3(0f, 0f, 5f)) < 0.01f
+        && MathF.Abs(poleAfter.X) > 4f && Vector3.Distance(poleAfter, poleBefore) > 4f;
+
+    var ikMirScene = new ModelScene { FileName = "mirror", FilePath = "mirror" };
+    ikMirScene.Nodes.Add(new NodeData { Name = "Root" });
+    ikMirScene.Nodes.Add(new NodeData { Name = "LeftArm", Parent = 0 });
+    ikMirScene.Nodes.Add(new NodeData { Name = "LeftElbow", Parent = 1, BasePosition = new Vector3(1f, 0f, 0f) });
+    ikMirScene.Nodes.Add(new NodeData { Name = "LeftHand", Parent = 2, BasePosition = new Vector3(1f, 0f, 0f) });
+    ikMirScene.Nodes.Add(new NodeData { Name = "RightArm", Parent = 0 });
+    ikMirScene.Nodes.Add(new NodeData { Name = "RightElbow", Parent = 4, BasePosition = new Vector3(-1f, 0f, 0f) });
+    ikMirScene.Nodes.Add(new NodeData { Name = "RightHand", Parent = 5, BasePosition = new Vector3(-1f, 0f, 0f) });
+    var ikMirSession = new AnimationEditSession(ikMirScene, MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off };
+    ikMirSession.SetIkLimb(3, new Vector3(0.4f, 1.2f, 0.3f), 0.75f);
+    ikMirSession.SetIkLimbPole(3, new Vector3(0.2f, 0.5f, 4f));
+    ikMirSession.KeyIkLimbBlend(3, 4);
+    bool mirrored = ikMirSession.MirrorIkLimb(3);
+    bool mirrorOk = mirrored && ikMirSession.TryGetIkLimb(6, out var rightSetup) && rightSetup != null
+        && Vector3.Distance(rightSetup.Target, new Vector3(-0.4f, 1.2f, 0.3f)) < 1e-4f
+        && rightSetup.HasPole && Vector3.Distance(rightSetup.Pole, new Vector3(-0.2f, 0.5f, 4f)) < 1e-4f
+        && MathF.Abs(rightSetup.Blend - 0.75f) < 1e-4f && rightSetup.BlendKeys.TryGetValue(4, out float mirrorBlend) && MathF.Abs(mirrorBlend - 0.75f) < 1e-4f;
+    Check("ik-blend-row-pole-follow-mirror", blendMoveOk && poleFollowOk && mirrorOk,
+        $"blend={blendMoveOk} pole={poleBefore}->{poleAfter} mirror={mirrorOk}");
+
+    // Simplify preview reports the removed keys without touching the clip; the real simplify removes the same keys.
+    var simpAnim = new AnimationData { Name = "simp", Duration = 1.0, TicksPerSecond = 10 };
+    var simpKeys = new List<VectorKeyData>();
+    for (int i = 0; i <= 10; i++) simpKeys.Add(new VectorKeyData { Time = i, Value = new Vector3(i, 0, 0) });
+    simpAnim.Channels.Add(new AnimationChannelData { NodeIndex = 1, PositionKeys = simpKeys.ToArray() });
+    var simpSession = new AnimationEditSession(kdScene, simpAnim) { AutoKey = AutoKeyMode.Off };
+    int simpPreview = simpSession.PreviewSimplifyCurves(0.01f);
+    int simpBefore = simpSession.Animation.Channels[0].PositionKeys.Length;
+    int simpRemoved = simpSession.SimplifyCurves(0.01f);
+    int simpAfter = simpSession.Animation.Channels[0].PositionKeys.Length;
+    Check("editor-simplify-preview", simpPreview > 0 && simpBefore == 11 && simpRemoved == simpPreview && simpAfter == simpBefore - simpPreview,
+        $"preview={simpPreview} before={simpBefore} removed={simpRemoved} after={simpAfter}");
+
+    // Bake IK rigs into keys: the result stays in the clip without the rig.
+    var bakeSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlaneAuto = true };
+    bakeSession.SetIkLimb(3, new Vector3(1f, 1f, 0f), 1f);
+    bakeSession.SetIkLimbPole(3, new Vector3(0f, 0f, 5f));
+    int bakedSolutions = bakeSession.BakeIkLimbs();
+    var bakedAnim = AnimationCloner.Clone(bakeSession.Animation);
+    int bakedRotKeys = bakedAnim.Channels.FirstOrDefault(c => c.NodeIndex == 2)?.RotationKeys.Length ?? 0;
+    var bakedVerify = new AnimationEditSession(MakeIkSceneH5(), bakedAnim) { AutoKey = AutoKeyMode.Off };
+    bakedVerify.SetCurrentFrame(5);
+    bakedVerify.TryGetWorkingWorldPosition(3, out var bakedHand);
+    bool bakeOk = bakedSolutions > 0 && bakedRotKeys >= 1 && Vector3.Distance(bakedHand, new Vector3(1f, 1f, 0f)) < 0.05f;
+    Check("ik-bake-limbs", bakeOk, $"solutions={bakedSolutions} keys={bakedRotKeys} hand={bakedHand}");
+
     // Studio tools: layers, constraints, events, clips, root motion and curve cleanup.
     var studioScene = new ModelScene { FileName = "studio", FilePath = "studio" };
     studioScene.Nodes.Add(new NodeData { Name = "Root" });

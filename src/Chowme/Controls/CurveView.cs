@@ -9,6 +9,14 @@ using Chowme.Services;
 
 namespace Chowme.Controls;
 
+/// <summary>Direction a key drag can follow in the curve view: free, only in time (horizontal) or only in value (vertical).</summary>
+public enum CurveDragAxis
+{
+    Free = 0,
+    Horizontal = 1,
+    Vertical = 2
+}
+
 /// <summary>Curve view of the Animation Editor: draws one property curve for one axis, its keys and its tangent handles.</summary>
 public sealed class CurveView : FrameworkElement
 {
@@ -53,9 +61,11 @@ public sealed class CurveView : FrameworkElement
     private bool _draggingHandle;
     private bool _dragOutgoing;
     private int _dragAnchorFrame;
+    private int _dragAppliedDelta;
     private AnimationKeyRef? _anchorKey;
     private AnimationKeyRef _dragKey;
     private float _dragStartAnchorValue;
+    private CurveDragAxis _dragAxis = CurveDragAxis.Free;
     private double _handleGrabOffsetTicks;
 
     private double _viewStartFrame;
@@ -109,6 +119,13 @@ public sealed class CurveView : FrameworkElement
     {
         _session = session;
         ResetView();
+    }
+
+    /// <summary>Direction that a key drag follows: free, only horizontal (time) or only vertical (value).</summary>
+    public CurveDragAxis DragAxis
+    {
+        get => _dragAxis;
+        set => _dragAxis = value;
     }
 
     /// <summary>Sets the tangent snap used while dragging a tangent handle. The step is in value units per second.</summary>
@@ -400,15 +417,20 @@ public sealed class CurveView : FrameworkElement
         if (keys == null || keys.Length == 0) return;
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        // Alt starts a selection box even on top of a key (dense clips have no empty space to start it).
+        bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
         // Keys win over handles near them so small neighboring keys stay selectable.
         AnimationKeyRef? hit = null;
         double best = 8;
-        foreach (var key in keys)
+        if (!alt)
         {
-            var keyRef = new AnimationKeyRef(_nodeIndex, _kind, _session.FrameOfTime(key.Time));
-            var kp = KeyPoint(key);
-            double d = Distance(kp.X, kp.Y, p.X, p.Y);
-            if (d < best) { best = d; hit = keyRef; }
+            foreach (var key in keys)
+            {
+                var keyRef = new AnimationKeyRef(_nodeIndex, _kind, _session.FrameOfTime(key.Time));
+                var kp = KeyPoint(key);
+                double d = Distance(kp.X, kp.Y, p.X, p.Y);
+                if (d < best) { best = d; hit = keyRef; }
+            }
         }
         if (hit is { } keyHit)
         {
@@ -436,8 +458,10 @@ public sealed class CurveView : FrameworkElement
                 _draggingKey = true;
                 _dragKey = keyHit;
                 _dragAnchorFrame = keyHit.Frame;
+                _dragAppliedDelta = 0;
                 FreezeRangeForDrag();
                 _session.BeginEditGroup();
+                _session.BeginKeyMove();
                 SnapshotDragStartValues(keyHit);
                 CaptureMouse();
             }
@@ -446,6 +470,7 @@ public sealed class CurveView : FrameworkElement
         }
         foreach (var handle in _handles)
         {
+            if (alt) break;
             if (Distance(handle.X, handle.Y, p.X, p.Y) > 8) continue;
             _draggingHandle = true;
             _dragKey = handle.Key;
@@ -461,7 +486,7 @@ public sealed class CurveView : FrameworkElement
             e.Handled = true;
             return;
         }
-        if (e.ClickCount == 2 && IsInsidePlot(p))
+        if (!alt && e.ClickCount == 2 && IsInsidePlot(p))
         {
             int frame = FrameFromX(p.X);
             if (_session.AddKey(_nodeIndex, _kind, frame))
@@ -587,43 +612,41 @@ public sealed class CurveView : FrameworkElement
         }
         else if (_draggingKey)
         {
-            int frame = FrameFromX(p.X);
-            int delta = frame - _dragAnchorFrame;
-            if (delta != 0)
+            bool allowTime = _dragAxis != CurveDragAxis.Vertical;
+            bool allowValue = _dragAxis != CurveDragAxis.Horizontal;
+            bool changed = false;
+            if (allowTime)
             {
-                int applied = _session.MoveSelectedKeys(delta);
-                if (applied != 0)
+                int frame = FrameFromX(p.X);
+                int delta = frame - _dragAnchorFrame;
+                if (delta != _dragAppliedDelta)
                 {
-                    _dragKey = _dragKey with { Frame = _dragKey.Frame + applied };
-                    _dragAnchorFrame += applied;
+                    int applied = _session.PreviewMoveSelectedKeys(delta);
+                    if (applied != _dragAppliedDelta) changed = true;
+                    _dragAppliedDelta = applied;
+                    _dragKey = _dragKey with { Frame = _dragAnchorFrame + applied };
                     if (_anchorKey is { } anchor && _session.SelectedKeys.Contains(_dragKey))
                         _anchorKey = _dragKey;
-                    if (_dragStartValues.Count > 0)
-                    {
-                        var shifted = new Dictionary<AnimationKeyRef, float>();
-                        foreach (var pair in _dragStartValues)
-                            shifted[pair.Key with { Frame = pair.Key.Frame + applied }] = pair.Value;
-                        _dragStartValues.Clear();
-                        foreach (var pair in shifted) _dragStartValues[pair.Key] = pair.Value;
-                    }
-                    InvalidateVisual();
-                    Changed?.Invoke(this, EventArgs.Empty);
                 }
             }
-            float value = ValueFromY(p.Y);
-            float deltaValue = value - _dragStartAnchorValue;
-            if (MathF.Abs(deltaValue) > 1e-7f && _dragStartValues.Count > 0)
+            if (allowValue)
             {
-                bool any = false;
-                foreach (var pair in _dragStartValues.ToList())
+                float value = ValueFromY(p.Y);
+                float deltaValue = value - _dragStartAnchorValue;
+                if (MathF.Abs(deltaValue) > 1e-7f && _dragStartValues.Count > 0)
                 {
-                    if (_session.SetKeyValue(pair.Key, _axis, pair.Value + deltaValue)) any = true;
+                    foreach (var pair in _dragStartValues.ToList())
+                    {
+                        // Keys are at their original frame plus the time delta applied by the drag.
+                        var current = pair.Key with { Frame = pair.Key.Frame + _dragAppliedDelta };
+                        if (_session.SetKeyValue(current, _axis, pair.Value + deltaValue)) changed = true;
+                    }
                 }
-                if (any)
-                {
-                    InvalidateVisual();
-                    Changed?.Invoke(this, EventArgs.Empty);
-                }
+            }
+            if (changed)
+            {
+                InvalidateVisual();
+                Changed?.Invoke(this, EventArgs.Empty);
             }
         }
     }
@@ -634,6 +657,7 @@ public sealed class CurveView : FrameworkElement
         if (_session == null) return;
         if (_draggingKey || _draggingHandle)
         {
+            if (_draggingKey) _session.EndKeyMove();
             _draggingKey = false;
             _draggingHandle = false;
             _dragStartValues.Clear();
@@ -678,7 +702,7 @@ public sealed class CurveView : FrameworkElement
         foreach (var key in keys)
         {
             var kp = KeyPoint(key);
-            if (!rect.Contains(kp)) continue;
+            if (!new Rect(kp.X - 5, kp.Y - 5, 10, 10).IntersectsWith(rect)) continue;
             var keyRef = new AnimationKeyRef(_nodeIndex, _kind, _session.FrameOfTime(key.Time));
             if (!_session.SelectedKeys.Contains(keyRef)) _session.SelectKey(keyRef, true);
             picked.Add(keyRef);

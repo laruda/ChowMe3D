@@ -68,6 +68,23 @@ public sealed class AnimationEditSession
     private readonly List<ClipKey> _clipboard = new();
     private int _editGroupDepth;
     private bool _editGroupSnapshotTaken;
+
+    /// <summary>Keys of the channels touched by the current drag, saved so a preview drag never deletes keys
+    /// that only collide on the way. Overwritten keys stay gone only when the drag ends (drop).</summary>
+    private sealed class ChannelKeySnapshot
+    {
+        public VectorKeyData[]? Position, Scaling, Euler;
+        public QuaternionKeyData[]? Rotation;
+        public ScalarKeyData[]? Progression;
+    }
+    private sealed class KeyMoveOrigin
+    {
+        public List<AnimationKeyRef> Keys = new();
+        public Dictionary<(int NodeIndex, AnimationPropertyKind Kind), ChannelKeySnapshot> Channels = new();
+        public bool UndoPushed;
+        public int AppliedDelta;
+    }
+    private KeyMoveOrigin? _keyMove;
     /// <summary>Largest tangent weight the editor accepts.</summary>
     public const float MaxWeight = 4f;
     /// <summary>Smallest tangent weight used while dragging a handle (keeps the handle usable).</summary>
@@ -623,6 +640,162 @@ public sealed class AnimationEditSession
         _selection.AddRange(updated);
         AfterEdit();
         return delta;
+    }
+
+    /// <summary>Starts a drag of the selected keys. While the drag is active, <see cref="PreviewMoveSelectedKeys"/> moves
+    /// keys without losing the keys they pass over: only a key under the mouse at drop stays overwritten.</summary>
+    public void BeginKeyMove()
+    {
+        var origin = new KeyMoveOrigin();
+        foreach (var key in _selection)
+            if (KeyExists(key)) origin.Keys.Add(key);
+        if (origin.Keys.Count == 0)
+        {
+            _keyMove = null;
+            return;
+        }
+        foreach (var group in origin.Keys.GroupBy(k => (k.NodeIndex, k.Kind)))
+        {
+            var ch = FindChannel(group.Key.NodeIndex);
+            if (ch == null) continue;
+            origin.Channels[group.Key] = SnapshotChannelKeys(ch, group.Key.Kind);
+        }
+        _keyMove = origin;
+    }
+
+    /// <summary>Moves the dragged keys to their original frame plus <paramref name="deltaFrames"/> frames. Every call
+    /// restores the channels from the drag start first, so keys passed over during the drag come back. Returns the
+    /// applied delta (clamped to the clip).</summary>
+    public int PreviewMoveSelectedKeys(int deltaFrames)
+    {
+        var origin = _keyMove;
+        if (origin == null || origin.Keys.Count == 0) return 0;
+        foreach (var pair in origin.Channels)
+        {
+            var ch = FindChannel(pair.Key.NodeIndex);
+            if (ch != null) RestoreChannelKeys(ch, pair.Key.Kind, pair.Value);
+        }
+        int min = origin.Keys.Min(k => k.Frame);
+        int max = origin.Keys.Max(k => k.Frame);
+        int delta = deltaFrames;
+        if (min + delta < 0) delta = -min;
+        if (max + delta > LastFrame) delta = LastFrame - max;
+        if (delta == 0)
+        {
+            RestoreKeyMoveSelection(origin, 0);
+            origin.AppliedDelta = 0;
+            AfterEdit();
+            return 0;
+        }
+        if (!origin.UndoPushed)
+        {
+            PushUndo();
+            origin.UndoPushed = true;
+        }
+        foreach (var group in origin.Keys.GroupBy(k => (k.NodeIndex, k.Kind)))
+        {
+            var ch = FindChannel(group.Key.NodeIndex);
+            if (ch == null) continue;
+            var frames = group.Select(k => k.Frame).ToHashSet();
+            switch (group.Key.Kind)
+            {
+                case AnimationPropertyKind.Position:
+                    ch.PositionKeys = MoveVectorFrames(ch.PositionKeys, frames, delta);
+                    break;
+                case AnimationPropertyKind.Scale:
+                    ch.ScalingKeys = MoveVectorFrames(ch.ScalingKeys, frames, delta);
+                    break;
+                case AnimationPropertyKind.Rotation:
+                    if (ch.RotationMode == RotationMode.Euler && ch.EulerKeys.Length > 0)
+                        ch.EulerKeys = MoveVectorFrames(ch.EulerKeys, frames, delta);
+                    else
+                    {
+                        ch.RotationKeys = MoveQuaternionFrames(ch.RotationKeys, frames, delta);
+                        if (ch.ProgressionKeys.Length > 0)
+                            ch.ProgressionKeys = MoveScalarFrames(ch.ProgressionKeys, frames, delta);
+                    }
+                    break;
+            }
+        }
+        RestoreKeyMoveSelection(origin, delta);
+        origin.AppliedDelta = delta;
+        AfterEdit();
+        return delta;
+    }
+
+    private void RestoreKeyMoveSelection(KeyMoveOrigin origin, int delta)
+    {
+        _selection.Clear();
+        foreach (var key in origin.Keys)
+        {
+            var moved = key with { Frame = key.Frame + delta };
+            if (KeyExists(moved)) _selection.Add(moved);
+        }
+    }
+
+    /// <summary>Number of frames the selected keys are away from their drag start (0 when no drag is active).</summary>
+    public int KeyMoveDelta => _keyMove?.AppliedDelta ?? 0;
+
+    public bool IsKeyMoveActive => _keyMove != null;
+
+    /// <summary>Ends the key drag and keeps the result: keys under the drop point are overwritten, every key passed
+    /// over during the drag stays in the clip.</summary>
+    public void EndKeyMove() => _keyMove = null;
+
+    /// <summary>Cancels the key drag and puts every key back where it was.</summary>
+    public void CancelKeyMove()
+    {
+        var origin = _keyMove;
+        if (origin == null) return;
+        foreach (var pair in origin.Channels)
+        {
+            var ch = FindChannel(pair.Key.NodeIndex);
+            if (ch != null) RestoreChannelKeys(ch, pair.Key.Kind, pair.Value);
+        }
+        _selection.Clear();
+        foreach (var key in origin.Keys)
+            if (KeyExists(key)) _selection.Add(key);
+        _keyMove = null;
+        AfterEdit();
+    }
+
+    private static ChannelKeySnapshot SnapshotChannelKeys(AnimationChannelData ch, AnimationPropertyKind kind)
+    {
+        var snapshot = new ChannelKeySnapshot();
+        switch (kind)
+        {
+            case AnimationPropertyKind.Position:
+                snapshot.Position = ch.PositionKeys.Select(AnimationCloner.CloneKey).ToArray();
+                break;
+            case AnimationPropertyKind.Scale:
+                snapshot.Scaling = ch.ScalingKeys.Select(AnimationCloner.CloneKey).ToArray();
+                break;
+            case AnimationPropertyKind.Rotation:
+                // A rotation edit can touch the quaternion curve, the Euler curve or the progression curve.
+                snapshot.Rotation = ch.RotationKeys.Select(AnimationCloner.CloneKey).ToArray();
+                snapshot.Euler = ch.EulerKeys.Select(AnimationCloner.CloneKey).ToArray();
+                snapshot.Progression = ch.ProgressionKeys.Select(AnimationCloner.CloneKey).ToArray();
+                break;
+        }
+        return snapshot;
+    }
+
+    private static void RestoreChannelKeys(AnimationChannelData ch, AnimationPropertyKind kind, ChannelKeySnapshot snapshot)
+    {
+        switch (kind)
+        {
+            case AnimationPropertyKind.Position:
+                if (snapshot.Position != null) ch.PositionKeys = snapshot.Position.Select(AnimationCloner.CloneKey).ToArray();
+                break;
+            case AnimationPropertyKind.Scale:
+                if (snapshot.Scaling != null) ch.ScalingKeys = snapshot.Scaling.Select(AnimationCloner.CloneKey).ToArray();
+                break;
+            case AnimationPropertyKind.Rotation:
+                if (snapshot.Rotation != null) ch.RotationKeys = snapshot.Rotation.Select(AnimationCloner.CloneKey).ToArray();
+                if (snapshot.Euler != null) ch.EulerKeys = snapshot.Euler.Select(AnimationCloner.CloneKey).ToArray();
+                if (snapshot.Progression != null) ch.ProgressionKeys = snapshot.Progression.Select(AnimationCloner.CloneKey).ToArray();
+                break;
+        }
     }
 
     /// <summary>Copies the selected keys to the clipboard with times relative to the first selected frame.</summary>
@@ -1987,6 +2160,13 @@ public sealed class AnimationEditSession
         public Vector3 Target { get; set; }
         public bool HasPole { get; set; }
         public Vector3 Pole { get; set; }
+        /// <summary>When true the saved pole moves with the body bone that holds the limb (hip or shoulder),
+        /// so the knee or elbow keeps pointing the same way when the character turns or moves.</summary>
+        public bool PoleFollowsBody { get; set; }
+        /// <summary>Body bone that carries the pole while <see cref="PoleFollowsBody"/> is on.</summary>
+        public int PoleAnchorNode { get; set; } = -1;
+        /// <summary>Pole position in the local space of <see cref="PoleAnchorNode"/>.</summary>
+        public Vector3 PoleLocal { get; set; }
         public float Blend { get; set; } = 1f;
         public SortedDictionary<int, float> BlendKeys { get; } = new();
     }
@@ -2014,8 +2194,66 @@ public sealed class AnimationEditSession
     public void SetIkLimbPole(int endNode, Vector3? pole)
     {
         if (!_ikLimbs.TryGetValue(endNode, out var setup)) return;
-        if (pole is Vector3 p && IsFinite(p)) { setup.HasPole = true; setup.Pole = p; }
-        else setup.HasPole = false;
+        if (pole is Vector3 p && IsFinite(p))
+        {
+            setup.HasPole = true;
+            setup.Pole = p;
+            if (setup.PoleFollowsBody) TryStoreIkPoleLocal(endNode, setup, p);
+        }
+        else
+        {
+            setup.HasPole = false;
+        }
+    }
+
+    /// <summary>Turns on (or off) a pole that follows the body bone of the limb. The pole keeps its offset from
+    /// the hip or shoulder, so it moves and turns together with the character.</summary>
+    public void SetIkLimbPoleFollowsBody(int endNode, bool follow)
+    {
+        if (!_ikLimbs.TryGetValue(endNode, out var setup)) return;
+        setup.PoleFollowsBody = follow;
+        if (follow && setup.HasPole) TryStoreIkPoleLocal(endNode, setup, setup.Pole);
+    }
+
+    /// <summary>Body bone that carries the pole of a limb: the parent of the top joint of its IK chain.</summary>
+    public int IkPoleAnchorNode(int endNode)
+    {
+        if (_scene == null) return -1;
+        var chain = CollectIkChain(endNode, IkChainLength);
+        int top = chain.Count > 0 ? chain[chain.Count - 1] : endNode;
+        if (top < 0 || top >= _scene.Nodes.Count) return -1;
+        int parent = _scene.Nodes[top].Parent;
+        return parent >= 0 && parent < _scene.Nodes.Count ? parent : -1;
+    }
+
+    private bool TryStoreIkPoleLocal(int endNode, IkLimbSetup setup, Vector3 poleWorld)
+    {
+        if (!_hasPose || _scene == null) return false;
+        int anchor = IkPoleAnchorNode(endNode);
+        if (anchor < 0) return false;
+        var world = ComputeWorkingWorld();
+        if (anchor >= world.Length || !Matrix4x4.Invert(world[anchor], out var inverse)) return false;
+        Vector3 local = Vector3.Transform(poleWorld, inverse);
+        if (!IsFinite(local)) return false;
+        setup.PoleAnchorNode = anchor;
+        setup.PoleLocal = local;
+        return true;
+    }
+
+    /// <summary>World position of the saved pole of a limb at the current pose (follows its body bone when the
+    /// limb has a body-relative pole).</summary>
+    public bool TryGetIkLimbPoleWorld(int endNode, out Vector3 poleWorld)
+    {
+        poleWorld = default;
+        if (_scene == null || !_ikLimbs.TryGetValue(endNode, out var setup) || !setup.HasPole) return false;
+        if (setup.PoleFollowsBody && setup.PoleAnchorNode >= 0 && setup.PoleAnchorNode < _scene.Nodes.Count && _hasPose)
+        {
+            var world = ComputeWorkingWorld();
+            poleWorld = Vector3.Transform(setup.PoleLocal, world[setup.PoleAnchorNode]);
+            return IsFinite(poleWorld);
+        }
+        poleWorld = setup.Pole;
+        return IsFinite(poleWorld);
     }
 
     public void SetIkLimbBlend(int endNode, float blend)
@@ -2040,6 +2278,9 @@ public sealed class AnimationEditSession
                 Target = pair.Value.Target,
                 HasPole = pair.Value.HasPole,
                 Pole = pair.Value.Pole,
+                PoleFollowsBody = pair.Value.PoleFollowsBody,
+                PoleAnchorNode = pair.Value.PoleAnchorNode,
+                PoleLocal = pair.Value.PoleLocal,
                 Blend = Math.Clamp(pair.Value.Blend, 0f, 1f)
             };
             foreach (var key in pair.Value.BlendKeys) copy.BlendKeys[key.Key] = Math.Clamp(key.Value, 0f, 1f);
@@ -2059,6 +2300,86 @@ public sealed class AnimationEditSession
     public bool RemoveIkLimbBlendKey(int endNode, int frame)
     {
         return _ikLimbs.TryGetValue(endNode, out var setup) && setup.BlendKeys.Remove(frame);
+    }
+
+    /// <summary>Moves one blend key of a limb to another frame. A blend key already at the destination frame is
+    /// overwritten.</summary>
+    public bool MoveIkLimbBlendKey(int endNode, int fromFrame, int toFrame)
+    {
+        if (!_ikLimbs.TryGetValue(endNode, out var setup) || !setup.BlendKeys.ContainsKey(fromFrame)) return false;
+        toFrame = Math.Clamp(toFrame, 0, Math.Max(0, LastFrame));
+        if (toFrame == fromFrame) return true;
+        float value = setup.BlendKeys[fromFrame];
+        setup.BlendKeys.Remove(fromFrame);
+        setup.BlendKeys[toFrame] = Math.Clamp(value, 0f, 1f);
+        return true;
+    }
+
+    /// <summary>End bones of the IK limbs that have their own blend row in the dopesheet (sorted).</summary>
+    public IReadOnlyList<int> IkBlendRowNodes()
+    {
+        var list = new List<int>();
+        foreach (var pair in _ikLimbs)
+            if (pair.Value != null && pair.Value.Enabled) list.Add(pair.Key);
+        list.Sort();
+        return list;
+    }
+
+    /// <summary>Creates or updates the IK rig of the mirrored limb (left to right or right to left). The target
+    /// and the pole are mirrored on the X plane through the model root; blend, blend keys and joint limits of
+    /// the limb bones are copied too. Returns false when the limb has no mirrored partner.</summary>
+    public bool MirrorIkLimb(int endNode)
+    {
+        if (_scene == null || !_ikLimbs.TryGetValue(endNode, out var setup)) return false;
+        if (endNode < 0 || endNode >= _scene.Nodes.Count) return false;
+        string? mirroredName = MirrorName(_scene.Nodes[endNode].Name ?? "");
+        if (string.IsNullOrEmpty(mirroredName)) return false;
+        int other = -1;
+        for (int i = 0; i < _scene.Nodes.Count; i++)
+        {
+            if (string.Equals(_scene.Nodes[i].Name, mirroredName, StringComparison.OrdinalIgnoreCase)) { other = i; break; }
+        }
+        if (other < 0 || other == endNode) return false;
+        float centerX = 0f;
+        if (_hasPose)
+        {
+            var world = ComputeWorkingWorld();
+            int root = 0;
+            int guard = 0;
+            while (root >= 0 && root < _scene.Nodes.Count && _scene.Nodes[root].Parent >= 0 && guard++ < _scene.Nodes.Count)
+                root = _scene.Nodes[root].Parent;
+            if (root >= 0 && root < world.Length) centerX = world[root].Translation.X;
+        }
+        Vector3 Mirror(Vector3 v) => new(2f * centerX - v.X, v.Y, v.Z);
+        var copy = new IkLimbSetup
+        {
+            Enabled = setup.Enabled,
+            Target = Mirror(setup.Target),
+            Blend = setup.Blend
+        };
+        foreach (var key in setup.BlendKeys) copy.BlendKeys[key.Key] = Math.Clamp(key.Value, 0f, 1f);
+        _ikLimbs[other] = copy;
+        if (setup.HasPole)
+        {
+            SetIkLimbPole(other, Mirror(setup.Pole));
+            if (setup.PoleFollowsBody) SetIkLimbPoleFollowsBody(other, true);
+        }
+        // Copy the joint limits of the two chain bones onto their mirrored partners.
+        var chain = CollectIkChain(endNode, IkChainLength);
+        foreach (int bone in chain)
+        {
+            if (bone < 0 || bone >= _scene.Nodes.Count) continue;
+            if (!TryGetJointLimit(bone, out var min, out var max)) continue;
+            string? partnerName = MirrorName(_scene.Nodes[bone].Name ?? "");
+            if (string.IsNullOrEmpty(partnerName)) continue;
+            for (int i = 0; i < _scene.Nodes.Count; i++)
+            {
+                if (!string.Equals(_scene.Nodes[i].Name, partnerName, StringComparison.OrdinalIgnoreCase)) continue;
+                SetJointLimit(i, min, max);
+                break;
+            }
+        }
+        return true;
     }
 
     public void ClearIkLimbBlendKeys(int endNode)
@@ -2197,7 +2518,19 @@ public sealed class AnimationEditSession
                 if (TryClampIkTarget(end, target, out var targetClamped)) target = targetClamped;
                 setup.Target = target;
                 IkBlend = blend;
-                IkPoleWorld = setup.HasPole ? setup.Pole : null;
+                Vector3? poleWorld = null;
+                if (setup.HasPole)
+                {
+                    Vector3 pole = setup.Pole;
+                    if (setup.PoleFollowsBody && setup.PoleAnchorNode >= 0 && setup.PoleAnchorNode < _scene.Nodes.Count)
+                    {
+                        var poleWorldAll = ComputeWorkingWorld();
+                        pole = Vector3.Transform(setup.PoleLocal, poleWorldAll[setup.PoleAnchorNode]);
+                        if (IsFinite(pole)) setup.Pole = pole;
+                    }
+                    poleWorld = pole;
+                }
+                IkPoleWorld = poleWorld;
                 if (SolveIk(end, target)) any = true;
             }
         }
@@ -2211,6 +2544,70 @@ public sealed class AnimationEditSession
             if (ownGroup) EndEditGroup();
         }
         return any;
+    }
+
+    /// <summary>Bakes every enabled limb IK rig into rotation keys of the clip for all frames, so exported clips
+    /// keep the IK result without the rig. Uses the blend and blend keys of each limb at every frame. Returns the
+    /// number of limb solutions written.</summary>
+    public int BakeIkLimbs()
+    {
+        if (!_hasPose || _scene == null || _ikLimbs.Count == 0) return 0;
+        int savedFrame = CurrentFrame;
+        var savedAuto = AutoKey;
+        int baked = 0;
+        BeginEditGroup();
+        try
+        {
+            AutoKey = AutoKeyMode.Generate;
+            for (int frame = 0; frame <= LastFrame; frame++)
+            {
+                SetCurrentFrame(frame);
+                ResetPose();
+                foreach (var pair in _ikLimbs)
+                {
+                    var setup = pair.Value;
+                    if (setup == null || !setup.Enabled) continue;
+                    int end = pair.Key;
+                    if (end < 0 || end >= _scene.Nodes.Count) continue;
+                    float blend = EvaluateIkLimbBlend(setup, frame);
+                    if (blend <= 1e-5f) continue;
+                    Vector3 target = setup.Target;
+                    if (TryClampIkTarget(end, target, out var targetClamped)) target = targetClamped;
+                    setup.Target = target;
+                    bool savedPlaneAuto = IkPlaneAuto;
+                    int savedPoleNode = IkPoleNode;
+                    float savedBlend = IkBlend;
+                    Vector3? savedPole = IkPoleWorld;
+                    IkPlaneAuto = true;
+                    IkPoleNode = -1;
+                    IkBlend = blend;
+                    IkPoleWorld = TryGetIkLimbPoleWorld(end, out var poleWorld) ? poleWorld : null;
+                    bool solved;
+                    try { solved = SolveIk(end, target); }
+                    finally
+                    {
+                        IkPlaneAuto = savedPlaneAuto;
+                        IkPoleNode = savedPoleNode;
+                        IkBlend = savedBlend;
+                        IkPoleWorld = savedPole;
+                    }
+                    if (solved) baked++;
+                }
+            }
+        }
+        finally
+        {
+            AutoKey = savedAuto;
+            EndEditGroup();
+            SetCurrentFrame(savedFrame);
+            ResetPose();
+        }
+        if (baked > 0)
+        {
+            HasChanges = true;
+            AfterEdit();
+        }
+        return baked;
     }
 
     /// <summary>Moves an existing or new IK pin to a world position (dragging the IK target handle in the preview).</summary>
@@ -3286,6 +3683,27 @@ public sealed class AnimationEditSession
             _undo.Pop();
         }
         return removed;
+    }
+
+    /// <summary>Counts how many keys a simplification with this tolerance would remove, without changing the clip.</summary>
+    public int PreviewSimplifyCurves(float tolerance)
+    {
+        var clone = AnimationCloner.Clone(_animation);
+        int before = CountAnimationKeys(clone);
+        AnimationStudio.SimplifyCurves(clone, tolerance);
+        return Math.Max(0, before - CountAnimationKeys(clone));
+    }
+
+    private static int CountAnimationKeys(AnimationData anim)
+    {
+        int count = 0;
+        foreach (var ch in anim.Channels)
+        {
+            if (ch.RotationMode == RotationMode.Euler && ch.EulerKeys.Length > 0) count += ch.EulerKeys.Length;
+            else count += ch.RotationKeys.Length;
+            count += ch.PositionKeys.Length + ch.ScalingKeys.Length;
+        }
+        return count;
     }
 
     public bool BakeLayers(float fps)

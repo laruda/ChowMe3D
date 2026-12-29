@@ -68,6 +68,10 @@ public partial class AnimationEditorWindow : Window
     private bool _updatingLocks;
     private bool _updatingIk;
     private bool _updatingPoseLib;
+    private int _curveDragAxis;
+    private float _pendingSimplifyTolerance = -1f;
+    private AnimationEditSession.IkLimbSetup? _ikRigClipboard;
+    private int _ikBlendRowsShown;
     private readonly ModelScene? _previewScene;
     private readonly ViewportHost? _preview;
     private IReadOnlyList<AnimationPropertyRow> _rows = Array.Empty<AnimationPropertyRow>();
@@ -154,6 +158,8 @@ public partial class AnimationEditorWindow : Window
         _session.IkPlaneAuto = true;
         _session.IkMinFlexionDeg = 5f;
         InitializeComponent();
+        _curveDragAxis = Math.Clamp(_appSettings.AnimationEditorCurveDragAxis, 0, 2);
+        ApplyCurveDragAxis();
         BuildMuscleAssistant();
         var placement = WindowPlacement.Resolve(_appSettings.AnimationEditorWindowLeft, _appSettings.AnimationEditorWindowTop,
             _appSettings.AnimationEditorWindowWidth, _appSettings.AnimationEditorWindowHeight, MinWidth, MinHeight, 1340, 740);
@@ -235,7 +241,7 @@ public partial class AnimationEditorWindow : Window
             UpdatePreviewTime();
             UpdateGhosts();
         };
-        Sheet.SessionChanged += (_, _) => RefreshAll();
+        Sheet.SessionChanged += (_, _) => RefreshAfterSheetEdit();
         Curve.SelectionChanged += (_, _) => OnSelectionChanged();
         Curve.KeyDoubleClicked += OnCurveKeyDoubleClicked;
         Curve.Changed += (_, _) =>
@@ -305,6 +311,16 @@ public partial class AnimationEditorWindow : Window
             setups[node] = setup;
         }
         _session.ReplaceIkLimbs(setups);
+        foreach (var limb in record.Limbs)
+        {
+            if (limb == null || !limb.PoleFollowsBody || string.IsNullOrEmpty(limb.PoleAnchor)) continue;
+            if (!lookup.TryGetValue(limb.Bone ?? "", out int node) || !lookup.TryGetValue(limb.PoleAnchor, out int anchorNode)) continue;
+            if (!IkRigStore.TryToVector(limb.PoleLocal, out var poleLocal)) continue;
+            if (!_session.TryGetIkLimb(node, out var setup)) continue;
+            setup.PoleFollowsBody = true;
+            setup.PoleAnchorNode = anchorNode;
+            setup.PoleLocal = poleLocal;
+        }
         foreach (var limit in record.Limits)
         {
             if (limit == null || !lookup.TryGetValue(limit.Bone ?? "", out int node)) continue;
@@ -327,6 +343,10 @@ public partial class AnimationEditorWindow : Window
                 Target = IkRigStore.ToArray(setup.Target),
                 HasPole = setup.HasPole,
                 Pole = IkRigStore.ToArray(setup.Pole),
+                PoleFollowsBody = setup.PoleFollowsBody,
+                PoleAnchor = setup.PoleFollowsBody && setup.PoleAnchorNode >= 0 && setup.PoleAnchorNode < _previewScene.Nodes.Count
+                    ? _previewScene.Nodes[setup.PoleAnchorNode].Name ?? "" : "",
+                PoleLocal = IkRigStore.ToArray(setup.PoleLocal),
                 Blend = setup.Blend
             };
             foreach (var key in setup.BlendKeys) limb.BlendKeys[key.Key] = key.Value;
@@ -477,6 +497,30 @@ public partial class AnimationEditorWindow : Window
         ToolTipService.SetToolTip(IkLimbKeyButton, Loc.T("yoink.editor.ik.limb.key.tip"));
         IkFeetText.Text = Loc.T("yoink.editor.ik.feet");
         ToolTipService.SetToolTip(IkFeetButton, Loc.T("yoink.editor.ik.feet.tip"));
+        IkPoleBodyText.Text = Loc.T("yoink.editor.ik.poleBody");
+        ToolTipService.SetToolTip(IkPoleBodyToggle, Loc.T("yoink.editor.ik.poleBody.tip"));
+        IkCopyRigText.Text = Loc.T("yoink.editor.ik.copyRig");
+        ToolTipService.SetToolTip(IkCopyRigButton, Loc.T("yoink.editor.ik.copyRig.tip"));
+        IkPasteRigText.Text = Loc.T("yoink.editor.ik.pasteRig");
+        ToolTipService.SetToolTip(IkPasteRigButton, Loc.T("yoink.editor.ik.pasteRig.tip"));
+        IkMirrorRigText.Text = Loc.T("yoink.editor.ik.mirror");
+        ToolTipService.SetToolTip(IkMirrorRigButton, Loc.T("yoink.editor.ik.mirror.tip"));
+        IkBakeText.Text = Loc.T("yoink.editor.ik.bake");
+        ToolTipService.SetToolTip(IkBakeButton, Loc.T("yoink.editor.ik.bake.tip"));
+        IkLimitsLabel.Text = Loc.T("yoink.editor.ik.limits");
+        ToolTipService.SetToolTip(IkLimitsLabel, Loc.T("yoink.editor.ik.limits.tip"));
+        foreach (var limitBox in new[] { IkMinXBox, IkMinYBox, IkMinZBox, IkMaxXBox, IkMaxYBox, IkMaxZBox })
+            ToolTipService.SetToolTip(limitBox, Loc.T("yoink.editor.ik.limits.tip"));
+        IkLimitApplyText.Text = Loc.T("yoink.editor.ik.limits.apply");
+        IkLimitClearText.Text = Loc.T("yoink.editor.ik.limits.clear");
+        CurveDragLabel.Text = Loc.T("yoink.editor.curve.drag");
+        ToolTipService.SetToolTip(CurveDragLabel, Loc.T("yoink.editor.curve.drag.tip"));
+        CurveDragFreeText.Text = Loc.T("yoink.editor.curve.drag.free");
+        ToolTipService.SetToolTip(CurveDragFreeButton, Loc.T("yoink.editor.curve.drag.free.tip"));
+        CurveDragHorizontalText.Text = Loc.T("yoink.editor.curve.drag.horizontal");
+        ToolTipService.SetToolTip(CurveDragHorizontalButton, Loc.T("yoink.editor.curve.drag.horizontal.tip"));
+        CurveDragVerticalText.Text = Loc.T("yoink.editor.curve.drag.vertical");
+        ToolTipService.SetToolTip(CurveDragVerticalButton, Loc.T("yoink.editor.curve.drag.vertical.tip"));
         UpdatePreviewMaxButton();
         IkBlendLabel.Text = Loc.T("yoink.editor.ik.blend");
         ToolTipService.SetToolTip(IkBlendBox, Loc.T("yoink.editor.ik.blend.tip"));
@@ -801,8 +845,81 @@ public partial class AnimationEditorWindow : Window
                 IsSelected = _selectedPropertyRows.Contains(index)
             });
         }
+        // One extra row per rig IK limb with its FK/IK blend keys; the dopesheet draws these rows below the
+        // property rows at the same height.
+        var blendNodes = _session.IkBlendRowNodes();
+        _ikBlendRowsShown = blendNodes.Count;
+        foreach (int endNode in blendNodes)
+        {
+            string bone = _previewScene != null && endNode >= 0 && endNode < _previewScene.Nodes.Count
+                ? _previewScene.Nodes[endNode].Name : $"#{endNode}";
+            items.Add(new AnimationEditorPropertyItem
+            {
+                Index = -1,
+                NodeIndex = endNode,
+                Label = $"{bone} · {Loc.T("yoink.editor.ik.blendRow")}"
+            });
+        }
         _propertyItems = items;
         return items;
+    }
+
+    /// <summary>Refresh used while keys are dragged in the dopesheet: when the row structure did not change only
+    /// the sheet, the curve and the value boxes are repainted, without rebuilding the property list or the pose.</summary>
+    private void RefreshAfterSheetEdit()
+    {
+        var rows = _session.Rows();
+        bool sameRows = rows.Count == _rows.Count;
+        if (sameRows)
+        {
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].NodeIndex == _rows[i].NodeIndex && rows[i].Kind == _rows[i].Kind) continue;
+                sameRows = false;
+                break;
+            }
+        }
+        bool sameBlend = _session.IkBlendRowNodes().Count == _ikBlendRowsShown;
+        if (!sameRows || !sameBlend)
+        {
+            _rows = rows;
+            RefreshAll();
+            Sheet.Refresh();
+            Curve.Refresh();
+            return;
+        }
+        _rows = rows;
+        Sheet.Refresh();
+        Curve.Refresh();
+        UpdateWeightBoxes();
+        UpdateTangentBoxes();
+        UpdateButtons();
+        UpdateGhosts();
+        UpdateMotionPath();
+        MarkPreviewDirty();
+    }
+
+    private void ApplyCurveDragAxis()
+    {
+        _curveDragAxis = Math.Clamp(_curveDragAxis, 0, 2);
+        if (Curve != null) Curve.DragAxis = (CurveDragAxis)_curveDragAxis;
+        if (CurveDragFreeButton == null) return;
+        _updatingCurveCombos = true;
+        try
+        {
+            CurveDragFreeButton.IsChecked = _curveDragAxis == 0;
+            CurveDragHorizontalButton.IsChecked = _curveDragAxis == 1;
+            CurveDragVerticalButton.IsChecked = _curveDragAxis == 2;
+        }
+        finally { _updatingCurveCombos = false; }
+    }
+
+    private void OnCurveDragModeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not string tag || !int.TryParse(tag, out int mode)) return;
+        _curveDragAxis = Math.Clamp(mode, 0, 2);
+        ApplyCurveDragAxis();
+        _appSettings.AnimationEditorCurveDragAxis = _curveDragAxis;
     }
 
     private void RefreshPropertyListCurrent()
@@ -1732,7 +1849,7 @@ public partial class AnimationEditorWindow : Window
         Vector3 pole;
         bool explicitPole = true;
         if (_ikPoleWorldSet) pole = _ikPoleWorld;
-        else if (ikEnd >= 0 && _session.TryGetIkLimb(ikEnd, out var limb) && limb.HasPole) pole = limb.Pole;
+        else if (ikEnd >= 0 && _session.TryGetIkLimbPoleWorld(ikEnd, out var limbPole)) pole = limbPole;
         else if (_session.IkPoleNode >= 0 && _session.TryGetWorkingWorldPosition(_session.IkPoleNode, out var poleNode)) pole = poleNode;
         else if (ikMid >= 0 && _session.TryGetWorkingWorldPosition(ikMid, out var knee)) { pole = knee; explicitPole = false; }
         else return default;
@@ -1751,11 +1868,58 @@ public partial class AnimationEditorWindow : Window
     private void UpdateIkLimbUi()
     {
         if (IkLimbToggle == null) return;
-        bool active = _activeBone >= 0 && TryGetActiveLimb(out _, out _);
-        if (IkLimbToggle.IsChecked == active) return;
+        AnimationEditSession.IkLimbSetup? setup = null;
+        bool active = _activeBone >= 0 && TryGetActiveLimb(out _, out setup);
         _updatingIk = true;
-        try { IkLimbToggle.IsChecked = active; }
+        try
+        {
+            if (IkLimbToggle.IsChecked != active) IkLimbToggle.IsChecked = active;
+            IkPoleBodyToggle.IsEnabled = active;
+            bool follow = active && setup != null && setup.PoleFollowsBody;
+            if (IkPoleBodyToggle.IsChecked != follow) IkPoleBodyToggle.IsChecked = follow;
+        }
         finally { _updatingIk = false; }
+        UpdateIkLimitBoxes();
+    }
+
+    /// <summary>Bone used by the IK limit fields: the knee or elbow of the active limb, or the active bone.</summary>
+    private int IkLimitTargetNode()
+    {
+        ResolveIkTarget(out _, out int mid);
+        if (_activeBone >= 0 && mid >= 0) return mid;
+        return StationActiveNode();
+    }
+
+    private void UpdateIkLimitBoxes()
+    {
+        if (IkMinXBox == null || _updatingIk) return;
+        if (IkMinXBox.IsKeyboardFocusWithin || IkMinYBox.IsKeyboardFocusWithin || IkMinZBox.IsKeyboardFocusWithin ||
+            IkMaxXBox.IsKeyboardFocusWithin || IkMaxYBox.IsKeyboardFocusWithin || IkMaxZBox.IsKeyboardFocusWithin) return;
+        int node = IkLimitTargetNode();
+        Vector3 min = default, max = default;
+        bool has = node >= 0 && _session.TryGetJointLimit(node, out min, out max);
+        _updatingIk = true;
+        try
+        {
+            SetLimitBox(IkMinXBox, has ? min.X : (float?)null);
+            SetLimitBox(IkMinYBox, has ? min.Y : (float?)null);
+            SetLimitBox(IkMinZBox, has ? min.Z : (float?)null);
+            SetLimitBox(IkMaxXBox, has ? max.X : (float?)null);
+            SetLimitBox(IkMaxYBox, has ? max.Y : (float?)null);
+            SetLimitBox(IkMaxZBox, has ? max.Z : (float?)null);
+        }
+        finally { _updatingIk = false; }
+    }
+
+    private static void SetLimitBox(TextBox box, float? value)
+    {
+        string text = value is float v ? v.ToString("0.#", CultureInfo.InvariantCulture) : "";
+        if (box.Text != text) box.Text = text;
+    }
+
+    private void SetIkStatus(string message)
+    {
+        if (IkStatusText != null) IkStatusText.Text = message;
     }
 
     /// <summary>Resets the free pole handle when the IK chain end changes (for example when selecting the other
@@ -2454,6 +2618,159 @@ public partial class AnimationEditorWindow : Window
         UpdatePreviewHandles();
     }
 
+    private void OnIkCopyRigClick(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        ResolveIkTarget(out int endNode, out int mid);
+        if (mid < 0 || endNode < 0 || !_session.TryGetIkLimb(endNode, out var setup))
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.rigCopyNone"));
+            return;
+        }
+        var copy = new AnimationEditSession.IkLimbSetup
+        {
+            Enabled = true,
+            Target = setup.Target,
+            Blend = setup.Blend,
+            HasPole = setup.HasPole,
+            Pole = setup.Pole,
+            PoleFollowsBody = setup.PoleFollowsBody,
+            PoleAnchorNode = setup.PoleAnchorNode,
+            PoleLocal = setup.PoleLocal
+        };
+        foreach (var key in setup.BlendKeys) copy.BlendKeys[key.Key] = key.Value;
+        _ikRigClipboard = copy;
+        SetIkStatus(Loc.T("yoink.editor.ik.status.rigCopied"));
+    }
+
+    private void OnIkPasteRigClick(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        if (_ikRigClipboard == null)
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.rigCopyNone"));
+            return;
+        }
+        ResolveIkTarget(out int endNode, out int mid);
+        if (mid < 0 || endNode < 0)
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.noBone"));
+            return;
+        }
+        var source = _ikRigClipboard;
+        _session.SetIkLimb(endNode, source.Target, source.Blend);
+        if (_session.TryGetIkLimb(endNode, out var target))
+        {
+            target.BlendKeys.Clear();
+            foreach (var key in source.BlendKeys) target.BlendKeys[key.Key] = key.Value;
+            _session.SetIkLimbPole(endNode, source.HasPole ? source.Pole : null);
+            if (source.HasPole && source.PoleFollowsBody) _session.SetIkLimbPoleFollowsBody(endNode, true);
+        }
+        _session.BeginEditGroup();
+        _session.SolveIkLimbs();
+        _session.EndEditGroup();
+        _ikPoleWorldSet = false;
+        SaveIkRigForCurrentClip();
+        SetIkStatus(Loc.T("yoink.editor.ik.status.rigPasted"));
+        RefreshAll();
+        UpdatePreviewHandles();
+    }
+
+    private void OnIkMirrorRigClick(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        ResolveIkTarget(out int endNode, out int mid);
+        if (mid < 0 || endNode < 0 || !_session.MirrorIkLimb(endNode))
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.rigMirrorNone"));
+            return;
+        }
+        _session.BeginEditGroup();
+        _session.SolveIkLimbs();
+        _session.EndEditGroup();
+        _ikPoleWorldSet = false;
+        SaveIkRigForCurrentClip();
+        SetIkStatus(Loc.T("yoink.editor.ik.status.rigMirrored"));
+        RefreshAll();
+        UpdatePreviewHandles();
+    }
+
+    private void OnIkBakeClick(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        if (!_session.HasIkLimbs)
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.bakeNone"));
+            return;
+        }
+        int baked = _session.BakeIkLimbs();
+        if (baked > 0)
+        {
+            _session.SetCurrentFrame(_session.CurrentFrame);
+            SaveIkRigForCurrentClip();
+            SetIkStatus(Loc.F("yoink.editor.ik.status.baked", baked));
+            RefreshAll();
+            Sheet.Refresh();
+            Curve.Refresh();
+            UpdatePreviewHandles();
+        }
+        else
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.bakeNone"));
+        }
+    }
+
+    private void OnIkLimitApplyClick(object sender, RoutedEventArgs e)
+    {
+        int node = IkLimitTargetNode();
+        if (node < 0)
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.noBone"));
+            return;
+        }
+        if (!TryReadVector3(IkMinXBox, IkMinYBox, IkMinZBox, out var min) ||
+            !TryReadVector3(IkMaxXBox, IkMaxYBox, IkMaxZBox, out var max))
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.limitBad"));
+            return;
+        }
+        _session.SetJointLimit(node, min, max);
+        if (_session.HasIkLimbs)
+        {
+            _session.BeginEditGroup();
+            _session.SolveIkLimbs();
+            _session.EndEditGroup();
+        }
+        SaveIkRigForCurrentClip();
+        SetIkStatus(Loc.T("yoink.editor.ik.status.limitApplied"));
+        RefreshAll();
+        UpdatePreviewHandles();
+    }
+
+    private void OnIkLimitClearClick(object sender, RoutedEventArgs e)
+    {
+        int node = IkLimitTargetNode();
+        if (node < 0)
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.noBone"));
+            return;
+        }
+        _session.ClearJointLimit(node);
+        SaveIkRigForCurrentClip();
+        SetIkStatus(Loc.T("yoink.editor.ik.status.limitCleared"));
+        RefreshAll();
+        UpdatePreviewHandles();
+    }
+
+    private void ToggleActiveIkLimbShortcut()
+    {
+        ReadIkControls();
+        ResolveIkTarget(out int endNode, out int mid);
+        if (endNode < 0 || mid < 0) return;
+        IkLimbToggle.IsChecked = !(IkLimbToggle.IsChecked == true);
+        OnIkLimbToggleClick(IkLimbToggle, new RoutedEventArgs());
+    }
+
     private void OnPreviewMaxClick(object sender, RoutedEventArgs e)
     {
         _previewMaximized = !_previewMaximized;
@@ -2518,6 +2835,8 @@ public partial class AnimationEditorWindow : Window
             if (_ikPoleWorldSet) _session.SetIkLimbPole(limbEnd, _ikPoleWorld);
             else if (_session.IkPoleNode >= 0 && _session.TryGetWorkingWorldPosition(_session.IkPoleNode, out var poleNodePos))
                 _session.SetIkLimbPole(limbEnd, poleNodePos);
+            bool poleFollowsBody = IkPoleBodyToggle.IsChecked == true;
+            if (limbSetup.PoleFollowsBody != poleFollowsBody) _session.SetIkLimbPoleFollowsBody(limbEnd, poleFollowsBody);
         }
         if (IkPlaneCombo.SelectedIndex >= 0)
         {
@@ -2787,7 +3106,7 @@ public partial class AnimationEditorWindow : Window
         if (!_previewMaximized && PreviewColumn.ActualWidth > 0) _appSettings.AnimationEditorPreviewWidth = PreviewColumn.ActualWidth;
         if (CurveRow.ActualHeight > 0) _appSettings.AnimationEditorCurveHeight = CurveRow.ActualHeight;
         if (AssistantRow.ActualHeight > 0) _appSettings.AnimationEditorAssistantHeight = AssistantRow.ActualHeight;
-        if (_session.HasIkLimbs) SaveIkRigForCurrentClip();
+        if (_session.HasIkLimbs || _session.JointLimitNodes.Any()) SaveIkRigForCurrentClip();
         _appSettings.Save();
         base.OnClosing(e);
     }
@@ -2813,6 +3132,28 @@ public partial class AnimationEditorWindow : Window
         }
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        if (ctrl && shift)
+        {
+            switch (key)
+            {
+                case Key.F:
+                    OnIkFeetClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                case Key.R:
+                    ToggleActiveIkLimbShortcut();
+                    e.Handled = true;
+                    return;
+                case Key.K:
+                    OnIkLimbKeyClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                case Key.M:
+                    OnPreviewMaxClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+            }
+        }
         switch (key)
         {
             case Key.Escape:
@@ -3669,6 +4010,23 @@ public partial class AnimationEditorWindow : Window
     {
         float tolerance = 0.001f;
         if (float.TryParse(ToleranceBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && float.IsFinite(parsed)) tolerance = parsed;
+        // First click shows how many keys would go; a second click with the same tolerance applies it.
+        if (_pendingSimplifyTolerance < 0f || MathF.Abs(_pendingSimplifyTolerance - tolerance) > 1e-9f)
+        {
+            int preview = _session.PreviewSimplifyCurves(tolerance);
+            if (preview <= 0)
+            {
+                _pendingSimplifyTolerance = -1f;
+                SetStationMessage(Loc.T("yoink.editor.station.simplify.none"));
+                RefreshStationUi();
+                return;
+            }
+            _pendingSimplifyTolerance = tolerance;
+            SetStationMessage(Loc.F("yoink.editor.station.simplify.preview", preview));
+            RefreshStationUi();
+            return;
+        }
+        _pendingSimplifyTolerance = -1f;
         int removed = _session.SimplifyCurves(tolerance);
         SetStationMessage(Loc.F("yoink.editor.station.simplify.done", removed));
         RefreshAll();
