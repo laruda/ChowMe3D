@@ -448,6 +448,310 @@ public static class AnimationStudio
         return (keep.ToArray(), removed);
     }
 
+    /// <summary>Simplifies every channel with the Ramer–Douglas–Peucker algorithm on the curve sampled at every
+    /// frame and every existing key. Strength goes from 0 (light cleanup) to 1 (strong simplification). Channels
+    /// of nodes driven by an active IK limb get up to four times the tolerance, because IK overrides their stored
+    /// rotation. Channels with Step keys or where the result would not use fewer keys stay unchanged.
+    /// Returns the number of removed keys.</summary>
+    public static int SimplifyCurvesSmart(AnimationData anim, float strength, IReadOnlyDictionary<int, float>? ikBlendByNode = null)
+    {
+        if (anim == null) return 0;
+        strength = float.IsFinite(strength) ? Math.Clamp(strength, 0f, 1f) : 0.4f;
+        double fps = anim.Fps > 1e-9 ? anim.Fps : (anim.TicksPerSecond > 1e-9 ? anim.TicksPerSecond : 30.0);
+        double ticksPerFrame = anim.TicksPerSecond > 1e-9 ? anim.TicksPerSecond / fps : 1.0;
+        if (!(ticksPerFrame > 1e-9)) ticksPerFrame = 1.0;
+        float relative = 0.002f + 0.03f * strength + 0.10f * strength * strength;
+        int removed = 0;
+        foreach (var ch in anim.Channels)
+        {
+            float ikBlend = 0f;
+            if (ikBlendByNode != null) ikBlendByNode.TryGetValue(ch.NodeIndex, out ikBlend);
+            float boost = 1f + 3f * Math.Clamp(ikBlend, 0f, 1f);
+            if (ch.PositionKeys.Length > 2)
+            {
+                var simplified = SimplifyVectorSmart(ch.PositionKeys, relative, boost, ticksPerFrame);
+                if (simplified != null) { removed += ch.PositionKeys.Length - simplified.Length; ch.PositionKeys = simplified; }
+            }
+            if (ch.ScalingKeys.Length > 2)
+            {
+                var simplified = SimplifyVectorSmart(ch.ScalingKeys, relative, boost, ticksPerFrame);
+                if (simplified != null) { removed += ch.ScalingKeys.Length - simplified.Length; ch.ScalingKeys = simplified; }
+            }
+            if (ch.EulerKeys.Length > 2)
+            {
+                var simplified = SimplifyVectorSmart(ch.EulerKeys, relative, boost, ticksPerFrame);
+                if (simplified != null) { removed += ch.EulerKeys.Length - simplified.Length; ch.EulerKeys = simplified; }
+            }
+            if (ch.RotationKeys.Length > 2)
+            {
+                var simplified = SimplifyQuatSmart(ch.RotationKeys, relative, boost, ticksPerFrame);
+                if (simplified != null) { removed += ch.RotationKeys.Length - simplified.Length; ch.RotationKeys = simplified; }
+            }
+            if (ch.ProgressionKeys.Length > 2)
+            {
+                var simplified = SimplifyScalarSmart(ch.ProgressionKeys, relative, boost, ticksPerFrame);
+                if (simplified != null) { removed += ch.ProgressionKeys.Length - simplified.Length; ch.ProgressionKeys = simplified; }
+            }
+        }
+        foreach (var mc in anim.MorphChannels)
+        {
+            if (mc.Keys.Length <= 2) continue;
+            var simplified = SimplifyMorphSmart(mc.Keys, relative, 1f, ticksPerFrame);
+            if (simplified != null) { removed += mc.Keys.Length - simplified.Length; mc.Keys = simplified; }
+        }
+        return removed;
+    }
+
+    private static List<double> SmartSampleTimes(IReadOnlyList<double> keyTimes, double ticksPerFrame)
+    {
+        double start = keyTimes[0], end = keyTimes[keyTimes.Count - 1];
+        var set = new SortedSet<double>();
+        foreach (double t in keyTimes) set.Add(t);
+        if (end > start + 1e-9 && ticksPerFrame > 1e-9)
+        {
+            int first = (int)Math.Floor(start / ticksPerFrame) + 1;
+            int last = (int)Math.Ceiling(end / ticksPerFrame) - 1;
+            for (int f = first; f <= last; f++)
+            {
+                double t = f * ticksPerFrame;
+                if (t > start + 1e-9 && t < end - 1e-9) set.Add(t);
+            }
+        }
+        return set.ToList();
+    }
+
+    private static VectorKeyData[]? SimplifyVectorSmart(VectorKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    {
+        if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
+        if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
+        var times = SmartSampleTimes(keys.Select(k => k.Time).ToList(), ticksPerFrame);
+        int count = times.Count;
+        if (count < keys.Length || count <= 2) return null;
+        var samples = new Vector3[count];
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        for (int i = 0; i < count; i++)
+        {
+            samples[i] = AnimationSampler.SampleVector(keys, times[i]);
+            min = Vector3.Min(min, samples[i]);
+            max = Vector3.Max(max, samples[i]);
+        }
+        float tolerance = (max - min).Length() * relative * boost;
+        if (!(tolerance > 1e-7f)) tolerance = 1e-6f;
+        var keep = RdpVector(times, samples, tolerance);
+        if (keep.Count >= keys.Length) return null;
+        var result = new VectorKeyData[keep.Count];
+        for (int j = 0; j < keep.Count; j++)
+        {
+            int index = keep[j];
+            result[j] = new VectorKeyData
+            {
+                Time = times[index],
+                Value = samples[index],
+                Interpolation = KeyInterpolation.Linear
+            };
+        }
+        return result;
+    }
+
+    private static List<int> RdpVector(IReadOnlyList<double> times, Vector3[] samples, float tolerance)
+    {
+        int n = samples.Length;
+        var keep = new bool[n];
+        keep[0] = keep[n - 1] = true;
+        var stack = new Stack<(int A, int B)>();
+        stack.Push((0, n - 1));
+        while (stack.Count > 0)
+        {
+            var (a, b) = stack.Pop();
+            if (b - a < 2) continue;
+            double span = times[b] - times[a];
+            float worst = -1f;
+            int worstIndex = -1;
+            for (int i = a + 1; i < b; i++)
+            {
+                float t = span > 1e-12 ? (float)((times[i] - times[a]) / span) : 0f;
+                Vector3 expected = Vector3.Lerp(samples[a], samples[b], t);
+                float d = Vector3.Distance(samples[i], expected);
+                if (d > worst) { worst = d; worstIndex = i; }
+            }
+            if (worst > tolerance && worstIndex >= 0)
+            {
+                keep[worstIndex] = true;
+                stack.Push((a, worstIndex));
+                stack.Push((worstIndex, b));
+            }
+        }
+        var result = new List<int>();
+        for (int i = 0; i < n; i++) if (keep[i]) result.Add(i);
+        return result;
+    }
+
+    private static QuaternionKeyData[]? SimplifyQuatSmart(QuaternionKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    {
+        if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
+        if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
+        var times = SmartSampleTimes(keys.Select(k => k.Time).ToList(), ticksPerFrame);
+        int count = times.Count;
+        if (count < keys.Length || count <= 2) return null;
+        var samples = new Quaternion[count];
+        float maxAngle = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            samples[i] = Quaternion.Normalize(AnimationSampler.SampleRotation(keys, times[i]));
+            if (i > 0) maxAngle = MathF.Max(maxAngle, QuatAngleDeg(samples[0], samples[i]));
+        }
+        float tolerance = maxAngle * relative * boost;
+        if (!(tolerance > 1e-3f)) tolerance = 1e-3f;
+        int n = samples.Length;
+        var keep = new bool[n];
+        keep[0] = keep[n - 1] = true;
+        var stack = new Stack<(int A, int B)>();
+        stack.Push((0, n - 1));
+        while (stack.Count > 0)
+        {
+            var (a, b) = stack.Pop();
+            if (b - a < 2) continue;
+            double span = times[b] - times[a];
+            float worst = -1f;
+            int worstIndex = -1;
+            for (int i = a + 1; i < b; i++)
+            {
+                float t = span > 1e-12 ? (float)((times[i] - times[a]) / span) : 0f;
+                Quaternion expected = Quaternion.Normalize(Quaternion.Slerp(samples[a], samples[b], t));
+                float d = QuatAngleDeg(samples[i], expected);
+                if (d > worst) { worst = d; worstIndex = i; }
+            }
+            if (worst > tolerance && worstIndex >= 0)
+            {
+                keep[worstIndex] = true;
+                stack.Push((a, worstIndex));
+                stack.Push((worstIndex, b));
+            }
+        }
+        int kept = 0;
+        for (int i = 0; i < n; i++) if (keep[i]) kept++;
+        if (kept >= keys.Length) return null;
+        var result = new QuaternionKeyData[kept];
+        int w = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (!keep[i]) continue;
+            result[w++] = new QuaternionKeyData
+            {
+                Time = times[i],
+                Value = samples[i],
+                Interpolation = KeyInterpolation.Linear
+            };
+        }
+        return result;
+    }
+
+    private static float QuatAngleDeg(Quaternion a, Quaternion b)
+    {
+        double dot = Math.Min(1.0, Math.Abs(Quaternion.Dot(Quaternion.Normalize(a), Quaternion.Normalize(b))));
+        return (float)(2.0 * Math.Acos(dot) * 180.0 / Math.PI);
+    }
+
+    private static ScalarKeyData[]? SimplifyScalarSmart(ScalarKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    {
+        if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
+        if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
+        var times = SmartSampleTimes(keys.Select(k => k.Time).ToList(), ticksPerFrame);
+        int count = times.Count;
+        if (count < keys.Length || count <= 2) return null;
+        var samples = new float[count];
+        float min = float.MaxValue, max = float.MinValue;
+        for (int i = 0; i < count; i++)
+        {
+            samples[i] = AnimationSampler.SampleProgression(keys, times[i]);
+            if (samples[i] < min) min = samples[i];
+            if (samples[i] > max) max = samples[i];
+        }
+        float tolerance = (max - min) * relative * boost;
+        if (!(tolerance > 1e-7f)) tolerance = 1e-6f;
+        var keep = RdpScalar(times, samples, tolerance);
+        if (keep.Count >= keys.Length) return null;
+        var result = new ScalarKeyData[keep.Count];
+        for (int j = 0; j < keep.Count; j++)
+        {
+            int index = keep[j];
+            result[j] = new ScalarKeyData
+            {
+                Time = times[index],
+                Value = samples[index],
+                Interpolation = KeyInterpolation.Linear
+            };
+        }
+        return result;
+    }
+
+    private static MorphKeyData[]? SimplifyMorphSmart(MorphKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    {
+        if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
+        if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
+        var times = SmartSampleTimes(keys.Select(k => k.Time).ToList(), ticksPerFrame);
+        int count = times.Count;
+        if (count < keys.Length || count <= 2) return null;
+        var samples = new float[count];
+        float min = float.MaxValue, max = float.MinValue;
+        for (int i = 0; i < count; i++)
+        {
+            samples[i] = AnimationSampler.SampleMorph(keys, times[i]);
+            if (samples[i] < min) min = samples[i];
+            if (samples[i] > max) max = samples[i];
+        }
+        float tolerance = (max - min) * relative * boost;
+        if (!(tolerance > 1e-7f)) tolerance = 1e-6f;
+        var keep = RdpScalar(times, samples, tolerance);
+        if (keep.Count >= keys.Length) return null;
+        var result = new MorphKeyData[keep.Count];
+        for (int j = 0; j < keep.Count; j++)
+        {
+            int index = keep[j];
+            result[j] = new MorphKeyData
+            {
+                Time = times[index],
+                Value = samples[index],
+                Interpolation = KeyInterpolation.Linear
+            };
+        }
+        return result;
+    }
+
+    private static List<int> RdpScalar(IReadOnlyList<double> times, float[] samples, float tolerance)
+    {
+        int n = samples.Length;
+        var keep = new bool[n];
+        keep[0] = keep[n - 1] = true;
+        var stack = new Stack<(int A, int B)>();
+        stack.Push((0, n - 1));
+        while (stack.Count > 0)
+        {
+            var (a, b) = stack.Pop();
+            if (b - a < 2) continue;
+            double span = times[b] - times[a];
+            float worst = -1f;
+            int worstIndex = -1;
+            for (int i = a + 1; i < b; i++)
+            {
+                float t = span > 1e-12 ? (float)((times[i] - times[a]) / span) : 0f;
+                float expected = samples[a] + (samples[b] - samples[a]) * t;
+                float d = MathF.Abs(samples[i] - expected);
+                if (d > worst) { worst = d; worstIndex = i; }
+            }
+            if (worst > tolerance && worstIndex >= 0)
+            {
+                keep[worstIndex] = true;
+                stack.Push((a, worstIndex));
+                stack.Push((worstIndex, b));
+            }
+        }
+        var result = new List<int>();
+        for (int i = 0; i < n; i++) if (keep[i]) result.Add(i);
+        return result;
+    }
+
     public static int TotalKeys(AnimationData anim)
     {
         int total = 0;

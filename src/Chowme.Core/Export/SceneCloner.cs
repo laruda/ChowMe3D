@@ -51,6 +51,8 @@ public static class SceneCloner
         foreach (var anim in source.Animations) clone.Animations.Add(CloneAnimation(anim));
         foreach (var tex in source.Textures) clone.Textures.Add(tex);
         foreach (var w in source.Warnings) clone.Warnings.Add(w);
+        foreach (int hiddenNode in source.HiddenNodes) clone.HiddenNodes.Add(hiddenNode);
+        foreach (int hiddenMesh in source.HiddenMeshes) clone.HiddenMeshes.Add(hiddenMesh);
         if (source.Vrm != null)
         {
             var v = source.Vrm;

@@ -26,8 +26,36 @@ public sealed class AppSettings
     public double AnimationEditorPreviewWidth { get; set; } = 340;
     public double AnimationEditorCurveHeight { get; set; } = 230;
     public double AnimationEditorAssistantHeight { get; set; } = 300;
+    /// <summary>JSON of the dock layout (panels of the Animation Editor) saved on close.</summary>
+    public string AnimationEditorDockLayout { get; set; } = "";
     /// <summary>Curve key drag direction chosen in the Animation Editor: 0 free, 1 horizontal (time), 2 vertical (value).</summary>
     public int AnimationEditorCurveDragAxis { get; set; }
+    /// <summary>Fixed box select mode of the Animation Editor (drag a rectangle over any key or master key).</summary>
+    public bool AnimationEditorBoxSelectMode { get; set; }
+    /// <summary>Snap dragged keys to keys, markers and events while the mouse is close.</summary>
+    public bool AnimationEditorKeySnap { get; set; } = true;
+    /// <summary>Snap distance in screen pixels.</summary>
+    public double AnimationEditorKeySnapPixels { get; set; } = 6;
+    /// <summary>Hide the rows of FBX transform helper bones ($AssimpFbx$) in the property list.</summary>
+    public bool AnimationEditorHideAuxBones { get; set; } = true;
+    /// <summary>JSON map of Animation Editor command to shortcut text (empty = defaults).</summary>
+    public string AnimationEditorShortcutsJson { get; set; } = "";
+    /// <summary>JSON list of Animation Editor commands pinned to the favorites bar.</summary>
+    public string AnimationEditorFavoritesJson { get; set; } = "";
+    /// <summary>Frame offset used when mirroring keys to the other side (asymmetric editing).</summary>
+    public int AnimationEditorMirrorOffsetFrames { get; set; }
+    /// <summary>Named bone sets (JSON dictionary: set name → bone names) for the Animation Editor.</summary>
+    public string AnimationEditorBoneSetsJson { get; set; } = "";
+    /// <summary>JSON list of hand items (file, parent bone and local transform) reloaded when another target opens in Yoink.</summary>
+    public string YoinkHandItemsJson { get; set; } = "";
+    /// <summary>Named hand item profiles (JSON dictionary: profile name → list of hand items).</summary>
+    public string YoinkHandItemProfilesJson { get; set; } = "";
+    /// <summary>Hand item profile currently selected in Yoink.</summary>
+    public string YoinkActiveHandItemProfile { get; set; } = "";
+    /// <summary>When true the hand items are also written as separate model files during export.</summary>
+    public bool YoinkHandItemsSeparateFiles { get; set; }
+    /// <summary>Recently loaded item or weapon files.</summary>
+    public List<string> YoinkRecentItemFiles { get; set; } = new();
     public string LightPreset { get; set; } = "studio";
     public string EnginePreset { get; set; } = "none";
     public string EnvironmentPath { get; set; } = "";
@@ -124,6 +152,12 @@ public sealed class AppSettings
     /// <summary>JSON file with the saved Yoink editor poses (pose library).</summary>
     public static string YoinkPoseLibraryPath => Path.Combine(DataDirectory, "yoink-poses.json");
     public static string YoinkIkRigPath => Path.Combine(DataDirectory, "yoink-ik-rig.json");
+    /// <summary>Named Animation Editor layout profiles.</summary>
+    public static string YoinkEditorLayoutProfilesPath => Path.Combine(DataDirectory, "yoink-editor-layouts.json");
+    /// <summary>JSON file with the copied editor keys, shared between clips and sessions.</summary>
+    public static string YoinkKeyClipboardPath => Path.Combine(DataDirectory, "yoink-key-clipboard.json");
+    /// <summary>Autosave file of the Animation Editor clip for recovery after an unexpected close.</summary>
+    public static string YoinkAutosavePath => Path.Combine(DataDirectory, "yoink-autosave.json");
 
     /// <summary>JSON file with the custom game export profiles.</summary>
     public static string ExportProfilesPath => Path.Combine(DataDirectory, "export-profiles.json");
@@ -187,7 +221,9 @@ public sealed class AppSettings
                     loaded.AnimationEditorPreviewWidth = double.IsFinite(loaded.AnimationEditorPreviewWidth) && loaded.AnimationEditorPreviewWidth > 0 ? Math.Clamp(loaded.AnimationEditorPreviewWidth, 100, 20000) : 340;
                     loaded.AnimationEditorCurveHeight = double.IsFinite(loaded.AnimationEditorCurveHeight) && loaded.AnimationEditorCurveHeight > 0 ? Math.Clamp(loaded.AnimationEditorCurveHeight, 100, 20000) : 230;
                     loaded.AnimationEditorAssistantHeight = double.IsFinite(loaded.AnimationEditorAssistantHeight) && loaded.AnimationEditorAssistantHeight > 0 ? Math.Clamp(loaded.AnimationEditorAssistantHeight, 100, 20000) : 300;
+                    loaded.AnimationEditorDockLayout ??= "";
                     loaded.AnimationEditorCurveDragAxis = Math.Clamp(loaded.AnimationEditorCurveDragAxis, 0, 2);
+                    loaded.AnimationEditorKeySnapPixels = double.IsFinite(loaded.AnimationEditorKeySnapPixels) ? Math.Clamp(loaded.AnimationEditorKeySnapPixels, 0, 40) : 6;
                     loaded.AnimationFpsCap = Math.Clamp(loaded.AnimationFpsCap <= 0 ? 60 : loaded.AnimationFpsCap, 1, 240);
                     loaded.TangentSnapStep = double.IsFinite(loaded.TangentSnapStep) && loaded.TangentSnapStep > 0 ? Math.Clamp(loaded.TangentSnapStep, 0.001, 100000.0) : 1.0;
                     loaded.OnionSkinPastColor ??= "#FF525C";

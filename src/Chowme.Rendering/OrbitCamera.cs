@@ -48,6 +48,17 @@ public sealed class OrbitCamera
     public float NearPlane => MathF.Max(0.001f, MathF.Min(Distance * 0.02f, MathF.Max(0.0001f * SceneRadius, Distance - SceneRadius * 4f)));
     public float FarPlane => Distance + SceneRadius * 30f + NearPlane * 2000f + 10f;
 
+    /// <summary>Centers the camera on a world point and moves it close enough to frame that radius.</summary>
+    public void FocusOn(Vector3 center, float radius)
+    {
+        FlyMode = false;
+        radius = MathF.Max(radius, 1e-4f);
+        Target = center;
+        SceneRadius = MathF.Max(SceneRadius, radius);
+        float halfFov = FieldOfViewDeg * MathF.PI / 360f;
+        Distance = Math.Clamp(radius / MathF.Sin(halfFov) * 1.10f, 0.01f, SceneRadius * 300f + 2f);
+    }
+
     public void Fit(Bounds3 bounds, bool resetAngles)
     {
         FlyMode = false;

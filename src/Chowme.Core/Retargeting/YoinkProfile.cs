@@ -12,6 +12,31 @@ public sealed class YoinkBoneMapping
     public bool Optional { get; set; }
 }
 
+/// <summary>One animation created in Yoink and saved inside a full profile.</summary>
+public sealed class YoinkProfileAnimation
+{
+    public string Name { get; set; } = "";
+    public bool Loop { get; set; } = true;
+    public AnimationAutosave.ClipDto? Clip { get; set; }
+    public string RawJson { get; set; } = "";
+
+    public static YoinkProfileAnimation FromAnimation(AnimationData anim) => new()
+    {
+        Name = anim.Name,
+        Loop = anim.Loop,
+        RawJson = AnimationAutosave.Serialize(anim)
+    };
+
+    public AnimationData? ToAnimation()
+    {
+        var anim = AnimationAutosave.Deserialize(RawJson);
+        if (anim == null) return null;
+        if (!string.IsNullOrWhiteSpace(Name)) anim.Name = Name;
+        anim.Loop = Loop;
+        return anim;
+    }
+}
+
 /// <summary>Bones the profile could not map and extra humanoid bones found in the models.</summary>
 public sealed class YoinkProfileApplyResult
 {
@@ -44,6 +69,10 @@ public sealed class YoinkProfile
     public string TargetModel { get; set; } = "";
     public string SourceModel { get; set; } = "";
     public Dictionary<string, YoinkBoneMapping> Bones { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Hand items (file or template, parent bone and local transform) saved with the profile.</summary>
+    public List<HandItemConfig> HandItems { get; set; } = new();
+    /// <summary>Added animations created in Yoink (pose, empty, blend, join) saved with the profile.</summary>
+    public List<YoinkProfileAnimation> AddedAnimations { get; set; } = new();
 
     /// <summary>True when the file was written by a newer app version than this one.</summary>
     [JsonIgnore]

@@ -258,6 +258,9 @@ public sealed class Renderer : IDisposable
     private readonly Pipeline _gridPipeline;
     private readonly Pipeline _overlayLinePipeline;
     private readonly Pipeline _overlayTriPipeline;
+    private readonly Pipeline _overlayLineDepthPipeline;
+    private readonly Pipeline _overlayTriDepthPipeline;
+    private bool _poseXRay = true;
     private readonly Pipeline _gizmoLinePipeline;
     private readonly Pipeline _gizmoTriPipeline;
     private readonly Pipeline _postPipeline;
@@ -309,6 +312,10 @@ public sealed class Renderer : IDisposable
     private int _boneGizmoNode = -1;
     private int _boneGizmoMode;
     private int _boneGizmoHoverAxis = -1;
+    private bool _boneGizmoWorldSpace;
+    private bool _ikGizmoVisible;
+    private Vector3 _ikGizmoOrigin;
+    private Vector3[] _ikGizmoAxes = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
     private bool _ikTargetVisible;
     private Vector3 _ikTargetPosition;
     private bool _ikTargetHover;
@@ -318,8 +325,27 @@ public sealed class Renderer : IDisposable
     private readonly List<(Vector3[] Positions, Vector4 Color)> _ghostSkeletons = new();
     private readonly List<Vector3> _motionPathPoints = new();
     private readonly List<Vector3> _motionPathKeys = new();
+    // Professional IK overlay: active chain, limit arcs, trail, onion keys, mirrored ghost and markers.
+    private readonly List<Vector3> _ikChainPoints = new();
+    private bool _ikChainTargetVisible;
+    private Vector3 _ikChainTarget;
+    private bool _ikChainPoleVisible;
+    private Vector3 _ikChainPole;
+    private float _ikChainReach;
+    private readonly List<(Vector3 Origin, Vector3 Ref, Vector3 Axis, float Radius, float MinDeg, float MaxDeg, Vector4 Color)> _ikLimitArcs = new();
+    private readonly List<Vector3> _ikTrailPoints = new();
+    private readonly List<Vector3> _ikOnionPoints = new();
+    private readonly List<Vector3> _ikMirrorPoints = new();
+    private bool _ikMirrorTargetVisible;
+    private Vector3 _ikMirrorTarget;
+    private readonly List<Vector3> _ikMarkers = new();
+    private bool _ikGroundMarkerVisible;
+    private float _ikGroundMarkerY;
+    private Vector3 _ikGroundMarkerCenter;
+    private int _ikGroundMarkerState;
     private int _highlightCapacity;
     private int _highlightNode = -1;
+    private readonly List<int> _outlineMeshes = new();
     private int _gizmoHoverAxis = -1;
     private int _gizmoHoverSign;
     private static readonly Vector3 FillLightDir = Vector3.Normalize(new Vector3(-0.62f, 0.28f, 0.72f));
@@ -607,7 +633,8 @@ public sealed class Renderer : IDisposable
 
             BuildPipelines(
                 out _wirePipeline, out _wireLinePipeline, out _emissivePipeline, out _faceOrientationPipeline, out _outlinePipeline, out _shadowPipeline, out _backgroundPipeline, out _gridPipeline,
-                out _overlayLinePipeline, out _overlayTriPipeline, out _gizmoLinePipeline, out _gizmoTriPipeline, out _postPipeline, out _onionPipeline, out _onionXrayPipeline);
+                out _overlayLinePipeline, out _overlayTriPipeline, out _gizmoLinePipeline, out _gizmoTriPipeline, out _postPipeline, out _onionPipeline, out _onionXrayPipeline,
+                out _overlayLineDepthPipeline, out _overlayTriDepthPipeline);
 
             _dirty = true;
         }
@@ -806,7 +833,8 @@ public sealed class Renderer : IDisposable
 
     private void BuildPipelines(
         out Pipeline wire, out Pipeline wireLine, out Pipeline emissive, out Pipeline faceOrientation, out Pipeline outline, out Pipeline shadow, out Pipeline background, out Pipeline grid,
-        out Pipeline overlayLine, out Pipeline overlayTri, out Pipeline gizmoLine, out Pipeline gizmoTri, out Pipeline post, out Pipeline onion, out Pipeline onionXray)
+        out Pipeline overlayLine, out Pipeline overlayTri, out Pipeline gizmoLine, out Pipeline gizmoTri, out Pipeline post, out Pipeline onion, out Pipeline onionXray,
+        out Pipeline overlayLineDepth, out Pipeline overlayTriDepth)
     {
         // Vertex layouts
         var meshLayout = _meshLayout = new VertexLayoutDescription(
@@ -1022,6 +1050,29 @@ public sealed class Renderer : IDisposable
         {
             BlendState = BlendStateDescription.SingleAlphaBlend,
             DepthStencilState = DepthStencilStateDescription.Disabled,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ShaderSet = overlayFlipShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        // Depth-tested pose overlays: bones and handles are hidden behind the mesh when X-ray view is off.
+        overlayLineDepth = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqualRead,
+            RasterizerState = noCull,
+            PrimitiveTopology = PrimitiveTopology.LineList,
+            ShaderSet = overlayFlipShaderSet,
+            ResourceLayouts = new[] { _sceneLayout },
+            Outputs = _mainOutputs
+        });
+
+        overlayTriDepth = _factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleAlphaBlend,
+            DepthStencilState = DepthStencilStateDescription.DepthOnlyLessEqualRead,
             RasterizerState = noCull,
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ShaderSet = overlayFlipShaderSet,
@@ -3011,7 +3062,7 @@ public sealed class Renderer : IDisposable
             if (BuildHighlightOverlay())
                 DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _highlightBuffer!);
             if (BuildPoseOverlay())
-                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _poseBuffer!);
+                DrawOverlayGeometry(_overlayLineCount, _overlayTriCount, _poseBuffer!, xray: _poseXRay);
         }
 
         _cl.End();
@@ -3068,18 +3119,18 @@ public sealed class Renderer : IDisposable
         _sceneTargetH = height;
     }
 
-    private void DrawOverlayGeometry(uint lineCount, uint triCount, DeviceBuffer buffer, bool gizmo = false)
+    private void DrawOverlayGeometry(uint lineCount, uint triCount, DeviceBuffer buffer, bool gizmo = false, bool xray = true)
     {
         if (lineCount > 0)
         {
-            _cl.SetPipeline(gizmo ? _gizmoLinePipeline : _overlayLinePipeline);
+            _cl.SetPipeline(gizmo ? _gizmoLinePipeline : xray ? _overlayLinePipeline : _overlayLineDepthPipeline);
             _cl.SetGraphicsResourceSet(0, _sceneSet);
             _cl.SetVertexBuffer(0, buffer);
             _cl.Draw(lineCount);
         }
         if (triCount > 0)
         {
-            _cl.SetPipeline(gizmo ? _gizmoTriPipeline : _overlayTriPipeline);
+            _cl.SetPipeline(gizmo ? _gizmoTriPipeline : xray ? _overlayTriPipeline : _overlayTriDepthPipeline);
             _cl.SetGraphicsResourceSet(0, _sceneSet);
             _cl.SetVertexBuffer(0, buffer);
             _cl.Draw(triCount, 1, lineCount, 0);
@@ -3414,23 +3465,76 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>Draws a cyan wireframe box around the given meshes as a selection outline. Pass null to clear it.</summary>
+    public void SetOutlineMeshes(IReadOnlyList<int>? meshIndices)
+    {
+        _outlineMeshes.Clear();
+        if (meshIndices != null) _outlineMeshes.AddRange(meshIndices);
+        _dirty = true;
+    }
+
+    /// <summary>Screen pixel to world ray (used by the item adjust tools to move along one axis).</summary>
+    public bool TryGetScreenRay(float pixelX, float pixelY, out Vector3 origin, out Vector3 direction)
+    {
+        if (!_camera.GetRay(pixelX, pixelY, _width, _height, out origin, out direction))
+        {
+            origin = default;
+            direction = default;
+            return false;
+        }
+        float len = direction.Length();
+        if (len > 1e-9f) direction /= len;
+        return true;
+    }
+
     private bool BuildHighlightOverlay()
     {
         _overlayLineCount = 0;
         _overlayTriCount = 0;
-        if (_highlightNode < 0 || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
-        if (!_animator.TryGetNodeWorldPosition(_highlightNode, out var pos)) return false;
-        float radius = MathF.Max(_scene.Bounds.Radius * 0.028f, 1e-4f);
-        var color = new Vector4(1f, 0.78f, 0.20f, 1f);
-        float cross = radius * 1.9f;
+        if (_scene == null || _animator == null) return false;
         _overlayScratch.Clear();
-        AddOverlayLine(pos - Vector3.UnitX * cross, pos + Vector3.UnitX * cross, color);
-        AddOverlayLine(pos - Vector3.UnitY * cross, pos + Vector3.UnitY * cross, color);
-        AddOverlayLine(pos - Vector3.UnitZ * cross, pos + Vector3.UnitZ * cross, color);
+        bool hasNode = false;
+        Vector3 center = default;
+        float radius = 0f;
+        var nodeColor = new Vector4(1f, 0.78f, 0.20f, 1f);
+        if (_highlightNode >= 0 && !_scene.Bounds.IsEmpty && _animator.TryGetNodeWorldPosition(_highlightNode, out center))
+        {
+            hasNode = true;
+            radius = MathF.Max(_scene.Bounds.Radius * 0.028f, 1e-4f);
+            float cross = radius * 1.9f;
+            AddOverlayLine(center - Vector3.UnitX * cross, center + Vector3.UnitX * cross, nodeColor);
+            AddOverlayLine(center - Vector3.UnitY * cross, center + Vector3.UnitY * cross, nodeColor);
+            AddOverlayLine(center - Vector3.UnitZ * cross, center + Vector3.UnitZ * cross, nodeColor);
+        }
+        if (_outlineMeshes.Count > 0)
+        {
+            var outlineColor = new Vector4(0.30f, 0.85f, 1f, 1f);
+            foreach (int meshIndex in _outlineMeshes)
+            {
+                if (meshIndex < 0 || meshIndex >= _scene.Meshes.Count) continue;
+                var mesh = _scene.Meshes[meshIndex];
+                var verts = mesh.WorldVertices.Length == mesh.Vertices.Length ? mesh.WorldVertices : mesh.Vertices;
+                if (verts.Length == 0) continue;
+                Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+                foreach (var v in verts) { min = Vector3.Min(min, v.Position); max = Vector3.Max(max, v.Position); }
+                if (float.IsInfinity(min.X)) continue;
+                Vector3 p000 = new(min.X, min.Y, min.Z), p001 = new(min.X, min.Y, max.Z);
+                Vector3 p010 = new(min.X, max.Y, min.Z), p011 = new(min.X, max.Y, max.Z);
+                Vector3 p100 = new(max.X, min.Y, min.Z), p101 = new(max.X, min.Y, max.Z);
+                Vector3 p110 = new(max.X, max.Y, min.Z), p111 = new(max.X, max.Y, max.Z);
+                AddOverlayLine(p000, p001, outlineColor); AddOverlayLine(p001, p101, outlineColor);
+                AddOverlayLine(p101, p100, outlineColor); AddOverlayLine(p100, p000, outlineColor);
+                AddOverlayLine(p010, p011, outlineColor); AddOverlayLine(p011, p111, outlineColor);
+                AddOverlayLine(p111, p110, outlineColor); AddOverlayLine(p110, p010, outlineColor);
+                AddOverlayLine(p000, p010, outlineColor); AddOverlayLine(p001, p011, outlineColor);
+                AddOverlayLine(p100, p110, outlineColor); AddOverlayLine(p101, p111, outlineColor);
+            }
+        }
         _overlayLineCount = (uint)_overlayScratch.Count;
-        AddOverlaySphere(pos, radius, color);
+        if (hasNode) AddOverlaySphere(center, radius, nodeColor);
         _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
         int total = _overlayScratch.Count;
+        if (total == 0) return false;
         if (_highlightBuffer == null || _highlightCapacity < total)
         {
             _highlightBuffer?.Dispose();
@@ -3486,6 +3590,45 @@ public sealed class Renderer : IDisposable
         _boneGizmoNode = nodeIndex;
         _boneGizmoMode = mode;
         _boneGizmoHoverAxis = -1;
+        _dirty = true;
+    }
+
+    /// <summary>X-ray view of the pose overlay: true draws bones and handles on top of the mesh, false hides
+    /// the parts behind the mesh.</summary>
+    public void SetPoseXRay(bool enabled)
+    {
+        if (_poseXRay == enabled) return;
+        _poseXRay = enabled;
+        _dirty = true;
+    }
+
+    /// <summary>Uses global axes (true) or the selected bone axes (false) for the transform handle.</summary>
+    public void SetBoneGizmoSpace(bool worldSpace)
+    {
+        if (_boneGizmoWorldSpace == worldSpace) return;
+        _boneGizmoWorldSpace = worldSpace;
+        _boneGizmoHoverAxis = -1;
+        _dirty = true;
+    }
+
+    /// <summary>Shows the move handle on the IK target handle. While visible it replaces the bone handle axes.</summary>
+    public void SetIkTargetGizmo(bool visible, Vector3 origin, Vector3[]? axes)
+    {
+        if (!visible)
+        {
+            if (!_ikGizmoVisible) return;
+            _ikGizmoVisible = false;
+            _boneGizmoHoverAxis = -1;
+            _dirty = true;
+            return;
+        }
+        if (axes == null || axes.Length < 3) return;
+        if (!float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z)) return;
+        if (_ikGizmoVisible && Vector3.DistanceSquared(_ikGizmoOrigin, origin) < 1e-12f
+            && _ikGizmoAxes[0] == axes[0] && _ikGizmoAxes[1] == axes[1] && _ikGizmoAxes[2] == axes[2]) return;
+        _ikGizmoVisible = true;
+        _ikGizmoOrigin = origin;
+        _ikGizmoAxes = new[] { axes[0], axes[1], axes[2] };
         _dirty = true;
     }
 
@@ -3565,6 +3708,66 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>Highlights the active IK chain, its reach ring, the pole link and the 3D limit arcs.</summary>
+    public void SetIkChainOverlay(IReadOnlyList<Vector3>? chain, bool targetVisible, Vector3 target, bool poleVisible, Vector3 pole,
+        float reach, IReadOnlyList<(Vector3 Origin, Vector3 Ref, Vector3 Axis, float Radius, float MinDeg, float MaxDeg, Vector4 Color)>? arcs)
+    {
+        _ikChainPoints.Clear();
+        if (chain != null) foreach (var p in chain) if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikChainPoints.Add(p);
+        _ikChainTargetVisible = targetVisible && float.IsFinite(target.X) && float.IsFinite(target.Y) && float.IsFinite(target.Z);
+        _ikChainTarget = target;
+        _ikChainPoleVisible = poleVisible && float.IsFinite(pole.X) && float.IsFinite(pole.Y) && float.IsFinite(pole.Z);
+        _ikChainPole = pole;
+        _ikChainReach = float.IsFinite(reach) && reach > 0f ? reach : 0f;
+        _ikLimitArcs.Clear();
+        if (arcs != null) _ikLimitArcs.AddRange(arcs);
+        _dirty = true;
+    }
+
+    /// <summary>Recent trajectory trail of the IK hand or foot.</summary>
+    public void SetIkTrail(IReadOnlyList<Vector3>? points)
+    {
+        _ikTrailPoints.Clear();
+        if (points != null) foreach (var p in points) if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikTrailPoints.Add(p);
+        _dirty = true;
+    }
+
+    /// <summary>IK target positions at nearby key frames (onion skin of IK keys).</summary>
+    public void SetIkOnion(IReadOnlyList<Vector3>? points)
+    {
+        _ikOnionPoints.Clear();
+        if (points != null) foreach (var p in points) if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikOnionPoints.Add(p);
+        _dirty = true;
+    }
+
+    /// <summary>Mirrored ghost of the active limb and its target (live IK mirror comparison).</summary>
+    public void SetIkMirror(IReadOnlyList<Vector3>? chain, bool targetVisible, Vector3 target)
+    {
+        _ikMirrorPoints.Clear();
+        if (chain != null) foreach (var p in chain) if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikMirrorPoints.Add(p);
+        _ikMirrorTargetVisible = targetVisible && float.IsFinite(target.X) && float.IsFinite(target.Y) && float.IsFinite(target.Z);
+        _ikMirrorTarget = target;
+        _dirty = true;
+    }
+
+    /// <summary>Warning markers in world space (mesh penetration, ground contact).</summary>
+    public void SetIkMarkers(IReadOnlyList<Vector3>? points)
+    {
+        _ikMarkers.Clear();
+        if (points != null) foreach (var p in points) if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikMarkers.Add(p);
+        _dirty = true;
+    }
+
+    /// <summary>Ground mark under the active foot: state 0 contact, 1 float, 2 penetration.</summary>
+    public void SetIkGroundMarker(bool visible, float groundY, Vector3 center, int state)
+    {
+        _ikGroundMarkerVisible = visible && float.IsFinite(groundY) && float.IsFinite(center.X) && float.IsFinite(center.Z);
+        _ikGroundMarkerY = groundY;
+        _ikGroundMarkerCenter = center;
+        _ikGroundMarkerState = Math.Clamp(state, 0, 2);
+        _dirty = true;
+    }
+
     /// <summary>Returns true when the IK pole handle is visible under a viewport pixel.</summary>
     public bool TryPickIkPole(float pixelX, float pixelY, float radiusPx = 14f)
     {
@@ -3605,11 +3808,25 @@ public sealed class Renderer : IDisposable
         origin = default;
         axisWorld = default;
         length = 0f;
-        if (axisIndex < 0 || axisIndex > 2 || _animator == null) return false;
+        if (axisIndex < 0 || axisIndex > 2) return false;
+        if (_ikGizmoVisible)
+        {
+            origin = _ikGizmoOrigin;
+            axisWorld = _ikGizmoAxes[axisIndex];
+            length = BoneGizmoLength();
+            return true;
+        }
+        if (_animator == null) return false;
         if (!_animator.TryGetNodeWorldPosition(nodeIndex, out origin)) return false;
+        Vector3 unit = axisIndex == 0 ? Vector3.UnitX : axisIndex == 1 ? Vector3.UnitY : Vector3.UnitZ;
+        if (_boneGizmoWorldSpace)
+        {
+            axisWorld = unit;
+            length = BoneGizmoLength();
+            return true;
+        }
         if (!_animator.TryGetNodeWorldRotation(nodeIndex, out var rotation)) return false;
         var rotationMatrix = Matrix4x4.CreateFromQuaternion(rotation);
-        Vector3 unit = axisIndex == 0 ? Vector3.UnitX : axisIndex == 1 ? Vector3.UnitY : Vector3.UnitZ;
         Vector3 dir = Vector3.TransformNormal(unit, rotationMatrix);
         if (dir.LengthSquared() < 1e-12f) return false;
         axisWorld = Vector3.Normalize(dir);
@@ -3628,12 +3845,25 @@ public sealed class Renderer : IDisposable
         origin = default;
         axes = Array.Empty<Vector3>();
         length = 0f;
+        if (_ikGizmoVisible)
+        {
+            origin = _ikGizmoOrigin;
+            axes = _ikGizmoAxes;
+            length = BoneGizmoLength();
+            return true;
+        }
         if (_boneGizmoNode < 0 || _animator == null) return false;
         if (!_animator.TryGetNodeWorldPosition(_boneGizmoNode, out origin)) return false;
+        Vector3[] units = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
+        var result = new Vector3[3];
+        if (_boneGizmoWorldSpace)
+        {
+            axes = units;
+            length = BoneGizmoLength();
+            return true;
+        }
         if (!_animator.TryGetNodeWorldRotation(_boneGizmoNode, out var rotation)) return false;
         var m = Matrix4x4.CreateFromQuaternion(rotation);
-        var result = new Vector3[3];
-        Vector3[] units = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
         for (int i = 0; i < 3; i++)
         {
             Vector3 d = Vector3.TransformNormal(units[i], m);
@@ -3652,10 +3882,11 @@ public sealed class Renderer : IDisposable
         if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return false;
         float best = radiusPx;
         float ring = length * 0.8f;
+        int mode = _ikGizmoVisible ? 1 : _boneGizmoMode;
         for (int axis = 0; axis < 3; axis++)
         {
             Vector3 dir = axes[axis];
-            if (_boneGizmoMode == 0)
+            if (mode == 0)
             {
                 Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
                 Vector3 v = Vector3.Cross(dir, u);
@@ -3766,11 +3997,17 @@ public sealed class Renderer : IDisposable
         return float.IsFinite(world.X) && float.IsFinite(world.Y) && float.IsFinite(world.Z);
     }
 
+    /// <summary>Milliseconds spent in the last overlay (bone handles, gizmo, IK targets, ghosts) build.</summary>
+    public double LastPoseBuildMs { get; private set; }
+
     private bool BuildPoseOverlay()
     {
+        var overlayTimer = System.Diagnostics.Stopwatch.StartNew();
         _overlayLineCount = 0;
         _overlayTriCount = 0;
-        if ((_poseHandles.Count == 0 && !_ikTargetVisible && !_ikPoleVisible && _ghostSkeletons.Count == 0 && _motionPathPoints.Count == 0 && _motionPathKeys.Count == 0)
+        if ((_poseHandles.Count == 0 && !_ikTargetVisible && !_ikPoleVisible && !_ikGizmoVisible && _ghostSkeletons.Count == 0 && _motionPathPoints.Count == 0 && _motionPathKeys.Count == 0
+                && _ikChainPoints.Count == 0 && _ikLimitArcs.Count == 0 && _ikTrailPoints.Count == 0 && _ikOnionPoints.Count == 0
+                && _ikMirrorPoints.Count == 0 && _ikMarkers.Count == 0 && !_ikGroundMarkerVisible && !_ikChainTargetVisible && !_ikChainPoleVisible && !_ikMirrorTargetVisible)
             || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
         var lineColor = new Vector4(0.35f, 0.85f, 1f, 0.75f);
         var modifiedLineColor = new Vector4(1f, 0.27f, 0.27f, 0.80f);
@@ -3794,6 +4031,7 @@ public sealed class Renderer : IDisposable
         AddBoneGizmoLines();
         AddIkTargetLines();
         AddIkPoleLines();
+        AddIkProLines();
         _overlayLineCount = (uint)_overlayScratch.Count;
         foreach (int node in _poseHandles)
         {
@@ -3811,17 +4049,23 @@ public sealed class Renderer : IDisposable
         AddIkTargetSolids();
         AddIkPoleSolids();
         AddMotionPathSolids();
+        AddIkProSolids();
         _overlayTriCount = (uint)(_overlayScratch.Count - _overlayLineCount);
         int total = _overlayScratch.Count;
-        if (total == 0) return false;
+        if (total == 0)
+        {
+            LastPoseBuildMs = overlayTimer.Elapsed.TotalMilliseconds;
+            return false;
+        }
         if (_poseBuffer == null || _poseCapacity < total)
         {
             _poseBuffer?.Dispose();
             _poseCapacity = Math.Max(1024, total * 2);
             _poseBuffer = _factory.CreateBuffer(new BufferDescription((uint)(_poseCapacity * Marshal.SizeOf<OverlayVertex>()), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
         }
-        var data = _overlayScratch.ToArray();
-        _device.UpdateBuffer(_poseBuffer, 0, data);
+        // Upload directly from the list memory: no array copy on every frame.
+        _device.UpdateBuffer(_poseBuffer, 0, CollectionsMarshal.AsSpan(_overlayScratch));
+        LastPoseBuildMs = overlayTimer.Elapsed.TotalMilliseconds;
         return true;
     }
 
@@ -3852,14 +4096,15 @@ public sealed class Renderer : IDisposable
 
     private void AddBoneGizmoLines()
     {
-        if (_boneGizmoNode < 0) return;
+        if (_boneGizmoNode < 0 && !_ikGizmoVisible) return;
         if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return;
         float ring = length * 0.8f;
+        int mode = _ikGizmoVisible ? 1 : _boneGizmoMode;
         for (int axis = 0; axis < 3; axis++)
         {
             Vector3 dir = axes[axis];
             var color = BoneGizmoColor(axis, axis == _boneGizmoHoverAxis);
-            if (_boneGizmoMode == 0)
+            if (mode == 0)
             {
                 Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
                 Vector3 v = Vector3.Cross(dir, u);
@@ -3877,7 +4122,7 @@ public sealed class Renderer : IDisposable
             {
                 Vector3 tip = origin + dir * length;
                 AddOverlayLine(origin, tip, color);
-                if (_boneGizmoMode == 1)
+                if (mode == 1)
                 {
                     // Arrow wings for the move handle.
                     Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
@@ -3984,17 +4229,156 @@ public sealed class Renderer : IDisposable
         AddOverlaySphere(_ikPolePosition, radius, color);
     }
 
+    private void AddIkProLines()
+    {
+        if (_ikChainPoints.Count >= 2)
+        {
+            var chainColor = new Vector4(0.20f, 0.92f, 1f, 0.95f);
+            for (int i = 0; i + 1 < _ikChainPoints.Count; i++)
+                AddOverlayLine(_ikChainPoints[i], _ikChainPoints[i + 1], chainColor);
+            if (_ikChainPoleVisible)
+            {
+                var poleColor = new Vector4(0.35f, 1f, 0.55f, 0.85f);
+                Vector3 root = _ikChainPoints[^1];
+                Vector3 mid = _ikChainPoints[^1] - (_ikChainPoints[^1] - _ikChainPoints[0]) * 0.05f;
+                Vector3 dir = _ikChainPole - root;
+                float len = dir.Length();
+                if (len > 1e-6f)
+                {
+                    // Dashed link from the chain root to the pole handle.
+                    int dashes = Math.Clamp((int)(len / MathF.Max(_scene != null && !_scene.Bounds.IsEmpty ? _scene.Bounds.Radius * 0.03f : 0.02f, 1e-5f)), 3, 40);
+                    for (int d = 0; d < dashes; d++)
+                    {
+                        float t0 = d / (float)dashes, t1 = MathF.Min(1f, (d + 0.55f) / dashes);
+                        AddOverlayLine(root + dir * t0, root + dir * t1, poleColor);
+                    }
+                }
+                _ = mid;
+            }
+            if (_ikChainReach > 1e-5f)
+            {
+                Vector3 root = _ikChainPoints[^1];
+                Vector3 end = _ikChainTargetVisible ? _ikChainTarget : _ikChainPoints[0];
+                Vector3 axis = end - root;
+                if (axis.LengthSquared() < 1e-10f) axis = _ikChainPoints[0] - root;
+                if (axis.LengthSquared() > 1e-10f)
+                {
+                    axis = Vector3.Normalize(axis);
+                    Vector3 u = MathF.Abs(axis.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(axis, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(axis, Vector3.UnitX));
+                    Vector3 v = Vector3.Cross(axis, u);
+                    var reachColor = new Vector4(0.20f, 0.92f, 1f, 0.22f);
+                    const int seg = 48;
+                    Vector3 prev = root + u * _ikChainReach;
+                    for (int s = 1; s <= seg; s++)
+                    {
+                        float a = MathF.PI * 2f * s / seg;
+                        Vector3 p = root + (u * MathF.Cos(a) + v * MathF.Sin(a)) * _ikChainReach;
+                        AddOverlayLine(prev, p, reachColor);
+                        prev = p;
+                    }
+                }
+            }
+        }
+        foreach (var arc in _ikLimitArcs)
+        {
+            Vector3 axis = arc.Axis.LengthSquared() > 1e-10f ? Vector3.Normalize(arc.Axis) : Vector3.UnitX;
+            Vector3 reference = arc.Ref - axis * Vector3.Dot(arc.Ref, axis);
+            if (reference.LengthSquared() < 1e-10f) continue;
+            reference = Vector3.Normalize(reference);
+            Vector3 side = Vector3.Cross(axis, reference);
+            float lo = arc.MinDeg, hi = arc.MaxDeg;
+            if (hi < lo) (lo, hi) = (hi, lo);
+            int seg = Math.Clamp((int)((hi - lo) / 6f), 4, 72);
+            Vector3 prev = arc.Origin + (reference * MathF.Cos(lo * MathF.PI / 180f) + side * MathF.Sin(lo * MathF.PI / 180f)) * arc.Radius;
+            for (int s = 1; s <= seg; s++)
+            {
+                float a = (lo + (hi - lo) * s / seg) * MathF.PI / 180f;
+                Vector3 p = arc.Origin + (reference * MathF.Cos(a) + side * MathF.Sin(a)) * arc.Radius;
+                AddOverlayLine(prev, p, arc.Color);
+                prev = p;
+            }
+        }
+        if (_ikTrailPoints.Count >= 2)
+        {
+            for (int i = 0; i + 1 < _ikTrailPoints.Count; i++)
+            {
+                float t = (i + 1) / (float)(_ikTrailPoints.Count - 1);
+                AddOverlayLine(_ikTrailPoints[i], _ikTrailPoints[i + 1], new Vector4(1f, 0.62f, 0.20f, 0.25f + 0.65f * t));
+            }
+        }
+        if (_ikOnionPoints.Count >= 2)
+        {
+            var onionColor = new Vector4(1f, 0.85f, 0.35f, 0.70f);
+            for (int i = 0; i + 1 < _ikOnionPoints.Count; i++)
+                AddOverlayLine(_ikOnionPoints[i], _ikOnionPoints[i + 1], onionColor);
+        }
+        if (_ikMirrorPoints.Count >= 2)
+        {
+            var mirrorColor = new Vector4(1f, 0.45f, 0.92f, 0.80f);
+            for (int i = 0; i + 1 < _ikMirrorPoints.Count; i++)
+                AddOverlayLine(_ikMirrorPoints[i], _ikMirrorPoints[i + 1], mirrorColor);
+        }
+        if (_ikMirrorTargetVisible)
+        {
+            float cross = IkTargetRadius() * 2.2f;
+            var color = new Vector4(1f, 0.45f, 0.92f, 1f);
+            AddOverlayLine(_ikMirrorTarget - Vector3.UnitX * cross, _ikMirrorTarget + Vector3.UnitX * cross, color);
+            AddOverlayLine(_ikMirrorTarget - Vector3.UnitY * cross, _ikMirrorTarget + Vector3.UnitY * cross, color);
+            AddOverlayLine(_ikMirrorTarget - Vector3.UnitZ * cross, _ikMirrorTarget + Vector3.UnitZ * cross, color);
+        }
+        foreach (var marker in _ikMarkers)
+        {
+            float cross = IkTargetRadius() * 2.4f;
+            var color = new Vector4(1f, 0.25f, 0.25f, 1f);
+            AddOverlayLine(marker - Vector3.UnitX * cross, marker + Vector3.UnitX * cross, color);
+            AddOverlayLine(marker - Vector3.UnitY * cross, marker + Vector3.UnitY * cross, color);
+            AddOverlayLine(marker - Vector3.UnitZ * cross, marker + Vector3.UnitZ * cross, color);
+        }
+        if (_ikGroundMarkerVisible)
+        {
+            var color = _ikGroundMarkerState == 2 ? new Vector4(1f, 0.25f, 0.25f, 0.95f)
+                : _ikGroundMarkerState == 1 ? new Vector4(1f, 0.85f, 0.25f, 0.95f)
+                : new Vector4(0.30f, 0.95f, 0.55f, 0.95f);
+            Vector3 center = new(_ikGroundMarkerCenter.X, _ikGroundMarkerY, _ikGroundMarkerCenter.Z);
+            float radius = _scene != null && !_scene.Bounds.IsEmpty ? MathF.Max(_scene.Bounds.Radius * 0.08f, 1e-4f) : 0.05f;
+            const int seg = 28;
+            Vector3 prev = center + Vector3.UnitX * radius;
+            for (int s = 1; s <= seg; s++)
+            {
+                float a = MathF.PI * 2f * s / seg;
+                Vector3 p = center + (Vector3.UnitX * MathF.Cos(a) + Vector3.UnitZ * MathF.Sin(a)) * radius;
+                AddOverlayLine(prev, p, color);
+                prev = p;
+            }
+            AddOverlayLine(center - Vector3.UnitX * radius, center + Vector3.UnitX * radius, color);
+            AddOverlayLine(center - Vector3.UnitZ * radius, center + Vector3.UnitZ * radius, color);
+        }
+    }
+
+    private void AddIkProSolids()
+    {
+        if (_ikOnionPoints.Count > 0)
+        {
+            var color = new Vector4(1f, 0.72f, 0.15f, 1f);
+            float radius = _scene != null && !_scene.Bounds.IsEmpty ? MathF.Max(_scene.Bounds.Radius * 0.010f, 1e-4f) : 0.02f;
+            foreach (var p in _ikOnionPoints) AddOverlaySphere(p, radius, color);
+        }
+        foreach (var marker in _ikMarkers)
+            AddOverlaySphere(marker, IkTargetRadius() * 0.75f, new Vector4(1f, 0.25f, 0.25f, 1f));
+    }
+
     private void AddBoneGizmoSolids()
     {
-        if (_boneGizmoNode < 0) return;
+        if (_boneGizmoNode < 0 && !_ikGizmoVisible) return;
         if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return;
+        int mode = _ikGizmoVisible ? 1 : _boneGizmoMode;
         AddOverlaySphere(origin, length * 0.045f, new Vector4(0.92f, 0.94f, 1f, 0.9f));
         for (int axis = 0; axis < 3; axis++)
         {
             var color = BoneGizmoColor(axis, axis == _boneGizmoHoverAxis);
             Vector3 tip = origin + axes[axis] * length;
-            if (_boneGizmoMode == 1) AddOverlaySphere(tip, length * 0.05f, color);
-            else if (_boneGizmoMode == 2) AddOverlaySphere(tip, length * 0.035f, color);
+            if (mode == 1) AddOverlaySphere(tip, length * 0.05f, color);
+            else if (mode == 2) AddOverlaySphere(tip, length * 0.035f, color);
         }
     }
 
@@ -4313,6 +4697,45 @@ public sealed class Renderer : IDisposable
 
     public bool Pick(float pixelX, float pixelY, out Vector3 worldPoint)
         => PickMesh(pixelX, pixelY, out _, out worldPoint);
+
+    /// <summary>Bone with the largest skin weight on the mesh vertex nearest to a viewport click, or -1 when
+    /// the click does not hit a skinned mesh. Used to pick bones by clicking the model in the editor.</summary>
+    public int PickMeshBone(float pixelX, float pixelY, float radiusPx = 14f)
+    {
+        if (!PickMesh(pixelX, pixelY, out int meshIndex, out var hit)) return -1;
+        if (meshIndex < 0 || meshIndex >= _meshes.Count || _scene == null) return -1;
+        var mesh = _meshes[meshIndex].Mesh;
+        var skin = mesh.Skin;
+        if (skin == null || skin.BoneNodes.Length == 0) return -1;
+        var verts = mesh.WorldVertices;
+        if (verts.Length == 0) return -1;
+        float maxDist = OverlayPixelRadius(hit, MathF.Max(4f, radiusPx));
+        float bestDist = float.MaxValue;
+        int bestVert = -1;
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float d = Vector3.DistanceSquared(verts[i].Position, hit);
+            if (d < bestDist) { bestDist = d; bestVert = i; }
+        }
+        if (bestVert < 0 || bestDist > maxDist * maxDist) return -1;
+        float bestWeight = -1f;
+        int bestNode = -1;
+        int slotsBase = bestVert * 4;
+        for (int k = 0; k < 4; k++)
+        {
+            int s = slotsBase + k;
+            if (s >= skin.VertexBoneSlots.Length || s >= skin.VertexBoneWeights.Length) break;
+            int slot = skin.VertexBoneSlots[s];
+            if (slot < 0 || slot >= skin.BoneNodes.Length) continue;
+            float w = skin.VertexBoneWeights[s];
+            if (!float.IsFinite(w) || w <= bestWeight) continue;
+            int node = skin.BoneNodes[slot];
+            if (node < 0 || node >= _scene.Nodes.Count) continue;
+            bestWeight = w;
+            bestNode = node;
+        }
+        return bestNode;
+    }
 
     /// <summary>Finds the visible mesh under a viewport pixel, newest world-space geometry included.</summary>
     public bool PickMesh(float pixelX, float pixelY, out int meshIndex, out Vector3 worldPoint)

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -61,15 +62,12 @@ public partial class AnimationEditorWindow : Window
     private readonly IkRigStore _ikRigStore;
     private string _ikRigKey = "";
     private bool _previewMaximized;
-    private GridLength _savedLeftWidth = new(1, GridUnitType.Star);
-    private double _savedLeftMinWidth = 540;
-    private double _savedPreviewWidth = 340;
     private readonly List<int> _ikPoleNodes = new();
     private bool _updatingLocks;
     private bool _updatingIk;
     private bool _updatingPoseLib;
     private int _curveDragAxis;
-    private float _pendingSimplifyTolerance = -1f;
+    private float _pendingSimplifyStrength = -1f;
     private AnimationEditSession.IkLimbSetup? _ikRigClipboard;
     private int _ikBlendRowsShown;
     private readonly ModelScene? _previewScene;
@@ -83,6 +81,17 @@ public partial class AnimationEditorWindow : Window
     private bool _updatingTangentBoxes;
     private bool _updatingAnimSettings;
     private bool _updatingStation;
+    private bool _boxSelectMode;
+    private bool _snapEnabled = true;
+    private double _snapPixels = 6;
+    private bool _auxHidden = true;
+    private bool _poseMirrorLive;
+    private DispatcherTimer? _autosaveTimer;
+    private DateTime _lastAutosave = DateTime.MinValue;
+    private int _motionKeyDragBone = -1;
+    private int _motionKeyDragFrame = -1;
+    private Vector3 _motionKeyDragPlanePoint;
+    private Vector3 _motionKeyLastWorld;
     private readonly Dictionary<HumanBoneId, int> _humanoid = new();
     private readonly List<MuscleSliderUi> _muscleSliders = new();
     private readonly Dictionary<string, float> _muscleSliderValues = new();
@@ -133,6 +142,18 @@ public partial class AnimationEditorWindow : Window
     private float _gizmoLastFactor = 1f;
     private Vector2 _gizmoAxisPx = new(0, -1);
     private Point _gizmoStartPixel;
+    private bool _gizmoWorldSpace;
+    private bool _updatingGizmoSpace;
+    private bool _gizmoDragIkTarget;
+    private bool _ikTargetSelected;
+    private bool _gizmoRotateUseScreen;
+    private Vector2 _gizmoRotateOriginPx;
+    private Vector2 _gizmoRotatePrevPx;
+    private Vector2 _gizmoRotateTangentPx = new(1f, 0f);
+    private float _gizmoRotateRadiusPx;
+    private float _gizmoRotateSign = 1f;
+    private float _gizmoRotateAnglePerPx = 1f / 140f;
+    private float _gizmoRotateRawAngle;
     private int _directDragBone = -1;
     private Point _directLastPixel;
     private Vector3 _directDragPlanePoint;
@@ -158,8 +179,18 @@ public partial class AnimationEditorWindow : Window
         _session.IkPlaneAuto = true;
         _session.IkMinFlexionDeg = 5f;
         InitializeComponent();
+        SetupStationCardCollapse();
         _curveDragAxis = Math.Clamp(_appSettings.AnimationEditorCurveDragAxis, 0, 2);
         ApplyCurveDragAxis();
+        _boxSelectMode = _appSettings.AnimationEditorBoxSelectMode;
+        _snapEnabled = _appSettings.AnimationEditorKeySnap;
+        _snapPixels = Math.Clamp(_appSettings.AnimationEditorKeySnapPixels, 0, 40);
+        _auxHidden = _appSettings.AnimationEditorHideAuxBones;
+        _session.HideAuxHelperBones = _auxHidden;
+        ApplyEditingModes();
+        Sheet.ClipboardCopied += (_, _) => SaveKeyClipboard();
+        LoadKeyClipboard();
+        StartAutosaveTimer();
         BuildMuscleAssistant();
         var placement = WindowPlacement.Resolve(_appSettings.AnimationEditorWindowLeft, _appSettings.AnimationEditorWindowTop,
             _appSettings.AnimationEditorWindowWidth, _appSettings.AnimationEditorWindowHeight, MinWidth, MinHeight, 1340, 740);
@@ -172,9 +203,13 @@ public partial class AnimationEditorWindow : Window
             Top = placement.Top;
         }
         if (_appSettings.AnimationEditorWindowMaximized) WindowState = WindowState.Maximized;
-        PreviewColumn.Width = new GridLength(Math.Clamp(_appSettings.AnimationEditorPreviewWidth, PreviewColumn.MinWidth, Math.Max(PreviewColumn.MinWidth, Width - 560)));
-        CurveRow.Height = new GridLength(Math.Clamp(_appSettings.AnimationEditorCurveHeight, CurveRow.MinHeight, Math.Max(CurveRow.MinHeight, Height - 180)));
-        AssistantRow.Height = new GridLength(Math.Clamp(_appSettings.AnimationEditorAssistantHeight, AssistantRow.MinHeight, Math.Max(AssistantRow.MinHeight, Height - 220)));
+        // Dockable panels: properties/dopesheet, curves, 3D preview and animation assistant (separate from the preview).
+        Dock.RegisterPanel(DockLayout.Sheet, PanelSheet);
+        Dock.RegisterPanel(DockLayout.Curves, PanelCurves);
+        Dock.RegisterPanel(DockLayout.Preview, PanelPreview, PreviewMaxButton);
+        Dock.RegisterPanel(DockLayout.Assistant, PanelAssistant, StationContextText);
+        Dock.LayoutChanged += (_, _) => SaveDockLayout();
+        if (!Dock.TryLoadLayout(_appSettings.AnimationEditorDockLayout)) Dock.SetLayout(DockLayout.CreateDefault());
         SourceInitialized += OnSourceInitialized;
         StateChanged += (_, _) => UpdateWindowButtons();
         _poseLibrary = new PoseLibrary(AppSettings.YoinkPoseLibraryPath);
@@ -230,6 +265,7 @@ public partial class AnimationEditorWindow : Window
             UpdateGhosts();
         };
         Sheet.SelectionChanged += (_, _) => OnSelectionChanged();
+        Sheet.SelectionPreview += (_, _) => OnSelectionPreview();
         Sheet.RangeChanged += (start, end) =>
         {
             _session.SetPlaybackRange(start, end);
@@ -243,6 +279,7 @@ public partial class AnimationEditorWindow : Window
         };
         Sheet.SessionChanged += (_, _) => RefreshAfterSheetEdit();
         Curve.SelectionChanged += (_, _) => OnSelectionChanged();
+        Curve.SelectionPreview += (_, _) => OnSelectionPreview();
         Curve.KeyDoubleClicked += OnCurveKeyDoubleClicked;
         Curve.Changed += (_, _) =>
         {
@@ -256,18 +293,184 @@ public partial class AnimationEditorWindow : Window
         };
         PreviewKeyDown += OnPreviewKeyDown;
         SizeChanged += (_, _) => UpdateFrameWidth();
+        if (SheetScroll != null) SheetScroll.SizeChanged += (_, _) => UpdateFrameWidth();
         Loaded += (_, _) =>
         {
             if (_preview != null && !EditorPreviewHost.Children.Contains(_preview))
                 EditorPreviewHost.Children.Add(_preview);
+            Dock.RefreshFloatingWindows();
             RefreshAll();
+            UpdateFootContacts();
             UpdateFrameWidth();
             Sheet.Focus();
         };
         RefreshLanguage();
         LoadIkRigForCurrentClip();
+        TryRecoverAutosave();
         RefreshAll();
         RefreshPoseLibraryUi();
+        InitializeExtras(backend);
+    }
+
+    // ------------------------------------------------------------------ Editing modes, clipboard and autosave
+
+    /// <summary>Applies box select, key snap and helper visibility to the sheet and curve views.</summary>
+    private void ApplyEditingModes()
+    {
+        if (Sheet != null)
+        {
+            Sheet.BoxSelectMode = _boxSelectMode;
+            Sheet.SnapEnabled = _snapEnabled;
+            Sheet.SnapPixels = _snapPixels;
+        }
+        if (Curve != null)
+        {
+            Curve.BoxSelectMode = _boxSelectMode;
+            Curve.SnapEnabled = _snapEnabled;
+            Curve.SnapPixels = _snapPixels;
+        }
+        if (BoxSelectToggle != null) BoxSelectToggle.IsChecked = _boxSelectMode;
+        if (KeySnapCheck != null) KeySnapCheck.IsChecked = _snapEnabled;
+        if (KeySnapPixelsBox != null) KeySnapPixelsBox.Text = _snapPixels.ToString("0.#", CultureInfo.InvariantCulture);
+        if (HideAuxCheck != null) HideAuxCheck.IsChecked = _auxHidden;
+    }
+
+    private void OnBoxSelectToggle(object sender, RoutedEventArgs e)
+    {
+        if (BoxSelectToggle == null) return;
+        bool on = BoxSelectToggle.IsChecked == true;
+        if (on == _boxSelectMode) return;
+        _boxSelectMode = on;
+        _appSettings.AnimationEditorBoxSelectMode = _boxSelectMode;
+        ApplyEditingModes();
+        if (IsLoaded) Sheet.Focus();
+    }
+
+    private void ToggleBoxSelectMode()
+    {
+        _boxSelectMode = !_boxSelectMode;
+        _appSettings.AnimationEditorBoxSelectMode = _boxSelectMode;
+        ApplyEditingModes();
+    }
+
+    private void OnKeySnapChanged(object sender, RoutedEventArgs e)
+    {
+        _snapEnabled = KeySnapCheck.IsChecked == true;
+        _appSettings.AnimationEditorKeySnap = _snapEnabled;
+        ApplyEditingModes();
+    }
+
+    private void CommitKeySnapPixels()
+    {
+        if (float.TryParse(KeySnapPixelsBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float px) && float.IsFinite(px))
+        {
+            _snapPixels = Math.Clamp(px, 0, 40);
+            _appSettings.AnimationEditorKeySnapPixels = _snapPixels;
+        }
+        ApplyEditingModes();
+    }
+
+    private void OnKeySnapLostFocus(object sender, RoutedEventArgs e) => CommitKeySnapPixels();
+
+    private void OnKeySnapKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitKeySnapPixels();
+            Sheet.Focus();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ApplyEditingModes();
+            Sheet.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void OnHideAuxClick(object sender, RoutedEventArgs e)
+    {
+        _auxHidden = HideAuxCheck.IsChecked == true;
+        _session.HideAuxHelperBones = _auxHidden;
+        _appSettings.AnimationEditorHideAuxBones = _auxHidden;
+        _selectedPropertyRows.Clear();
+        _curveRowIndex = -1;
+        RefreshAll();
+        Sheet.Refresh();
+        Curve.Refresh();
+    }
+
+    private void LoadKeyClipboard()
+    {
+        try
+        {
+            if (File.Exists(AppSettings.YoinkKeyClipboardPath))
+                _session.ImportClipboardJson(File.ReadAllText(AppSettings.YoinkKeyClipboardPath));
+        }
+        catch (Exception) { /* a broken clipboard file must not block the editor */ }
+    }
+
+    private void SaveKeyClipboard()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DataDirectory);
+            File.WriteAllText(AppSettings.YoinkKeyClipboardPath, _session.ExportClipboardJson());
+        }
+        catch (Exception) { /* clipboard persistence is best effort */ }
+    }
+
+    private void StartAutosaveTimer()
+    {
+        _autosaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
+        _autosaveTimer.Tick += (_, _) => SaveAutosave();
+        _autosaveTimer.Start();
+    }
+
+    private void SaveAutosave()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppSettings.DataDirectory);
+            File.WriteAllText(AppSettings.YoinkAutosavePath, AnimationAutosave.Serialize(_session.Animation));
+            _lastAutosave = DateTime.UtcNow;
+        }
+        catch (Exception) { /* autosave is best effort */ }
+    }
+
+    private void ClearAutosave()
+    {
+        try { if (File.Exists(AppSettings.YoinkAutosavePath)) File.Delete(AppSettings.YoinkAutosavePath); }
+        catch (Exception) { /* ignore */ }
+    }
+
+    /// <summary>Offers to recover the clip of a session that closed without saving.</summary>
+    private void TryRecoverAutosave()
+    {
+        try
+        {
+            if (!File.Exists(AppSettings.YoinkAutosavePath)) return;
+            var clip = AnimationAutosave.Deserialize(File.ReadAllText(AppSettings.YoinkAutosavePath));
+            if (clip == null || clip.Channels.Count == 0)
+            {
+                ClearAutosave();
+                return;
+            }
+            var answer = System.Windows.MessageBox.Show(this, Loc.T("yoink.editor.autosave.recover"), Loc.T("yoink.editor.autosave.title"),
+                MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Yes) _session.RestoreAnimation(clip);
+            ClearAutosave();
+        }
+        catch (Exception) { /* ignore a broken autosave file */ }
+    }
+
+    /// <summary>Name shown in the property list and curve list; FBX helper bones get a readable name.</summary>
+    private string DisplayNodeName(int nodeIndex, string fallback)
+    {
+        string name = _previewScene != null && nodeIndex >= 0 && nodeIndex < _previewScene.Nodes.Count
+            ? _previewScene.Nodes[nodeIndex].Name ?? fallback : fallback;
+        if (IsIkHelperName(name)) return Loc.F("yoink.editor.auxNode", name.Replace("$AssimpFbx$", "", StringComparison.OrdinalIgnoreCase).Trim('_', ' '));
+        return name;
     }
 
     // ------------------------------------------------------------------ Saved rig IK per model clip
@@ -284,6 +487,8 @@ public partial class AnimationEditorWindow : Window
         _ikRigKey = IkRigKey();
         var record = _ikRigStore.Find(_ikRigKey);
         if (record == null || _previewScene == null) return;
+        ApplyIkRigRecordFull(record);
+        return;
         var lookup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < _previewScene.Nodes.Count; i++)
         {
@@ -299,8 +504,28 @@ public partial class AnimationEditorWindow : Window
             {
                 Enabled = true,
                 Target = target,
-                Blend = Math.Clamp(limb.Blend, 0f, 1f)
+                Blend = Math.Clamp(limb.Blend, 0f, 1f),
+                StretchMax = Math.Clamp(limb.StretchMax, 0f, 1f),
+                TwistShare = Math.Clamp(limb.TwistShare, 0f, 0.5f),
+                FootRoll = limb.FootRoll,
+                FollowRootMotion = limb.FollowRootMotion,
+                ChainLengthOverride = Math.Clamp(limb.ChainLengthOverride, 0, 4),
+                AvoidBodyCollision = limb.AvoidCollision,
+                SoftLimitDeg = Math.Clamp(limb.SoftLimitDeg, 0f, 30f),
+                HasGroundPlane = limb.HasGroundPlane,
+                GroundY = limb.GroundY,
+                HasEndOrientation = limb.HasEndOrientation,
+                EndOrientationWeight = Math.Clamp(limb.EndOrientationWeight, 0f, 1f),
+                ClavicleAssist = Math.Clamp(limb.ClavicleAssist, 0f, 1f),
+                ClavicleThreshold = Math.Clamp(limb.ClavicleThreshold, 0f, 1f),
+                HipCompensation = Math.Clamp(limb.HipCompensation, 0f, 1f)
             };
+            if (limb.HasEndOrientation && limb.EndOrientation != null && limb.EndOrientation.Length >= 4 &&
+                float.IsFinite(limb.EndOrientation[0]) && float.IsFinite(limb.EndOrientation[1]) &&
+                float.IsFinite(limb.EndOrientation[2]) && float.IsFinite(limb.EndOrientation[3]))
+                setup.EndOrientation = Quaternion.Normalize(new Quaternion(limb.EndOrientation[0], limb.EndOrientation[1], limb.EndOrientation[2], limb.EndOrientation[3]));
+            if (!string.IsNullOrEmpty(limb.PoleBone) && lookup.TryGetValue(limb.PoleBone, out int poleNode)) setup.PoleNode = poleNode;
+            if (!string.IsNullOrEmpty(limb.ToeBone) && lookup.TryGetValue(limb.ToeBone, out int toeNode)) setup.ToeNode = toeNode;
             if (limb.HasPole && IkRigStore.TryToVector(limb.Pole, out var pole))
             {
                 setup.HasPole = true;
@@ -321,11 +546,22 @@ public partial class AnimationEditorWindow : Window
             setup.PoleAnchorNode = anchorNode;
             setup.PoleLocal = poleLocal;
         }
+        foreach (var limb in record.Limbs)
+        {
+            if (limb == null || !limb.TargetFollowsBody || string.IsNullOrEmpty(limb.TargetAnchor)) continue;
+            if (!lookup.TryGetValue(limb.Bone ?? "", out int node) || !lookup.TryGetValue(limb.TargetAnchor, out int anchorNode)) continue;
+            if (!IkRigStore.TryToVector(limb.TargetLocal, out var targetLocal)) continue;
+            if (!_session.TryGetIkLimb(node, out var setup)) continue;
+            setup.TargetFollowsBody = true;
+            setup.TargetAnchorNode = anchorNode;
+            setup.TargetLocal = targetLocal;
+        }
         foreach (var limit in record.Limits)
         {
             if (limit == null || !lookup.TryGetValue(limit.Bone ?? "", out int node)) continue;
             if (IkRigStore.TryToVector(limit.MinDegrees, out var min) && IkRigStore.TryToVector(limit.MaxDegrees, out var max))
                 _session.SetJointLimit(node, min, max);
+            if (limit.HingeAxis >= 0) _session.SetJointHinge(node, limit.HingeAxis);
         }
     }
 
@@ -347,20 +583,98 @@ public partial class AnimationEditorWindow : Window
                 PoleAnchor = setup.PoleFollowsBody && setup.PoleAnchorNode >= 0 && setup.PoleAnchorNode < _previewScene.Nodes.Count
                     ? _previewScene.Nodes[setup.PoleAnchorNode].Name ?? "" : "",
                 PoleLocal = IkRigStore.ToArray(setup.PoleLocal),
-                Blend = setup.Blend
+                Blend = setup.Blend,
+                StretchMax = setup.StretchMax,
+                TwistShare = setup.TwistShare,
+                FootRoll = setup.FootRoll,
+                FollowRootMotion = setup.FollowRootMotion,
+                ToeBone = setup.ToeNode >= 0 && setup.ToeNode < _previewScene.Nodes.Count ? _previewScene.Nodes[setup.ToeNode].Name ?? "" : "",
+                ChainLengthOverride = setup.ChainLengthOverride,
+                PoleBone = setup.PoleNode >= 0 && setup.PoleNode < _previewScene.Nodes.Count ? _previewScene.Nodes[setup.PoleNode].Name ?? "" : "",
+                TargetFollowsBody = setup.TargetFollowsBody,
+                TargetAnchor = setup.TargetFollowsBody && setup.TargetAnchorNode >= 0 && setup.TargetAnchorNode < _previewScene.Nodes.Count
+                    ? _previewScene.Nodes[setup.TargetAnchorNode].Name ?? "" : "",
+                TargetLocal = IkRigStore.ToArray(setup.TargetLocal),
+                AvoidCollision = setup.AvoidBodyCollision,
+                SoftLimitDeg = setup.SoftLimitDeg,
+                HasGroundPlane = setup.HasGroundPlane,
+                GroundY = setup.GroundY,
+                HasEndOrientation = setup.HasEndOrientation,
+                EndOrientation = new[] { setup.EndOrientation.X, setup.EndOrientation.Y, setup.EndOrientation.Z, setup.EndOrientation.W },
+                EndOrientationWeight = setup.EndOrientationWeight,
+                ClavicleAssist = setup.ClavicleAssist,
+                ClavicleThreshold = setup.ClavicleThreshold,
+                HipCompensation = setup.HipCompensation,
+                UseSpline = setup.UseSpline,
+                SplineStretch = setup.SplineStretch,
+                SplineBones = setup.SplineBones,
+                SplinePoints = setup.SplinePoints != null ? setup.SplinePoints.Select(IkRigStore.ToArray).ToArray() : Array.Empty<float[]>(),
+                HasGrab = setup.HasGrab,
+                GrabBone = setup.GrabNode >= 0 && setup.GrabNode < _previewScene.Nodes.Count ? _previewScene.Nodes[setup.GrabNode].Name ?? "" : "",
+                GrabLocal = IkRigStore.ToArray(setup.GrabLocal),
+                GrabOrientation = setup.GrabOrientation,
+                GrabRotation = new[] { setup.GrabRotation.X, setup.GrabRotation.Y, setup.GrabRotation.Z, setup.GrabRotation.W },
+                AvoidMeshCollision = setup.AvoidMeshCollision,
+                UsePoleNumeric = setup.UsePoleNumeric,
+                PoleAngleDeg = setup.PoleAngleDeg,
+                PoleDistance = setup.PoleDistance,
+                AutoGroundPlane = setup.AutoGroundPlane,
+                GroundPlaneIndex = setup.GroundPlaneIndex,
+                HasAim = setup.HasAim,
+                AimTarget = IkRigStore.ToArray(setup.AimTarget),
+                AimWeight = setup.AimWeight,
+                RollDeg = setup.RollDeg,
+                FootPlant = setup.FootPlant,
+                BlendCurve = setup.BlendCurve.Select(p => new IkCurveKeyRecord { Frame = p.Key, Value = p.Value.Value, Mode = p.Value.Mode, InTangent = p.Value.InTangent, OutTangent = p.Value.OutTangent }).ToList(),
+                StretchKeys = setup.StretchKeys.Select(p => new IkStretchKeyRecord { Frame = p.Key, Value = p.Value }).ToList()
             };
             foreach (var key in setup.BlendKeys) limb.BlendKeys[key.Key] = key.Value;
             record.Limbs.Add(limb);
         }
-        foreach (int node in _session.JointLimitNodes)
+        record.GroundPlanes = _session.IkGroundPlanes.ToList();
+        record.Iterations = _session.IkIterations;
+        record.Tolerance = _session.IkTolerance;
+        foreach (var c in _session.IkConstraints)
+        {
+            if (c == null || c.Node < 0 || c.Node >= _previewScene.Nodes.Count || c.TargetNode < 0 || c.TargetNode >= _previewScene.Nodes.Count) continue;
+            var rec = new IkConstraintRecord
+            {
+                Kind = (int)c.Kind,
+                Bone = _previewScene.Nodes[c.Node].Name ?? "",
+                TargetBone = _previewScene.Nodes[c.TargetNode].Name ?? "",
+                Weight = c.Weight,
+                Enabled = c.Enabled,
+                HasChildOffset = c.HasChildOffset,
+                ChildOffsetPosition = IkRigStore.ToArray(c.ChildOffsetPosition),
+                ChildOffsetRotation = new[] { c.ChildOffsetRotation.X, c.ChildOffsetRotation.Y, c.ChildOffsetRotation.Z, c.ChildOffsetRotation.W }
+            };
+            foreach (var key in c.WeightKeys) rec.WeightKeys[key.Key] = key.Value;
+            record.Constraints.Add(rec);
+        }
+        foreach (int node in _session.JointLimitNodes.Union(_session.JointHingeNodes))
         {
             if (node < 0 || node >= _previewScene.Nodes.Count) continue;
-            if (!_session.TryGetJointLimit(node, out var min, out var max)) continue;
+            bool hasLimit = _session.TryGetJointLimit(node, out var min, out var max);
+            int hinge = _session.TryGetJointHinge(node, out int hingeAxis) ? hingeAxis : -1;
+            if (!hasLimit && hinge < 0) continue;
             record.Limits.Add(new IkJointLimitRecord
             {
                 Bone = _previewScene.Nodes[node].Name ?? "",
-                MinDegrees = IkRigStore.ToArray(min),
-                MaxDegrees = IkRigStore.ToArray(max)
+                MinDegrees = hasLimit ? IkRigStore.ToArray(min) : Array.Empty<float>(),
+                MaxDegrees = hasLimit ? IkRigStore.ToArray(max) : Array.Empty<float>(),
+                HingeAxis = hinge
+            });
+        }
+        foreach (int node in _session.JointSwingTwistNodes)
+        {
+            if (node < 0 || node >= _previewScene.Nodes.Count) continue;
+            if (!_session.TryGetJointSwingTwist(node, out float swing, out float twistMin, out float twistMax)) continue;
+            record.SwingTwists.Add(new IkSwingTwistRecord
+            {
+                Bone = _previewScene.Nodes[node].Name ?? "",
+                SwingDeg = swing,
+                TwistMinDeg = twistMin,
+                TwistMaxDeg = twistMax
             });
         }
         _ikRigStore.SaveRecord(_ikRigKey, record);
@@ -405,6 +719,13 @@ public partial class AnimationEditorWindow : Window
         ToolTipService.SetToolTip(MirrorKeysButton, Loc.T("yoink.editor.mirrorKeys.tip"));
         UndoText.Text = Loc.T("yoink.editor.undo");
         RedoText.Text = Loc.T("yoink.editor.redo");
+        UndoHistoryText.Text = Loc.T("yoink.editor.undo.history");
+        ToolTipService.SetToolTip(UndoHistoryButton, Loc.T("yoink.editor.undo.history.tip"));
+        BoxSelectText.Text = Loc.T("yoink.editor.boxSelect");
+        ToolTipService.SetToolTip(BoxSelectToggle, Loc.T("yoink.editor.boxSelect.tip"));
+        ToolTipService.SetToolTip(CurveAxisXToggle, Loc.T("yoink.editor.curve.axes.tip"));
+        ToolTipService.SetToolTip(CurveAxisYToggle, Loc.T("yoink.editor.curve.axes.tip"));
+        ToolTipService.SetToolTip(CurveAxisZToggle, Loc.T("yoink.editor.curve.axes.tip"));
         CloseFooterText.Text = Loc.T("yoink.close");
         UpdateWindowButtons();
         UpdatePlayButton();
@@ -444,6 +765,11 @@ public partial class AnimationEditorWindow : Window
         ToolTipService.SetToolTip(SnapTangentsCheck, Loc.T("yoink.editor.anims.snap.tip"));
         TangentSnapLabel.Text = Loc.T("yoink.editor.anims.step");
         ToolTipService.SetToolTip(TangentSnapBox, Loc.T("yoink.editor.anims.step.tip"));
+        KeySnapText.Text = Loc.T("yoink.editor.snap.key");
+        ToolTipService.SetToolTip(KeySnapCheck, Loc.T("yoink.editor.snap.key.tip"));
+        ToolTipService.SetToolTip(KeySnapPixelsBox, Loc.T("yoink.editor.snap.pixels.tip"));
+        HideAuxText.Text = Loc.T("yoink.editor.hideAux");
+        ToolTipService.SetToolTip(HideAuxCheck, Loc.T("yoink.editor.hideAux.tip"));
         _updatingAnimSettings = true;
         try
         {
@@ -457,6 +783,12 @@ public partial class AnimationEditorWindow : Window
         }
         ApplySnapSettings();
         PreviewTitle.Text = Loc.T("yoink.editor.preview");
+        Dock.SetPanelTitle(DockLayout.Sheet, Loc.T("yoink.editor.properties"));
+        Dock.SetPanelTitle(DockLayout.Curves, Loc.T("yoink.editor.curves"));
+        Dock.SetPanelTitle(DockLayout.Preview, Loc.T("yoink.editor.preview"));
+        Dock.SetPanelTitle(DockLayout.Assistant, Loc.T("yoink.editor.station.title"));
+        LayoutButtonText.Text = Loc.T("yoink.editor.layout.button");
+        ToolTipService.SetToolTip(LayoutButton, Loc.T("yoink.editor.layout.tip"));
         PreviewEmptyText.Text = Loc.T(_previewScene == null ? "yoink.editor.preview.unavailable" : "yoink.editor.preview.loading");
         PoseLabel.Text = Loc.T("yoink.editor.pose");
         PoseBoneLabel.Text = Loc.T("yoink.editor.pose.bone");
@@ -480,8 +812,17 @@ public partial class AnimationEditorWindow : Window
             ToolTipService.SetToolTip(lockButton, Loc.T("yoink.editor.lock.rotate.tip"));
         foreach (var lockButton in new[] { PosLockX, PosLockY, PosLockZ })
             ToolTipService.SetToolTip(lockButton, Loc.T("yoink.editor.lock.move.tip"));
+        TransformToggleText.Text = Loc.T("yoink.editor.transform");
+        ToolTipService.SetToolTip(TransformToggle, Loc.T("yoink.editor.transform.tip"));
         IkToggleText.Text = Loc.T("yoink.editor.ik");
         ToolTipService.SetToolTip(IkToggle, Loc.T("yoink.editor.ik.tip"));
+        IkGroupTarget.Header = Loc.T("yoink.editor.ik.group.target");
+        IkGroupLimits.Header = Loc.T("yoink.editor.ik.group.limits");
+        IkGroupOverlays.Header = Loc.T("yoink.editor.ik.group.overlays");
+        IkGroupFine.Header = Loc.T("yoink.editor.ik.group.fine");
+        IkGroupCapture.Header = Loc.T("yoink.editor.ik.group.capture");
+        IkGroupGround.Header = Loc.T("yoink.editor.ik.group.ground");
+        IkGroupConstraints.Header = Loc.T("yoink.editor.ik.group.constraints");
         PoseLibToggleText.Text = Loc.T("yoink.editor.poselib");
         ToolTipService.SetToolTip(PoseLibToggle, Loc.T("yoink.editor.poselib.tip"));
         IkChainLabel.Text = Loc.T("yoink.editor.ik.chain");
@@ -507,6 +848,18 @@ public partial class AnimationEditorWindow : Window
         ToolTipService.SetToolTip(IkMirrorRigButton, Loc.T("yoink.editor.ik.mirror.tip"));
         IkBakeText.Text = Loc.T("yoink.editor.ik.bake");
         ToolTipService.SetToolTip(IkBakeButton, Loc.T("yoink.editor.ik.bake.tip"));
+        IkStretchLabel.Text = Loc.T("yoink.editor.ik.stretch");
+        ToolTipService.SetToolTip(IkStretchBox, Loc.T("yoink.editor.ik.stretch.tip"));
+        IkTwistLabel.Text = Loc.T("yoink.editor.ik.twist");
+        ToolTipService.SetToolTip(IkTwistBox, Loc.T("yoink.editor.ik.twist.tip"));
+        IkFootRollText.Text = Loc.T("yoink.editor.ik.footRoll");
+        ToolTipService.SetToolTip(IkFootRollToggle, Loc.T("yoink.editor.ik.footRoll.tip"));
+        IkElasticText.Text = Loc.T("yoink.editor.ik.elastic");
+        ToolTipService.SetToolTip(IkElasticToggle, Loc.T("yoink.editor.ik.elastic.tip"));
+        IkRootMotionText.Text = Loc.T("yoink.editor.ik.rootMotion");
+        ToolTipService.SetToolTip(IkRootMotionToggle, Loc.T("yoink.editor.ik.rootMotion.tip"));
+        IkHingeLabel.Text = Loc.T("yoink.editor.ik.hinge");
+        ToolTipService.SetToolTip(IkHingeCombo, Loc.T("yoink.editor.ik.hinge.tip"));
         IkLimitsLabel.Text = Loc.T("yoink.editor.ik.limits");
         ToolTipService.SetToolTip(IkLimitsLabel, Loc.T("yoink.editor.ik.limits.tip"));
         foreach (var limitBox in new[] { IkMinXBox, IkMinYBox, IkMinZBox, IkMaxXBox, IkMaxYBox, IkMaxZBox })
@@ -521,6 +874,14 @@ public partial class AnimationEditorWindow : Window
         ToolTipService.SetToolTip(CurveDragHorizontalButton, Loc.T("yoink.editor.curve.drag.horizontal.tip"));
         CurveDragVerticalText.Text = Loc.T("yoink.editor.curve.drag.vertical");
         ToolTipService.SetToolTip(CurveDragVerticalButton, Loc.T("yoink.editor.curve.drag.vertical.tip"));
+        CurveEasingLabel.Text = Loc.T("yoink.editor.curve.easing");
+        ToolTipService.SetToolTip(CurveEasingLabel, Loc.T("yoink.editor.curve.easing.tip"));
+        EasingSmoothText.Text = Loc.T("yoink.editor.curve.easing.smooth");
+        EasingBounceText.Text = Loc.T("yoink.editor.curve.easing.bounce");
+        EasingElasticText.Text = Loc.T("yoink.editor.curve.easing.elastic");
+        ToolTipService.SetToolTip(EasingSmoothButton, Loc.T("yoink.editor.curve.easing.smooth.tip"));
+        ToolTipService.SetToolTip(EasingBounceButton, Loc.T("yoink.editor.curve.easing.bounce.tip"));
+        ToolTipService.SetToolTip(EasingElasticButton, Loc.T("yoink.editor.curve.easing.elastic.tip"));
         UpdatePreviewMaxButton();
         IkBlendLabel.Text = Loc.T("yoink.editor.ik.blend");
         ToolTipService.SetToolTip(IkBlendBox, Loc.T("yoink.editor.ik.blend.tip"));
@@ -531,6 +892,8 @@ public partial class AnimationEditorWindow : Window
             ToolTipService.SetToolTip(targetBox, Loc.T("yoink.editor.ik.target.tip"));
         IkApplyText.Text = Loc.T("yoink.editor.ik.apply");
         ToolTipService.SetToolTip(IkApplyButton, Loc.T("yoink.editor.ik.apply.tip"));
+        RefreshIkExtraLanguage();
+        RefreshIkProLanguage();
         PoseLibNameLabel.Text = Loc.T("yoink.editor.poselib.name");
         ToolTipService.SetToolTip(PoseLibNameBox, Loc.T("yoink.editor.poselib.name"));
         PoseLibSaveText.Text = Loc.T("yoink.editor.poselib.save");
@@ -540,6 +903,12 @@ public partial class AnimationEditorWindow : Window
         PoseLibDeleteText.Text = Loc.T("yoink.editor.poselib.delete");
         ToolTipService.SetToolTip(PoseLibDeleteButton, Loc.T("yoink.editor.poselib.delete.tip"));
         ToolTipService.SetToolTip(PoseLibCombo, Loc.T("yoink.editor.poselib.load.tip"));
+        PoseMirrorLiveText.Text = Loc.T("yoink.editor.pose.mirrorLive");
+        ToolTipService.SetToolTip(PoseMirrorLiveCheck, Loc.T("yoink.editor.pose.mirrorLive.tip"));
+        DiagText.Text = Loc.T("yoink.editor.station.diag");
+        ToolTipService.SetToolTip(DiagButton, Loc.T("yoink.editor.station.diag.tip"));
+        VerifyText.Text = Loc.T("yoink.editor.station.verify");
+        ToolTipService.SetToolTip(VerifyButton, Loc.T("yoink.editor.station.verify.tip"));
         _updatingIk = true;
         try
         {
@@ -557,6 +926,8 @@ public partial class AnimationEditorWindow : Window
             int poleIndex = _ikPoleNodes.IndexOf(_session.IkPoleNode);
             IkPoleCombo.SelectedIndex = poleIndex >= 0 ? poleIndex : 0;
             IkPinToggle.IsChecked = _session.IkPinning;
+            IkHingeCombo.ItemsSource = new[] { Loc.T("yoink.editor.ik.hinge.free"), "X", "Y", "Z" };
+            IkHingeCombo.SelectedIndex = 0;
         }
         finally
         {
@@ -580,6 +951,7 @@ public partial class AnimationEditorWindow : Window
         ToolTipService.SetToolTip(AutoKeyCombo, Loc.T("yoink.editor.autokey.tip"));
         PoseToolLabel.Text = Loc.T("yoink.editor.pose.gizmo");
         ToolTipService.SetToolTip(PoseToolCombo, Loc.T("yoink.editor.pose.gizmo.tip"));
+        RefreshGizmoSpaceUi();
         _updatingPoseTool = true;
         try
         {
@@ -596,6 +968,7 @@ public partial class AnimationEditorWindow : Window
             _updatingPoseTool = false;
         }
         RefreshStationLanguage();
+        RefreshExtrasLanguage();
     }
 
     // ------------------------------------------------------------------ Refresh
@@ -717,6 +1090,7 @@ public partial class AnimationEditorWindow : Window
     private void SelectCurveRow(int rowIndex)
     {
         if (rowIndex < 0 || rowIndex >= _rows.Count) return;
+        _ikTargetSelected = false;
         _pickedBone = -1;
         _curveRowIndex = rowIndex;
         _updatingCurveCombos = true;
@@ -741,6 +1115,20 @@ public partial class AnimationEditorWindow : Window
         _propertyMarqueeEnd = p;
         UpdatePropertyMarqueeVisual();
         ApplyPropertyMarqueeSelection();
+        ApplySheetMarqueeFromPropertyPane();
+    }
+
+    /// <summary>While a box is dragged from the Properties panel the mouse is captured by the panel, so the
+    /// sheet never receives the drag. The same rectangle is translated to sheet coordinates and applied to the
+    /// sheet, which selects the keys and master node keys inside it.</summary>
+    private void ApplySheetMarqueeFromPropertyPane()
+    {
+        if (Sheet == null || PropertyPane == null || !_propertyMarqueeMoved) return;
+        Point start = PropertyPane.TranslatePoint(_propertyMarqueeStart, Sheet);
+        Point end = PropertyPane.TranslatePoint(_propertyMarqueeEnd, Sheet);
+        var rect = new Rect(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Abs(start.X - end.X), Math.Abs(start.Y - end.Y));
+        Sheet.SetExternalMarquee(rect);
+        Sheet.SelectInRegion(rect, _propertyMarqueeAdditive);
     }
 
     private void OnPropertyPaneMouseUp(object sender, MouseButtonEventArgs e)
@@ -753,8 +1141,17 @@ public partial class AnimationEditorWindow : Window
         if (_propertyMarqueeMoved)
         {
             ApplyPropertyMarqueeSelection();
+            ApplySheetMarqueeFromPropertyPane();
+            Sheet.SetExternalMarquee(null);
+            Sheet.Refresh();
+            UpdateSelection();
+            UpdateButtons();
             var first = _propertyItems.FirstOrDefault(i => _selectedPropertyRows.Contains(i.Index));
             if (first != null) SelectCurveRow(first.Index);
+        }
+        else
+        {
+            Sheet.SetExternalMarquee(null);
         }
         e.Handled = true;
     }
@@ -831,8 +1228,10 @@ public partial class AnimationEditorWindow : Window
         for (int index = 0; index < _rows.Count; index++)
         {
             var r = _rows[index];
-            string label = $"{r.NodeName} · {KindLabel(r.Kind)}";
+            string displayName = DisplayNodeName(r.NodeIndex, r.NodeName);
+            string label = $"{displayName} · {KindLabel(r.Kind)}";
             if (filter.Length > 0 &&
+                !displayName.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
                 !r.NodeName.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
                 !KindLabel(r.Kind).Contains(filter, StringComparison.OrdinalIgnoreCase)) continue;
             items.Add(new AnimationEditorPropertyItem
@@ -938,7 +1337,7 @@ public partial class AnimationEditorWindow : Window
         _updatingCurveCombos = true;
         try
         {
-            var items = _rows.Select(r => $"{r.NodeName} · {KindLabel(r.Kind)}").ToList();
+            var items = _rows.Select(r => $"{DisplayNodeName(r.NodeIndex, r.NodeName)} · {KindLabel(r.Kind)}").ToList();
             var current = CurveRowCombo.ItemsSource as IList<string>;
             if (current == null || !current.SequenceEqual(items))
                 CurveRowCombo.ItemsSource = items;
@@ -1029,10 +1428,20 @@ public partial class AnimationEditorWindow : Window
         if (changed) UpdatePreviewHandles();
     }
 
+    /// <summary>Light update while a selection rectangle moves: keys highlight live in both views, without
+    /// changing the curve row or rebuilding the panel on every mouse move.</summary>
+    private void OnSelectionPreview()
+    {
+        Sheet.InvalidateVisual();
+        Curve.InvalidateVisual();
+        UpdateSelection();
+    }
+
     private void OnSelectionChanged()
     {
         if (_session.SelectedKeys.Count > 0)
         {
+            _ikTargetSelected = false;
             _pickedBone = -1;
             foreach (var key in _session.SelectedKeys)
             {
@@ -1057,7 +1466,23 @@ public partial class AnimationEditorWindow : Window
     private void UpdateInfo()
     {
         AnimationNameText.Text = _session.Animation.Name;
-        EditorInfoText.Text = Loc.F("yoink.editor.info", _session.Fps.ToString("0.##", CultureInfo.InvariantCulture), _session.LastFrame);
+        double overlayMs = 0;
+        if (_preview != null && _preview.IsRendererReady && _preview.Renderer != null) overlayMs = _preview.Renderer.LastPoseBuildMs;
+        EditorInfoText.Text = Loc.F("yoink.editor.info", _session.Fps.ToString("0.##", CultureInfo.InvariantCulture), _session.LastFrame)
+            + " · " + Loc.F("yoink.editor.info.ms", overlayMs);
+    }
+
+    private double _lastShownOverlayMs = -1;
+
+    /// <summary>Updates the info line with the last preview overlay build time, only when it changed visibly.</summary>
+    private void UpdatePreviewMsText()
+    {
+        var renderer = _preview?.Renderer;
+        if (renderer == null) return;
+        double ms = renderer.LastPoseBuildMs;
+        if (Math.Abs(ms - _lastShownOverlayMs) < 0.05) return;
+        _lastShownOverlayMs = ms;
+        UpdateInfo();
     }
 
     private void UpdateFrameBox()
@@ -1359,6 +1784,7 @@ public partial class AnimationEditorWindow : Window
     private void CopySelected()
     {
         _session.CopySelectedKeys();
+        SaveKeyClipboard();
         UpdateSelection();
         UpdateButtons();
     }
@@ -1383,7 +1809,71 @@ public partial class AnimationEditorWindow : Window
 
     private void MirrorSelectedKeys()
     {
-        if (_session.MirrorSelectedKeys() > 0) RefreshAll();
+        if (_session.MirrorSelectedKeys(_mirrorOffsetFrames) > 0) RefreshAll();
+    }
+
+    /// <summary>Idea 4: drop-down with the undo labels; clicking one undoes back to that step.</summary>
+    private void OnUndoHistoryClick(object sender, RoutedEventArgs e)
+    {
+        var kinds = _session.UndoHistoryKinds;
+        if (kinds.Count == 0) return;
+        var menu = new ContextMenu();
+        int previewSteps = 0;
+        menu.Closed += (_, _) =>
+        {
+            if (previewSteps > 0 && _session.RedoTo(previewSteps) > 0)
+            {
+                previewSteps = 0;
+                RefreshAll();
+                UpdatePreviewHandles();
+            }
+        };
+        for (int i = 0; i < kinds.Count; i++)
+        {
+            int steps = i + 1;
+            string label = Loc.T("yoink.editor.undo.kind." + kinds[i].ToString().ToLowerInvariant());
+            var item = new MenuItem { Header = $"{i + 1}. {label}" };
+            // Hovering a step previews that state; leaving the menu restores the current state.
+            item.MouseEnter += (_, _) =>
+            {
+                if (previewSteps == steps) return;
+                if (previewSteps > 0 && _session.RedoTo(previewSteps) <= 0) return;
+                previewSteps = 0;
+                if (_session.UndoTo(steps) > 0)
+                {
+                    previewSteps = steps;
+                    RefreshAll();
+                    UpdatePreviewHandles();
+                }
+            };
+            item.Click += (_, _) =>
+            {
+                if (previewSteps > 0)
+                {
+                    _session.RedoTo(previewSteps);
+                    previewSteps = 0;
+                }
+                if (_session.UndoTo(steps) > 0)
+                {
+                    RefreshAll();
+                    UpdatePreviewHandles();
+                }
+                menu.IsOpen = false;
+            };
+            menu.Items.Add(item);
+        }
+        menu.PlacementTarget = UndoHistoryButton;
+        menu.IsOpen = true;
+    }
+
+    /// <summary>Idea 10: show or hide the X, Y and Z curves of the active row.</summary>
+    private void OnCurveAxisToggle(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not string tag || !int.TryParse(tag, out int axis)) return;
+        if (axis < 0 || axis > 2) return;
+        bool on = fe is System.Windows.Controls.Primitives.ToggleButton tb && tb.IsChecked == true;
+        Curve.SetAxisVisible(axis, on);
+        Curve.Refresh();
     }
 
     private void OnUndoClick(object sender, RoutedEventArgs e) => Undo();
@@ -1418,6 +1908,7 @@ public partial class AnimationEditorWindow : Window
     private void OnCurveRowChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingCurveCombos) return;
+        _ikTargetSelected = false;
         _pickedBone = -1;
         _curveRowIndex = CurveRowCombo.SelectedIndex;
         UpdateCurveView();
@@ -1436,6 +1927,49 @@ public partial class AnimationEditorWindow : Window
         Curve.Refresh();
         UpdateWeightBoxes();
         UpdateTangentBoxes();
+    }
+
+    private void OnEasingPresetClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string tag || !Enum.TryParse<EasingPreset>(tag, out var preset)) return;
+        var targets = _session.SelectedKeys.ToList();
+        if (targets.Count == 0)
+        {
+            SetStationMessage(Loc.T("yoink.editor.curve.easing.needKeys"));
+            return;
+        }
+        int shaped = _session.ApplyEasingPreset(targets, preset);
+        if (shaped <= 0)
+        {
+            SetStationMessage(Loc.T("yoink.editor.curve.easing.none"));
+            return;
+        }
+        SetStationMessage(Loc.F("yoink.editor.curve.easing.done", shaped));
+        Sheet.Refresh();
+        Curve.Refresh();
+        UpdateWeightBoxes();
+        UpdateTangentBoxes();
+        UpdateButtons();
+        UpdateGhosts();
+        UpdateMotionPath();
+        MarkPreviewDirty();
+    }
+
+    private void OnTransformToggle(object sender, RoutedEventArgs e)
+    {
+        if (TransformPanel == null) return;
+        TransformPanel.Visibility = TransformToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Adds a collapse chevron to the cards of the tool station so long groups can be folded.</summary>
+    private void SetupStationCardCollapse()
+    {
+        foreach (var title in new FrameworkElement[]
+                 {
+                     StationClipTitle, StationEventTitle, StationFootTitle, StationConstraintTitle,
+                     StationToolsTitle, IdeaCardTitle, StationLayerTitle
+                 })
+            CardCollapse.AttachFromTitle(title);
     }
 
     private void OnTangentModeClick(object sender, RoutedEventArgs e)
@@ -1727,6 +2261,7 @@ public partial class AnimationEditorWindow : Window
             return;
         }
         _preview.SetAnimationTime(PreviewTimeSeconds());
+        SyncComparePreview();
     }
 
     private void ApplyPreviewPose()
@@ -1741,6 +2276,7 @@ public partial class AnimationEditorWindow : Window
         _preview.SetPreviewAnimation(_session.BuildPreviewAnimation(), PreviewTimeSeconds());
         UpdatePreviewHandles();
         UpdateGhosts();
+        SyncComparePreview();
     }
 
     private void OnOnionToggle(object sender, RoutedEventArgs e) => UpdateGhosts();
@@ -1780,6 +2316,16 @@ public partial class AnimationEditorWindow : Window
                     ghosts.Add((pos, new Vector4(1f, 0.50f, 0.30f, 0.55f)));
             }
         }
+        if (_previewScene != null && IkTrailToggle?.IsChecked == true && _session.CurrentFrame > 0)
+        {
+            ResolveIkTarget(out int trailEnd, out _);
+            if (trailEnd >= 0)
+            {
+                var trailPositions = new Vector3[_previewScene.Nodes.Count];
+                if (_session.TryGetWorldPositionsAtFrame(_session.CurrentFrame - 1, trailPositions))
+                    ghosts.Add((trailPositions, new Vector4(0.90f, 0.45f, 1f, 0.45f)));
+            }
+        }
         if (_previewScene != null && ReferenceToggle.IsChecked == true)
         {
             var reference = SelectedReferenceClip();
@@ -1817,20 +2363,74 @@ public partial class AnimationEditorWindow : Window
         var renderer = _preview?.Renderer;
         if (renderer == null || _preview == null || !_preview.IsRendererReady) return;
         renderer.SetPoseHandles(_poseHandleNodes.Count > 0 ? _poseHandleNodes : null, _activeBone, -1, _session.ModifiedBones);
-        renderer.SetBoneGizmo(_activeBone, _gizmoMode);
+        renderer.SetBoneGizmoSpace(_gizmoWorldSpace);
         UpdateIkLimbUi();
-        ResolveIkTarget(out _, out int ikMid);
-        if (IkPanel.Visibility == Visibility.Visible && _activeBone >= 0)
+        ResolveIkTarget(out int ikEnd, out int ikMid);
+        bool ikActive = IkPanel.Visibility == Visibility.Visible && _activeBone >= 0;
+        if (!ikActive) _ikTargetSelected = false;
+        bool ikGizmo = IkGizmoActive() && ikEnd >= 0;
+        renderer.SetBoneGizmo(ikGizmo ? -1 : _activeBone, _gizmoMode);
+        if (ikActive)
         {
-            renderer.SetIkTarget(true, CurrentIkTargetWorld());
+            Vector3 ikTarget = CurrentIkTargetWorld();
+            renderer.SetIkTarget(true, ikTarget);
             if (ikMid >= 0) renderer.SetIkPole(true, CurrentIkPoleWorld());
             else renderer.SetIkPole(false, default);
+            if (ikGizmo) renderer.SetIkTargetGizmo(true, ikTarget, IkTargetGizmoAxes());
+            else renderer.SetIkTargetGizmo(false, default, null);
         }
         else
         {
             renderer.SetIkTarget(false, default);
             renderer.SetIkPole(false, default);
+            renderer.SetIkTargetGizmo(false, default, null);
         }
+        UpdateIkProOverlay(renderer);
+    }
+
+    private void RefreshGizmoSpaceUi()
+    {
+        if (GizmoSpaceText != null) GizmoSpaceText.Text = Loc.T(_gizmoWorldSpace ? "yoink.editor.gizmo.space.world" : "yoink.editor.gizmo.space.local");
+        if (GizmoSpaceButton != null)
+        {
+            _updatingGizmoSpace = true;
+            try { GizmoSpaceButton.IsChecked = _gizmoWorldSpace; }
+            finally { _updatingGizmoSpace = false; }
+            ToolTipService.SetToolTip(GizmoSpaceButton, Loc.T("yoink.editor.gizmo.space.tip"));
+        }
+    }
+
+    private void OnGizmoSpaceToggle(object sender, RoutedEventArgs e)
+    {
+        if (_updatingGizmoSpace) return;
+        _gizmoWorldSpace = GizmoSpaceButton.IsChecked == true;
+        RefreshGizmoSpaceUi();
+        UpdatePreviewHandles();
+    }
+
+    private bool IkGizmoActive() => _ikTargetSelected && _activeBone >= 0 && IkPanel.Visibility == Visibility.Visible;
+
+    private void SelectIkTargetHandle()
+    {
+        if (_gizmoMode != 1) SetGizmoMode(1);
+        _ikTargetSelected = true;
+        UpdatePreviewHandles();
+    }
+
+    private Vector3[] IkTargetGizmoAxes()
+    {
+        Vector3[] axes = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
+        if (_gizmoWorldSpace) return axes;
+        var renderer = _preview?.Renderer;
+        if (renderer == null || _previewScene == null || _previewScene.Nodes.Count == 0) return axes;
+        if (!renderer.TryGetNodeWorldRotation(0, out var rootRotation)) return axes;
+        var m = Matrix4x4.CreateFromQuaternion(rootRotation);
+        for (int i = 0; i < 3; i++)
+        {
+            Vector3 d = Vector3.TransformNormal(axes[i], m);
+            if (d.LengthSquared() > 1e-12f) axes[i] = Vector3.Normalize(d);
+        }
+        return axes;
     }
 
     private Vector3 CurrentIkTargetWorld()
@@ -1880,6 +2480,69 @@ public partial class AnimationEditorWindow : Window
         }
         finally { _updatingIk = false; }
         UpdateIkLimitBoxes();
+        UpdateIkFeatureUi();
+        UpdateIkExtraUi();
+        UpdateIkProUi();
+    }
+
+    /// <summary>Shows stretch, twist, foot roll, root motion and hinge values of the active limb and bone.</summary>
+    private void UpdateIkFeatureUi()
+    {
+        if (IkStretchBox == null) return;
+        ResolveIkTarget(out int endNode, out int mid);
+        bool has = _activeBone >= 0 && mid >= 0 && endNode >= 0 && _session.TryGetIkLimb(endNode, out _);
+        _updatingIk = true;
+        try
+        {
+            if (has && _session.TryGetIkLimb(endNode, out var setup))
+            {
+                IkStretchBox.Text = (setup.StretchMax * 100f).ToString("0.#", CultureInfo.InvariantCulture);
+                IkTwistBox.Text = (setup.TwistShare * 100f).ToString("0.#", CultureInfo.InvariantCulture);
+                IkFootRollToggle.IsChecked = setup.FootRoll;
+                IkRootMotionToggle.IsChecked = setup.FollowRootMotion;
+                IkElasticToggle.IsChecked = setup.Elastic;
+            }
+            else
+            {
+                IkStretchBox.Text = "0";
+                IkTwistBox.Text = "0";
+                IkFootRollToggle.IsChecked = false;
+                IkRootMotionToggle.IsChecked = false;
+                IkElasticToggle.IsChecked = false;
+            }
+            IkStretchBox.IsEnabled = has;
+            IkTwistBox.IsEnabled = has;
+            IkFootRollToggle.IsEnabled = has;
+            IkRootMotionToggle.IsEnabled = has;
+            IkElasticToggle.IsEnabled = has;
+            int hingeNode = IkLimitTargetNode();
+            int axis = hingeNode >= 0 && _session.TryGetJointHinge(hingeNode, out int hingeAxis) ? hingeAxis : -1;
+            if (IkHingeCombo.Items.Count > 0 && IkHingeCombo.SelectedIndex != axis + 1) IkHingeCombo.SelectedIndex = axis + 1;
+        }
+        finally { _updatingIk = false; }
+    }
+
+    private void OnIkFeatureLostFocus(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        UpdateIkFeatureUi();
+    }
+
+    private void OnIkFeatureKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ReadIkControls();
+            UpdateIkFeatureUi();
+            Sheet.Focus();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            UpdateIkFeatureUi();
+            Sheet.Focus();
+            e.Handled = true;
+        }
     }
 
     /// <summary>Bone used by the IK limit fields: the knee or elbow of the active limb, or the active bone.</summary>
@@ -1940,7 +2603,8 @@ public partial class AnimationEditorWindow : Window
     {
         endNode = _activeBone;
         midNode = -1;
-        if (_activeBone < 0 || _previewScene == null || _humanoid.Count == 0) return;
+        if (_activeBone < 0 || _previewScene == null) return;
+        if (_humanoid.Count == 0) { FillIkMidFallback(ref endNode, ref midNode); return; }
         string name = _activeBone < _previewScene.Nodes.Count ? _previewScene.Nodes[_activeBone].Name ?? "" : "";
         int suffix = name.IndexOf("_$AssimpFbx$", StringComparison.OrdinalIgnoreCase);
         if (suffix > 0) name = name[..suffix];
@@ -1954,7 +2618,7 @@ public partial class AnimationEditorWindow : Window
                 break;
             }
         }
-        if (id == null) return;
+        if (id == null) { FillIkMidFallback(ref endNode, ref midNode); return; }
         int Get(HumanBoneId bone) => _humanoid.TryGetValue(bone, out int found) ? found : -1;
         switch (id.Value)
         {
@@ -1993,12 +2657,21 @@ public partial class AnimationEditorWindow : Window
                 break;
             }
         }
+        FillIkMidFallback(ref endNode, ref midNode);
+    }
+
+    private void FillIkMidFallback(ref int endNode, ref int midNode)
+    {
+        if (midNode >= 0 || endNode < 0) return;
+        var chain = _session.IkChainNodes(endNode);
+        if (chain.Count > 0) midNode = chain[0];
     }
 
     private void OnPoseToolChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingPoseTool) return;
         _gizmoMode = Math.Clamp(PoseToolCombo.SelectedIndex, 0, 2);
+        if (_gizmoMode != 1) _ikTargetSelected = false;
         UpdatePreviewHandles();
     }
 
@@ -2006,6 +2679,7 @@ public partial class AnimationEditorWindow : Window
     private void SetGizmoMode(int mode)
     {
         _gizmoMode = Math.Clamp(mode, 0, 2);
+        if (_gizmoMode != 1) _ikTargetSelected = false;
         _updatingPoseTool = true;
         try { PoseToolCombo.SelectedIndex = _gizmoMode; }
         finally { _updatingPoseTool = false; }
@@ -2018,14 +2692,25 @@ public partial class AnimationEditorWindow : Window
         if (renderer == null) return false;
         if (_activeBone >= 0 && IkPanel.Visibility == Visibility.Visible)
         {
-            if (renderer.TryPickIkTarget(x, y) && BeginIkTargetDrag(x, y))
+            if (renderer.TryPickIkTarget(x, y))
             {
-                renderer.SetIkTargetHover(true);
-                renderer.SetIkPoleHover(false);
-                return true;
+                // Like a bone: clicking the IK handle selects it and shows the move handle on it.
+                if (!_ikTargetSelected) SelectIkTargetHandle();
+                if (BeginIkTargetDrag(x, y))
+                {
+                    renderer.SetIkTargetHover(true);
+                    renderer.SetIkPoleHover(false);
+                    renderer.SetBoneGizmoHover(-1);
+                    return true;
+                }
             }
             if (renderer.TryPickIkPole(x, y) && BeginIkPoleDrag(x, y))
             {
+                if (_ikTargetSelected)
+                {
+                    _ikTargetSelected = false;
+                    UpdatePreviewHandles();
+                }
                 renderer.SetIkPoleHover(true);
                 renderer.SetIkTargetHover(false);
                 return true;
@@ -2036,10 +2721,43 @@ public partial class AnimationEditorWindow : Window
             renderer.SetBoneGizmoHover(axis);
             return true;
         }
+        if (_activeBone >= 0 && MotionPathToggle.IsChecked == true && BeginMotionPathKeyDrag(x, y)) return true;
         int node = renderer.PickPoseHandle(x, y);
-        if (node < 0) return false;
+        if (node < 0)
+        {
+            // Idea 6: clicking the mesh selects the bone with the most skin weight on the nearest vertex.
+            int meshBone = renderer.PickMeshBone(x, y);
+            if (meshBone >= 0) SelectPreviewBone(meshBone);
+            else if (_ikTargetSelected)
+            {
+                _ikTargetSelected = false;
+                UpdatePreviewHandles();
+            }
+            return false;
+        }
         SelectPreviewBone(node);
         return BeginDirectPoseDrag(node, x, y);
+    }
+
+    /// <summary>Idea 9: starts dragging a motion path key point of the active bone in the preview.</summary>
+    private bool BeginMotionPathKeyDrag(float x, float y)
+    {
+        var renderer = _preview?.Renderer;
+        if (renderer == null || _activeBone < 0) return false;
+        if (!_session.TryGetMotionPathKeys(_activeBone, out var keys)) return false;
+        foreach (var key in keys)
+        {
+            if (!renderer.TryProjectToScreen(key.World, out float sx, out float sy)) continue;
+            if (MathF.Abs(sx - x) > 10f || MathF.Abs(sy - y) > 10f) continue;
+            if (!renderer.TryRayPlane(x, y, key.World, renderer.Camera.Forward, out var world)) return false;
+            _motionKeyDragBone = _activeBone;
+            _motionKeyDragFrame = key.Frame;
+            _motionKeyDragPlanePoint = key.World;
+            _motionKeyLastWorld = world;
+            _session.BeginEditGroup();
+            return true;
+        }
+        return false;
     }
 
     private bool BeginDirectPoseDrag(int node, float x, float y)
@@ -2063,28 +2781,57 @@ public partial class AnimationEditorWindow : Window
         if (!renderer.TryRayPlane(x, y, target, renderer.Camera.Forward, out var world)) return false;
         _ikTargetDrag = true;
         _ikTargetDragPlanePoint = target;
-        _ikTargetLastWorld = world;
+        // Grab offset: the drag starts exactly where the cursor hit, so the handle never jumps.
+        _ikTargetGrabOffset = world - target;
+        _ikTargetLastWorld = target;
         _ikTargetDragValue = target;
         _session.BeginEditGroup();
         return true;
     }
 
-    /// <summary>Starts dragging the green pole handle (knee or elbow direction) for the active IK chain.</summary>
+    /// <summary>Starts dragging the green pole handle (knee or elbow direction) for the active IK chain.
+    /// The handle orbits around the limb bone axis, which rotates the bend plane without jumps.</summary>
     private bool BeginIkPoleDrag(float x, float y)
     {
         var renderer = _preview?.Renderer;
         if (renderer == null || _activeBone < 0) return false;
-        ResolveIkTarget(out _, out int mid);
+        ResolveIkTarget(out int ikEnd, out int mid);
         if (mid < 0) return false;
         Vector3 pole = CurrentIkPoleWorld();
-        if (!renderer.TryRayPlane(x, y, pole, renderer.Camera.Forward, out var world)) return false;
+        _ikPoleOrbitValid = false;
+        if (_session.TryGetWorkingWorldPosition(mid, out var center))
+        {
+            Vector3 axis = IkChainAxis(ikEnd, mid);
+            Vector3 rel = pole - center;
+            Vector3 perp = rel - axis * Vector3.Dot(rel, axis);
+            float radius = perp.Length();
+            if (radius > 1e-4f)
+            {
+                _ikPoleOrbitValid = true;
+                _ikPoleOrbitUpper = center;
+                _ikPoleOrbitAxis = axis;
+                _ikPoleOrbitRadius = radius;
+                _ikPoleOrbitAxial = Vector3.Dot(rel, axis);
+                _ikPoleOrbitRef = Vector3.Normalize(perp);
+                Vector3 tangent = Vector3.Cross(axis, _ikPoleOrbitRef);
+                if (tangent.LengthSquared() < 1e-8f) tangent = Vector3.Cross(axis, Vector3.UnitY);
+                if (tangent.LengthSquared() < 1e-8f) tangent = Vector3.Cross(axis, Vector3.UnitZ);
+                _ikPoleOrbitTangent = Vector3.Normalize(tangent);
+                _ikPoleLastAngle = 0f;
+            }
+        }
+        if (!_ikPoleOrbitValid)
+        {
+            if (!renderer.TryRayPlane(x, y, pole, renderer.Camera.Forward, out var world)) return false;
+            _ikPoleDragPlanePoint = pole;
+            _ikPoleLastWorld = world;
+        }
         _ikPoleDrag = true;
-        _ikPoleDragPlanePoint = pole;
-        _ikPoleLastWorld = world;
         _ikPoleWorld = pole;
         _ikPoleWorldSet = true;
         _ikPoleEndForWorld = _activeBone;
         _session.IkPoleWorld = pole;
+        if (_session.TryGetIkLimb(ikEnd, out var draggedPoleLimb)) draggedPoleLimb.UsePoleNumeric = false;
         if (_session.IkPoleNode >= 0)
         {
             _session.IkPoleNode = -1;
@@ -2103,6 +2850,7 @@ public partial class AnimationEditorWindow : Window
         if (!renderer.TryGetBoneGizmoAxis(_activeBone, axis, out var origin, out var axisWorld, out float length)) return false;
         _gizmoDragAxis = axis;
         _gizmoDragBone = _activeBone;
+        _gizmoDragIkTarget = IkGizmoActive();
         _gizmoOrigin = origin;
         _gizmoAxisWorld = axisWorld;
         _gizmoPlanePoint = origin;
@@ -2122,17 +2870,131 @@ public partial class AnimationEditorWindow : Window
             var dir = new Vector2(tx - ox, ty - oy);
             if (dir.LengthSquared() > 1f) _gizmoAxisPx = Vector2.Normalize(dir);
         }
+        if (_gizmoDragIkTarget) _ikTargetDragValue = CurrentIkTargetWorld();
+        if (_gizmoMode == 0) InitGizmoRotationDrag(renderer, x, y, origin, axisWorld, length);
         return true;
+    }
+
+    /// <summary>Prepares the rotation ring drag. When the ring faces the camera the angle follows the pointer
+    /// angle around the projected center (steady, linear speed). When the ring is seen edge-on it uses a linear
+    /// tangent drag, so oblique rings no longer spin fast or jump.</summary>
+    private void InitGizmoRotationDrag(Renderer renderer, float x, float y, Vector3 origin, Vector3 axisWorld, float length)
+    {
+        _gizmoRotateUseScreen = false;
+        _gizmoRotateRawAngle = 0f;
+        _gizmoLastAngle = 0f;
+        _gizmoRotateOriginPx = default;
+        _gizmoRotatePrevPx = default;
+        _gizmoRotateTangentPx = new Vector2(1f, 0f);
+        _gizmoRotateAnglePerPx = 1f / 140f;
+        _gizmoRotateSign = 1f;
+        _gizmoRotateRadiusPx = 0f;
+        if (!renderer.TryProjectToScreen(origin, out float ox, out float oy)) return;
+        _gizmoRotateOriginPx = new Vector2(ox, oy);
+        float ring = length * 0.8f;
+        Vector3 u = MathF.Abs(axisWorld.Y) < 0.9f
+            ? Vector3.Normalize(Vector3.Cross(axisWorld, Vector3.UnitY))
+            : Vector3.Normalize(Vector3.Cross(axisWorld, Vector3.UnitX));
+        Vector3 v = Vector3.Normalize(Vector3.Cross(axisWorld, u));
+        float radiusPx = 0f;
+        if (renderer.TryProjectToScreen(origin + u * ring, out float ux, out float uy))
+            radiusPx = MathF.Max(radiusPx, MathF.Sqrt((ux - ox) * (ux - ox) + (uy - oy) * (uy - oy)));
+        if (renderer.TryProjectToScreen(origin + v * ring, out float vx, out float vy))
+            radiusPx = MathF.Max(radiusPx, MathF.Sqrt((vx - ox) * (vx - ox) + (vy - oy) * (vy - oy)));
+        _gizmoRotateRadiusPx = radiusPx;
+        Vector3 forward = Vector3.Normalize(renderer.Camera.Forward);
+        float facing = Vector3.Dot(forward, axisWorld);
+        var pointer = new Vector2(x - ox, y - oy);
+        if (MathF.Abs(facing) > 0.3f && radiusPx > 16f && pointer.Length() > radiusPx * 0.15f)
+        {
+            _gizmoRotateUseScreen = true;
+            _gizmoRotatePrevPx = pointer;
+            _gizmoRotateSign = facing > 0f ? 1f : -1f;
+            return;
+        }
+        // Edge-on ring: linear drag along the screen direction of the ring tangent at the click point.
+        Vector3 rel = _gizmoStartWorld - origin;
+        Vector3 perp = rel - axisWorld * Vector3.Dot(rel, axisWorld);
+        if (perp.LengthSquared() < 1e-10f) perp = u;
+        Vector3 tangent = Vector3.Normalize(Vector3.Cross(axisWorld, Vector3.Normalize(perp)));
+        if (renderer.TryProjectToScreen(origin + tangent * ring, out float tx, out float ty))
+        {
+            var dir = new Vector2(tx - ox, ty - oy);
+            if (dir.LengthSquared() > 1f) _gizmoRotateTangentPx = Vector2.Normalize(dir);
+        }
+        _gizmoRotateAnglePerPx = 1f / MathF.Max(radiusPx, 120f);
+    }
+
+    private float NextGizmoRotationStep(float x, float y)
+    {
+        if (_gizmoRotateUseScreen)
+        {
+            var cur = new Vector2(x - _gizmoRotateOriginPx.X, y - _gizmoRotateOriginPx.Y);
+            float deadZone = _gizmoRotateRadiusPx * 0.15f;
+            if (cur.LengthSquared() < deadZone * deadZone) return 0f;
+            float a0 = MathF.Atan2(_gizmoRotatePrevPx.Y, _gizmoRotatePrevPx.X);
+            float a1 = MathF.Atan2(cur.Y, cur.X);
+            float d = a1 - a0;
+            if (d > MathF.PI) d -= MathF.PI * 2f;
+            else if (d < -MathF.PI) d += MathF.PI * 2f;
+            _gizmoRotatePrevPx = cur;
+            d *= _gizmoRotateSign;
+            return Math.Clamp(d, -0.35f, 0.35f);
+        }
+        float dx = x - (float)_gizmoStartPixel.X;
+        float dy = y - (float)_gizmoStartPixel.Y;
+        _gizmoRotateRawAngle = (dx * _gizmoRotateTangentPx.X + dy * _gizmoRotateTangentPx.Y) * _gizmoRotateAnglePerPx;
+        return 0f;
+    }
+
+    private void ApplyIkTargetWorld(int ikEnd, Vector3 value)
+    {
+        if (ikEnd < 0) return;
+        if (_session.TryClampIkTarget(ikEnd, value, out var clamped)) value = clamped;
+        _ikTargetDragValue = value;
+        SetIkTargetBoxes(value);
+        if (_session.IkPinning) _session.SetIkPin(ikEnd, value);
+        if (_session.TryGetIkLimb(ikEnd, out var limb))
+        {
+            limb.Target = value;
+            if (limb.HasPole) _session.IkPoleWorld = limb.Pole;
+        }
+        if (_session.SolveIk(ikEnd, value)) RefreshPoseFast();
+        UpdatePreviewHandles();
     }
 
     private void OnPreviewPoseDrag(float x, float y, float totalDx, float totalDy)
     {
         if (_preview?.Renderer == null) return;
         var renderer = _preview.Renderer;
+        if (_motionKeyDragBone >= 0)
+        {
+            if (!renderer.TryRayPlane(x, y, _motionKeyDragPlanePoint, renderer.Camera.Forward, out var pathWorld)) return;
+            Vector3 pathDelta = pathWorld - _motionKeyLastWorld;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                Vector3 next = _motionKeyDragPlanePoint + pathDelta;
+                next = new Vector3(MathF.Round(next.X / 0.1f) * 0.1f, MathF.Round(next.Y / 0.1f) * 0.1f, MathF.Round(next.Z / 0.1f) * 0.1f);
+                pathDelta = next - _motionKeyDragPlanePoint;
+            }
+            if (pathDelta.LengthSquared() < 1e-14f) return;
+            _motionKeyDragPlanePoint += pathDelta;
+            _motionKeyLastWorld = pathWorld;
+            if (_session.SetPositionKeyWorld(_motionKeyDragBone, _motionKeyDragFrame, _motionKeyDragPlanePoint, true))
+            {
+                _poseDragChanged = true;
+                _session.SetCurrentFrame(_session.CurrentFrame);
+                RefreshPoseFast();
+                UpdateMotionPath();
+                UpdatePreviewHandles();
+            }
+            return;
+        }
         if (_ikTargetDrag)
         {
             ResolveIkTarget(out int ikEnd, out _);
-            if (ikEnd < 0 || !renderer.TryRayPlane(x, y, _ikTargetDragPlanePoint, renderer.Camera.Forward, out var targetWorld)) return;
+            if (ikEnd < 0 || !renderer.TryRayPlane(x, y, _ikTargetDragPlanePoint, renderer.Camera.Forward, out var hitWorld)) return;
+            Vector3 targetWorld = hitWorld - _ikTargetGrabOffset;
             Vector3 targetDelta = targetWorld - _ikTargetLastWorld;
             if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
             {
@@ -2143,22 +3005,45 @@ public partial class AnimationEditorWindow : Window
             if (targetDelta.LengthSquared() < 1e-14f) return;
             _ikTargetDragValue += targetDelta;
             _ikTargetLastWorld = targetWorld;
-            if (_session.TryClampIkTarget(ikEnd, _ikTargetDragValue, out var clamped)) _ikTargetDragValue = clamped;
-            SetIkTargetBoxes(_ikTargetDragValue);
-            if (_session.IkPinning) _session.SetIkPin(ikEnd, _ikTargetDragValue);
-            if (_session.TryGetIkLimb(ikEnd, out var targetLimb))
-            {
-                targetLimb.Target = _ikTargetDragValue;
-                if (targetLimb.HasPole) _session.IkPoleWorld = targetLimb.Pole;
-            }
-            if (_session.SolveIk(ikEnd, _ikTargetDragValue)) RefreshPoseFast();
-            UpdatePreviewHandles();
+            ApplyIkTargetWorld(ikEnd, _ikTargetDragValue);
             return;
         }
         if (_ikPoleDrag)
         {
             ResolveIkTarget(out int ikEnd, out _);
-            if (ikEnd < 0 || !renderer.TryRayPlane(x, y, _ikPoleDragPlanePoint, renderer.Camera.Forward, out var poleWorld)) return;
+            if (ikEnd < 0) return;
+            if (_ikPoleOrbitValid)
+            {
+                // Orbit the pole around the limb axis with the pointer angle, snapping with Ctrl.
+                if (!renderer.TryRayPlane(x, y, _ikPoleOrbitUpper, _ikPoleOrbitAxis, out var orbitHit)) return;
+                Vector3 rel = orbitHit - _ikPoleOrbitUpper;
+                Vector3 perp = rel - _ikPoleOrbitAxis * Vector3.Dot(rel, _ikPoleOrbitAxis);
+                if (perp.LengthSquared() < 1e-10f) return;
+                float angle = MathF.Atan2(Vector3.Dot(perp, _ikPoleOrbitTangent), Vector3.Dot(perp, _ikPoleOrbitRef));
+                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+                {
+                    float snap = MathF.PI / 12f;
+                    angle = MathF.Round(angle / snap) * snap;
+                }
+                if (MathF.Abs(angle - _ikPoleLastAngle) < 1e-5f) return;
+                _ikPoleLastAngle = angle;
+                Vector3 radial = (_ikPoleOrbitRef * MathF.Cos(angle) + _ikPoleOrbitTangent * MathF.Sin(angle)) * _ikPoleOrbitRadius;
+                _ikPoleWorld = _ikPoleOrbitUpper + _ikPoleOrbitAxis * _ikPoleOrbitAxial + radial;
+                _ikPoleWorldSet = true;
+                Vector3 orbitUse = _ikPoleWorld;
+                if (_session.TryClampIkPole(ikEnd, orbitUse, out var orbitClamped)) orbitUse = orbitClamped;
+                _session.IkPoleWorld = orbitUse;
+                if (_session.TryGetIkLimb(ikEnd, out var orbitLimb))
+                {
+                    orbitLimb.HasPole = true;
+                    orbitLimb.Pole = orbitUse;
+                }
+                Vector3 orbitTarget = _session.TryGetIkLimb(ikEnd, out var orbitLimbTarget) ? orbitLimbTarget.Target : CurrentIkTargetWorld();
+                if (_session.SolveIk(ikEnd, orbitTarget)) RefreshPoseFast();
+                UpdatePreviewHandles();
+                return;
+            }
+            if (!renderer.TryRayPlane(x, y, _ikPoleDragPlanePoint, renderer.Camera.Forward, out var poleWorld)) return;
             Vector3 poleDelta = poleWorld - _ikPoleLastWorld;
             if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
             {
@@ -2191,8 +3076,19 @@ public partial class AnimationEditorWindow : Window
             {
                 float dxPx = x - (float)_directLastPixel.X;
                 float dyPx = y - (float)_directLastPixel.Y;
-                if (MathF.Abs(dxPx) > 0.01f) directChanged |= _session.RotateBoneWorldAxis(directNode, renderer.Camera.Up, dxPx * 0.01f);
-                if (MathF.Abs(dyPx) > 0.01f) directChanged |= _session.RotateBoneWorldAxis(directNode, renderer.Camera.Right, dyPx * 0.01f);
+                float dxAngle = dxPx * 0.01f, dyAngle = dyPx * 0.01f;
+                if (MathF.Abs(dxAngle) > 0.0001f)
+                {
+                    bool rotated = _session.RotateBoneWorldAxis(directNode, renderer.Camera.Up, dxAngle);
+                    if (rotated && _poseMirrorLive) _session.MirrorRotateBoneWorldAxis(directNode, renderer.Camera.Up, dxAngle);
+                    directChanged |= rotated;
+                }
+                if (MathF.Abs(dyAngle) > 0.0001f)
+                {
+                    bool rotated = _session.RotateBoneWorldAxis(directNode, renderer.Camera.Right, dyAngle);
+                    if (rotated && _poseMirrorLive) _session.MirrorRotateBoneWorldAxis(directNode, renderer.Camera.Right, dyAngle);
+                    directChanged |= rotated;
+                }
                 _directLastPixel = new Point(x, y);
             }
             else if (_gizmoMode == 1)
@@ -2222,11 +3118,13 @@ public partial class AnimationEditorWindow : Window
         bool changed = false;
         if (_gizmoMode == 0)
         {
-            if (!renderer.TryRayPlane(x, y, _gizmoOrigin, renderer.Camera.Forward, out var world)) return;
-            Vector3 rel = world - _gizmoOrigin;
-            Vector3 perp = rel - _gizmoAxisWorld * Vector3.Dot(rel, _gizmoAxisWorld);
-            if (_gizmoStartPerp.LengthSquared() < 1e-10f || perp.LengthSquared() < 1e-10f) return;
-            float angle = MathF.Atan2(Vector3.Dot(Vector3.Cross(_gizmoStartPerp, perp), _gizmoAxisWorld), Vector3.Dot(_gizmoStartPerp, perp));
+            float step = NextGizmoRotationStep(x, y);
+            if (_gizmoRotateUseScreen)
+            {
+                if (MathF.Abs(step) < 1e-7f) return;
+                _gizmoRotateRawAngle += step;
+            }
+            float angle = _gizmoRotateRawAngle;
             if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
             {
                 float snap = MathF.PI / 12f;
@@ -2235,8 +3133,14 @@ public partial class AnimationEditorWindow : Window
             float delta = angle - _gizmoLastAngle;
             if (MathF.Abs(delta) > 1e-5f)
             {
-                changed = _session.RotateBoneAlongAxis(node, axis, delta);
-                if (changed) _gizmoLastAngle = angle;
+                changed = _gizmoWorldSpace
+                    ? _session.RotateBoneWorldAxis(node, _gizmoAxisWorld, delta)
+                    : _session.RotateBoneAlongAxis(node, axis, delta);
+                if (changed)
+                {
+                    if (_poseMirrorLive) _session.MirrorRotateBoneWorldAxis(node, _gizmoAxisWorld, delta);
+                    _gizmoLastAngle = angle;
+                }
             }
         }
         else if (_gizmoMode == 1)
@@ -2247,7 +3151,23 @@ public partial class AnimationEditorWindow : Window
             float delta = dist - _gizmoLastDist;
             if (MathF.Abs(delta) > 1e-5f)
             {
-                changed = _session.MoveBoneAlongAxis(node, axis, delta);
+                if (_gizmoDragIkTarget)
+                {
+                    ResolveIkTarget(out int ikEnd, out _);
+                    if (ikEnd < 0) return;
+                    _gizmoLastDist = dist;
+                    Vector3 desired = _ikTargetDragValue + _gizmoAxisWorld * delta;
+                    if (_session.TryClampIkTarget(ikEnd, desired, out var clamped)) desired = clamped;
+                    if (Vector3.DistanceSquared(desired, _ikTargetDragValue) > 1e-14f)
+                    {
+                        _ikTargetDragValue = desired;
+                        ApplyIkTargetWorld(ikEnd, desired);
+                    }
+                    return;
+                }
+                changed = _gizmoWorldSpace
+                    ? _session.MoveBoneWorldDelta(node, _gizmoAxisWorld * delta)
+                    : _session.MoveBoneAlongAxis(node, axis, delta);
                 if (changed) _gizmoLastDist = dist;
             }
         }
@@ -2283,9 +3203,17 @@ public partial class AnimationEditorWindow : Window
     private void OnPreviewPoseEnd()
     {
         bool grouped = false;
+        if (_motionKeyDragBone >= 0)
+        {
+            _motionKeyDragBone = -1;
+            _motionKeyDragFrame = -1;
+            grouped = true;
+        }
+        bool targetDragEnded = false;
         if (_ikTargetDrag)
         {
             _ikTargetDrag = false;
+            targetDragEnded = true;
             grouped = true;
         }
         if (_ikPoleDrag)
@@ -2302,9 +3230,11 @@ public partial class AnimationEditorWindow : Window
         {
             _gizmoDragAxis = -1;
             _gizmoDragBone = -1;
+            _gizmoDragIkTarget = false;
             grouped = true;
         }
         if (grouped) _session.EndEditGroup();
+        if (targetDragEnded) ApplyIkLiveMirrorAfterDrag();
         if (_poseDragChanged)
         {
             _poseDragChanged = false;
@@ -2351,6 +3281,7 @@ public partial class AnimationEditorWindow : Window
     private void SelectPreviewBone(int node)
     {
         if (_previewScene == null || node < 0 || node >= _previewScene.Nodes.Count) return;
+        _ikTargetSelected = false;
         _pickedBone = node;
         _curveRowIndex = IndexOfRowForNode(node);
         // Select the bone rows in the Properties list too, and bring them into view.
@@ -2379,6 +3310,8 @@ public partial class AnimationEditorWindow : Window
             _previewDirty = false;
             ApplyPreviewPose();
         }
+        UpdateIdeaFollowCamera();
+        UpdatePreviewMsText();
     }
 
     // ------------------------------------------------------------------ Pose and auto-key
@@ -2535,6 +3468,7 @@ public partial class AnimationEditorWindow : Window
         if (IkPanel == null) return;
         bool open = IkToggle.IsChecked == true;
         IkPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (!open) _ikTargetSelected = false;
         if (!open || _activeBone < 0)
         {
             UpdatePreviewHandles();
@@ -2636,7 +3570,28 @@ public partial class AnimationEditorWindow : Window
             Pole = setup.Pole,
             PoleFollowsBody = setup.PoleFollowsBody,
             PoleAnchorNode = setup.PoleAnchorNode,
-            PoleLocal = setup.PoleLocal
+            PoleLocal = setup.PoleLocal,
+            StretchMax = setup.StretchMax,
+            TwistShare = setup.TwistShare,
+            FootRoll = setup.FootRoll,
+            FollowRootMotion = setup.FollowRootMotion,
+            Elastic = setup.Elastic,
+            ToeNode = setup.ToeNode,
+            ChainLengthOverride = setup.ChainLengthOverride,
+            PoleNode = setup.PoleNode,
+            TargetFollowsBody = setup.TargetFollowsBody,
+            TargetAnchorNode = setup.TargetAnchorNode,
+            TargetLocal = setup.TargetLocal,
+            AvoidBodyCollision = setup.AvoidBodyCollision,
+            SoftLimitDeg = setup.SoftLimitDeg,
+            HasGroundPlane = setup.HasGroundPlane,
+            GroundY = setup.GroundY,
+            HasEndOrientation = setup.HasEndOrientation,
+            EndOrientation = setup.EndOrientation,
+            EndOrientationWeight = setup.EndOrientationWeight,
+            ClavicleAssist = setup.ClavicleAssist,
+            ClavicleThreshold = setup.ClavicleThreshold,
+            HipCompensation = setup.HipCompensation
         };
         foreach (var key in setup.BlendKeys) copy.BlendKeys[key.Key] = key.Value;
         _ikRigClipboard = copy;
@@ -2665,6 +3620,12 @@ public partial class AnimationEditorWindow : Window
             foreach (var key in source.BlendKeys) target.BlendKeys[key.Key] = key.Value;
             _session.SetIkLimbPole(endNode, source.HasPole ? source.Pole : null);
             if (source.HasPole && source.PoleFollowsBody) _session.SetIkLimbPoleFollowsBody(endNode, true);
+            _session.SetIkLimbStretchMax(endNode, source.StretchMax);
+            _session.SetIkLimbTwistShare(endNode, source.TwistShare);
+            _session.SetIkLimbFootRoll(endNode, source.FootRoll);
+            _session.SetIkLimbElastic(endNode, source.Elastic);
+            _session.SetIkLimbFollowRootMotion(endNode, source.FollowRootMotion);
+            if (source.ToeNode >= 0) target.ToeNode = source.ToeNode;
         }
         _session.BeginEditGroup();
         _session.SolveIkLimbs();
@@ -2703,7 +3664,10 @@ public partial class AnimationEditorWindow : Window
             SetIkStatus(Loc.T("yoink.editor.ik.status.bakeNone"));
             return;
         }
-        int baked = _session.BakeIkLimbs();
+        int bakeFrom = -1, bakeTo = -1;
+        if (int.TryParse((IkBakeFromBox.Text ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedFrom)) bakeFrom = parsedFrom;
+        if (int.TryParse((IkBakeToBox.Text ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTo)) bakeTo = parsedTo;
+        int baked = _session.BakeIkLimbs(bakeFrom, bakeTo);
         if (baked > 0)
         {
             _session.SetCurrentFrame(_session.CurrentFrame);
@@ -2773,32 +3737,13 @@ public partial class AnimationEditorWindow : Window
 
     private void OnPreviewMaxClick(object sender, RoutedEventArgs e)
     {
-        _previewMaximized = !_previewMaximized;
-        ApplyPreviewMax();
-    }
-
-    private void ApplyPreviewMax()
-    {
-        if (_previewMaximized)
-        {
-            if (LeftColumn.ActualWidth > 0) _savedLeftWidth = new GridLength(LeftColumn.ActualWidth);
-            if (!double.IsNaN(PreviewColumn.ActualWidth) && PreviewColumn.ActualWidth > 0) _savedPreviewWidth = PreviewColumn.ActualWidth;
-            _savedLeftMinWidth = LeftColumn.MinWidth;
-            LeftColumn.MinWidth = 0;
-            LeftColumn.Width = new GridLength(0);
-            MainSplitterColumn.Width = new GridLength(0);
-            PreviewColumn.MinWidth = 0;
-            PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
-        }
-        else
-        {
-            LeftColumn.MinWidth = _savedLeftMinWidth;
-            LeftColumn.Width = _savedLeftWidth;
-            MainSplitterColumn.Width = new GridLength(5);
-            PreviewColumn.MinWidth = 220;
-            PreviewColumn.Width = new GridLength(_savedPreviewWidth);
-        }
+        _previewMaximized = Dock.ToggleMaximize(DockLayout.Preview);
         UpdatePreviewMaxButton();
+        if (IsLoaded)
+        {
+            Dispatcher.BeginInvoke(new Action(UpdateFrameWidth));
+            Sheet.Focus();
+        }
     }
 
     private void UpdatePreviewMaxButton()
@@ -2837,6 +3782,22 @@ public partial class AnimationEditorWindow : Window
                 _session.SetIkLimbPole(limbEnd, poleNodePos);
             bool poleFollowsBody = IkPoleBodyToggle.IsChecked == true;
             if (limbSetup.PoleFollowsBody != poleFollowsBody) _session.SetIkLimbPoleFollowsBody(limbEnd, poleFollowsBody);
+            float stretch = 0f;
+            if (float.TryParse(IkStretchBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float stretchVal) && float.IsFinite(stretchVal))
+                stretch = Math.Clamp(stretchVal / 100f, 0f, 1f);
+            if (MathF.Abs(limbSetup.StretchMax - stretch) > 1e-4f) _session.SetIkLimbStretchMax(limbEnd, stretch);
+            float twist = 0f;
+            if (float.TryParse(IkTwistBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float twistVal) && float.IsFinite(twistVal))
+                twist = Math.Clamp(twistVal / 100f, 0f, 0.5f);
+            if (MathF.Abs(limbSetup.TwistShare - twist) > 1e-4f) _session.SetIkLimbTwistShare(limbEnd, twist);
+            bool footRoll = IkFootRollToggle.IsChecked == true;
+            if (limbSetup.FootRoll != footRoll) _session.SetIkLimbFootRoll(limbEnd, footRoll);
+            bool elastic = IkElasticToggle.IsChecked == true;
+            if (limbSetup.Elastic != elastic) _session.SetIkLimbElastic(limbEnd, elastic);
+            bool followRoot = IkRootMotionToggle.IsChecked == true;
+            if (limbSetup.FollowRootMotion != followRoot) _session.SetIkLimbFollowRootMotion(limbEnd, followRoot);
+            ReadIkExtraControls(limbEnd);
+            ReadIkProControls(limbEnd);
         }
         if (IkPlaneCombo.SelectedIndex >= 0)
         {
@@ -2860,6 +3821,11 @@ public partial class AnimationEditorWindow : Window
                     _session.IkPoleWorld = null;
                 }
             }
+            if (limbEnd >= 0 && _session.TryGetIkLimb(limbEnd, out var poleLimb))
+            {
+                int wantedPoleNode = _session.IkPoleNode;
+                if (wantedPoleNode != poleLimb.PoleNode) _session.SetIkLimbPoleNode(limbEnd, wantedPoleNode);
+            }
         }
         bool pin = IkPinToggle.IsChecked == true;
         if (pin != _session.IkPinning)
@@ -2878,6 +3844,13 @@ public partial class AnimationEditorWindow : Window
             {
                 _session.ClearIkPins();
             }
+        }
+        int hingeNode = IkLimitTargetNode();
+        if (hingeNode >= 0 && IkHingeCombo.SelectedIndex >= 0)
+        {
+            int hingeAxis = IkHingeCombo.SelectedIndex - 1;
+            int currentAxis = _session.TryGetJointHinge(hingeNode, out int existingHinge) ? existingHinge : -1;
+            if (hingeAxis != currentAxis) _session.SetJointHinge(hingeNode, hingeAxis);
         }
         UpdatePreviewHandles();
     }
@@ -2969,7 +3942,62 @@ public partial class AnimationEditorWindow : Window
             _updatingPoseLib = false;
         }
         UpdatePoseLibraryButtons();
+        RebuildPoseThumbnails();
     }
+
+    /// <summary>Idea 7: small stick-figure previews of the saved poses; a click pastes that pose.</summary>
+    private void RebuildPoseThumbnails()
+    {
+        if (PoseLibThumbs == null) return;
+        PoseLibThumbs.Children.Clear();
+        if (_previewScene == null) return;
+        for (int i = 0; i < _poseLibrary.Entries.Count; i++)
+        {
+            int index = i;
+            var entry = _poseLibrary.Entries[i];
+            var image = new Image
+            {
+                Width = 46,
+                Height = 46,
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                Source = BuildPoseThumbnail(entry.Pose)
+            };
+            ToolTipService.SetToolTip(image, entry.Name);
+            image.MouseLeftButtonDown += (_, _) =>
+            {
+                if (index < 0 || index >= _poseLibrary.Entries.Count) return;
+                _session.PastePose(_poseLibrary.Entries[index].Pose);
+                RefreshAll();
+                UpdatePreviewHandles();
+            };
+            PoseLibThumbs.Children.Add(image);
+        }
+    }
+
+    private ImageSource BuildPoseThumbnail(PoseData pose)
+    {
+        const double size = 46;
+        var group = new DrawingGroup();
+        var background = new GeometryDrawing(new SolidColorBrush(Color.FromRgb(0x1B, 0x1F, 0x26)), null, new RectangleGeometry(new Rect(0, 0, size, size)));
+        group.Children.Add(background);
+        var pen = new Pen(new SolidColorBrush(Color.FromRgb(0x8E, 0xC5, 0xFF)), 1.6);
+        pen.Freeze();
+        if (_previewScene != null)
+        {
+            foreach (var segment in PoseThumbnails.Build(_previewScene, pose))
+            {
+                var line = new LineGeometry(new Point(segment.X1 * size, segment.Y1 * size), new Point(segment.X2 * size, segment.Y2 * size));
+                line.Freeze();
+                group.Children.Add(new GeometryDrawing(null, pen, line));
+            }
+        }
+        var image = new DrawingImage(group);
+        image.Freeze();
+        return image;
+    }
+
+    private void OnPoseMirrorLiveChanged(object sender, RoutedEventArgs e) => _poseMirrorLive = PoseMirrorLiveCheck.IsChecked == true;
 
     private void OnPoseLibSaveClick(object sender, RoutedEventArgs e) => SavePoseFromUi();
 
@@ -3002,7 +4030,7 @@ public partial class AnimationEditorWindow : Window
     private void LoadSelectedPose()
     {
         if (PoseLibCombo.SelectedIndex < 0 || PoseLibCombo.SelectedIndex >= _poseLibrary.Entries.Count) return;
-        _session.PastePose(_poseLibrary.Entries[PoseLibCombo.SelectedIndex].Pose);
+        _session.PastePose(_poseLibrary.Entries[PoseLibCombo.SelectedIndex].Pose, false, PoseBlendWeight());
         RefreshAll();
     }
 
@@ -3055,6 +4083,7 @@ public partial class AnimationEditorWindow : Window
         }
         _playTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(1000.0 / Math.Max(1.0, _session.Fps), 8, 1000));
         _playTimer.Start();
+        StartAudioAt(start);
         UpdatePlayButton();
         Sheet.Refresh();
         UpdateFrameBox();
@@ -3065,14 +4094,17 @@ public partial class AnimationEditorWindow : Window
     {
         _playing = false;
         _playTimer?.Stop();
+        StopAudio();
         UpdatePlayButton();
     }
 
     private void OnPlayTick()
     {
         if (!_playing) return;
+        RecordLivePoseBeforeAdvance();
         bool continuing = _session.AdvancePlaybackFrame(_session.Loop);
         if (!continuing) StopPlayback();
+        SyncAudioToFrame(_session.CurrentFrame);
         Sheet.Refresh();
         UpdateFrameBox();
         UpdatePreviewTime();
@@ -3103,10 +4135,11 @@ public partial class AnimationEditorWindow : Window
             _appSettings.AnimationEditorWindowHeight = height;
             _appSettings.AnimationEditorWindowMaximized = maximized;
         }
-        if (!_previewMaximized && PreviewColumn.ActualWidth > 0) _appSettings.AnimationEditorPreviewWidth = PreviewColumn.ActualWidth;
-        if (CurveRow.ActualHeight > 0) _appSettings.AnimationEditorCurveHeight = CurveRow.ActualHeight;
-        if (AssistantRow.ActualHeight > 0) _appSettings.AnimationEditorAssistantHeight = AssistantRow.ActualHeight;
-        if (_session.HasIkLimbs || _session.JointLimitNodes.Any()) SaveIkRigForCurrentClip();
+        _appSettings.AnimationEditorDockLayout = Dock.Layout.ToJson();
+        Dock.CloseFloatingWindows();
+        if (_session.HasIkLimbs || _session.JointLimitNodes.Any() || _session.JointHingeNodes.Any()) SaveIkRigForCurrentClip();
+        _autosaveTimer?.Stop();
+        ClearAutosave();
         _appSettings.Save();
         base.OnClosing(e);
     }
@@ -3114,6 +4147,10 @@ public partial class AnimationEditorWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         StopPlayback();
+        _clipThumbTimer?.Stop();
+        try { CloseAllAudioTracks(); } catch { /* ignore audio close errors */ }
+        DisposeCompareViewport();
+        try { _preview?.Dispose(); } catch { /* preview already closed with the window */ }
         base.OnClosed(e);
     }
 
@@ -3132,6 +4169,7 @@ public partial class AnimationEditorWindow : Window
         }
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        if (TryHandleEditorShortcut(key, e)) return;
         if (ctrl && shift)
         {
             switch (key)
@@ -3166,6 +4204,10 @@ public partial class AnimationEditorWindow : Window
                 break;
             case Key.Space:
                 TogglePlayback();
+                e.Handled = true;
+                break;
+            case Key.B when !ctrl:
+                ToggleBoxSelectMode();
                 e.Handled = true;
                 break;
             case Key.W when !ctrl:
@@ -3567,7 +4609,9 @@ public partial class AnimationEditorWindow : Window
         RootLabel.Text = Loc.T("yoink.editor.station.root");
         RootExtractText.Text = Loc.T("yoink.editor.station.root.extract");
         ToolTipService.SetToolTip(RootExtractButton, Loc.T("yoink.editor.station.root.extract.tip"));
-        ToleranceLabel.Text = Loc.T("yoink.editor.station.tolerance");
+        SimplifyLevelLabel.Text = Loc.T("yoink.editor.station.simplify.level");
+        ToolTipService.SetToolTip(SimplifyLevelSlider, Loc.T("yoink.editor.station.simplify.level.tip"));
+        SimplifyPercentText.Text = $"{Math.Round(SimplifyLevelSlider.Value):0}%";
         SimplifyText.Text = Loc.T("yoink.editor.station.simplify");
         ToolTipService.SetToolTip(SimplifyButton, Loc.T("yoink.editor.station.simplify.tip"));
         ResampleText.Text = Loc.T("yoink.editor.station.resample");
@@ -3683,6 +4727,7 @@ public partial class AnimationEditorWindow : Window
         {
             _updatingStation = false;
         }
+        RefreshExtrasUi();
     }
 
     private string ConstraintLabel(AnimationConstraintData c)
@@ -3957,6 +5002,7 @@ public partial class AnimationEditorWindow : Window
         if (float.TryParse(GroundYBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && float.IsFinite(parsed)) groundY = parsed;
         int solved = _session.PutFeetOnGround(groundY, FootPinCheck.IsChecked == true);
         SetStationMessage(solved > 0 ? Loc.F("yoink.editor.station.foot.done", solved) : Loc.T("yoink.editor.station.foot.none"));
+        UpdateFootContacts();
         RefreshAll();
         Sheet.Refresh();
     }
@@ -3965,6 +5011,7 @@ public partial class AnimationEditorWindow : Window
     {
         int cleared = _session.ClearPins();
         SetStationMessage(Loc.F("yoink.editor.station.foot.cleared", cleared));
+        UpdateFootContacts();
         RefreshStationUi();
     }
 
@@ -4006,29 +5053,35 @@ public partial class AnimationEditorWindow : Window
         RefreshAll();
     }
 
+    private void OnSimplifyLevelChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SimplifyPercentText != null) SimplifyPercentText.Text = $"{Math.Round(e.NewValue):0}%";
+        _pendingSimplifyStrength = -1f;
+    }
+
     private void OnSimplifyClick(object sender, RoutedEventArgs e)
     {
-        float tolerance = 0.001f;
-        if (float.TryParse(ToleranceBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && float.IsFinite(parsed)) tolerance = parsed;
-        // First click shows how many keys would go; a second click with the same tolerance applies it.
-        if (_pendingSimplifyTolerance < 0f || MathF.Abs(_pendingSimplifyTolerance - tolerance) > 1e-9f)
+        float strength = (float)Math.Clamp(SimplifyLevelSlider.Value / 100.0, 0.0, 1.0);
+        bool ikBoost = _session.HasIkSimplifyDrivenBones;
+        // First click shows how many keys would go; a second click with the same level applies it.
+        if (_pendingSimplifyStrength < 0f || MathF.Abs(_pendingSimplifyStrength - strength) > 1e-4f)
         {
-            int preview = _session.PreviewSimplifyCurves(tolerance);
+            int preview = _session.PreviewSimplifyCurvesSmart(strength);
             if (preview <= 0)
             {
-                _pendingSimplifyTolerance = -1f;
+                _pendingSimplifyStrength = -1f;
                 SetStationMessage(Loc.T("yoink.editor.station.simplify.none"));
                 RefreshStationUi();
                 return;
             }
-            _pendingSimplifyTolerance = tolerance;
-            SetStationMessage(Loc.F("yoink.editor.station.simplify.preview", preview));
+            _pendingSimplifyStrength = strength;
+            SetStationMessage(Loc.F(ikBoost ? "yoink.editor.station.simplify.preview.ik" : "yoink.editor.station.simplify.preview", preview));
             RefreshStationUi();
             return;
         }
-        _pendingSimplifyTolerance = -1f;
-        int removed = _session.SimplifyCurves(tolerance);
-        SetStationMessage(Loc.F("yoink.editor.station.simplify.done", removed));
+        _pendingSimplifyStrength = -1f;
+        int removed = _session.SimplifyCurvesSmart(strength);
+        SetStationMessage(Loc.F(ikBoost ? "yoink.editor.station.simplify.done.ik" : "yoink.editor.station.simplify.done", removed));
         RefreshAll();
         Sheet.Refresh();
         Curve.Refresh();
@@ -4055,9 +5108,14 @@ public partial class AnimationEditorWindow : Window
         if (_updatingStation) return;
         _referenceIndex = Math.Clamp(ReferenceCombo.SelectedIndex, 0, _referenceClips.Count);
         UpdateGhosts();
+        RefreshCompareScene();
     }
 
-    private void OnReferenceToggle(object sender, RoutedEventArgs e) => UpdateGhosts();
+    private void OnReferenceToggle(object sender, RoutedEventArgs e)
+    {
+        UpdateGhosts();
+        RefreshCompareScene();
+    }
 
     private void OnHideNonDeformClick(object sender, RoutedEventArgs e)
     {
@@ -4070,6 +5128,57 @@ public partial class AnimationEditorWindow : Window
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>Idea 16: diagnostic report of the current clip in a message box.</summary>
+    private void OnDiagClick(object sender, RoutedEventArgs e)
+    {
+        string report = AnimationExportDiagnostics.BuildReport(_session.Animation, _previewScene);
+        SetStationMessage(Loc.T("yoink.editor.station.diag.done"));
+        RefreshStationUi();
+        System.Windows.MessageBox.Show(this, report, Loc.T("yoink.editor.station.diag"), MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>Idea 17: reloads an exported file and compares its poses with the current clip.</summary>
+    private void OnVerifyClick(object sender, RoutedEventArgs e)
+    {
+        if (_previewScene == null)
+        {
+            SetStationMessage(Loc.T("yoink.editor.station.verify.none"));
+            RefreshStationUi();
+            return;
+        }
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = Loc.T("yoink.editor.station.verify"),
+            Filter = "FBX (*.fbx)|*.fbx|All files (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var exportedScene = ModelLoader.Load(dlg.FileName);
+            var exported = exportedScene.Animations.FirstOrDefault(a => string.Equals(a.Name, _session.Animation.Name, StringComparison.OrdinalIgnoreCase))
+                ?? exportedScene.Animations.FirstOrDefault();
+            if (exported == null)
+            {
+                SetStationMessage(Loc.T("yoink.editor.station.verify.noAnim"));
+                RefreshStationUi();
+                return;
+            }
+            var result = AnimationExportVerifier.Compare(_session.Animation, _previewScene, exported, exportedScene);
+            string message = result.Ok
+                ? Loc.F("yoink.editor.station.verify.ok", result.MaxError)
+                : Loc.F("yoink.editor.station.verify.bad", result.MaxError, result.WorstBone);
+            SetStationMessage(message);
+            RefreshStationUi();
+            System.Windows.MessageBox.Show(this, message, Loc.T("yoink.editor.station.verify"), MessageBoxButton.OK,
+                result.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex)
+        {
+            SetStationMessage(Loc.F("yoink.editor.station.verify.error", ex.Message));
+            RefreshStationUi();
+        }
+    }
 
     // ------------------------------------------------------------------ Window chrome (resize and maximize)
 

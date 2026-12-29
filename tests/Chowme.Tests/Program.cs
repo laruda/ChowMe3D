@@ -8,6 +8,13 @@ using Chowme.Rendering;
 
 // Anime slider tests: Softness and Rim lighting mix must change rendered pixels, progressively.
 // Usage: --slider-test
+if (args.Length >= 1 && args[0] == "--yoink-test")
+{
+    int yoinkFailures = Chowme.Tests.YoinkIdeasTests.Run();
+    Console.WriteLine(yoinkFailures == 0 ? "yoink-test: all passed" : $"yoink-test: {yoinkFailures} failed");
+    return yoinkFailures == 0 ? 0 : 1;
+}
+
 if (args.Length >= 1 && args[0] == "--slider-test")
 {
     string root = Environment.CurrentDirectory;

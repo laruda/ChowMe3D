@@ -207,6 +207,7 @@ public partial class YoinkWindow : Window
         _appSettings = appSettings;
         _backend = backend;
         InitializeComponent();
+        SetupCardCollapse();
         _shortcuts = YoinkShortcuts.LoadOrCreate(AppSettings.YoinkShortcutsPath, out _shortcutWarnings);
         var placement = WindowPlacement.Resolve(_appSettings.YoinkWindowLeft, _appSettings.YoinkWindowTop,
             _appSettings.YoinkWindowWidth, _appSettings.YoinkWindowHeight, MinWidth, MinHeight, 1480, 920);
@@ -318,6 +319,7 @@ public partial class YoinkWindow : Window
         AddSelectedButton.ToolTip = Loc.T("yoink.add.tip");
         AddAllText.Text = Loc.T("yoink.addAll");
         AddAllButton.ToolTip = Loc.T("yoink.addAll.tip");
+        RefreshItemLanguage();
         TargetAnimsTitle.Text = Loc.T("yoink.targetAnims.title");
         TargetAnimsEmptyText.Text = Loc.T("yoink.targetAnims.empty");
         RemoveAddedText.Text = Loc.T("yoink.targetAnims.remove");
@@ -486,6 +488,7 @@ public partial class YoinkWindow : Window
             TransformToggle.IsChecked = false;
             SetPoseEditMode(false, silent: true);
         }
+        if (!editing && _itemAdjustMode) SetItemAdjustMode(false, silent: true);
     }
 
     private OpenFileDialog CreateOpenDialog()
@@ -590,9 +593,16 @@ public partial class YoinkWindow : Window
         {
             var scene = await Task.Run(() => ModelLoader.Load(path));
             _target = scene;
+            _pristineTarget = SceneCloner.Clone(scene);
             _originalAnims.Clear();
             _originalAnims.AddRange(scene.Animations);
             _addedTakes.Clear();
+            _handItems.Clear();
+            _itemModels.Clear();
+            _itemAdjustSelected = null;
+            _itemModel = null;
+            _itemPath = "";
+            _itemParentIndex = -1;
             _undoStack.Clear();
             _draft = null;
             _syncTake = null;
@@ -610,11 +620,14 @@ public partial class YoinkWindow : Window
             AutoMap();
             string? autoProfileStatus = TryAutoApplyProfile();
             RefreshMappingRows();
+            int reloadedItems = await ApplySavedHandItemsAsync();
             RefreshAnimList();
             RefreshTargetAnimList();
+            RefreshItemUi();
             UpdateInfo();
             UpdateStatus();
             if (autoProfileStatus != null) StatusText.Text = autoProfileStatus;
+            else if (reloadedItems > 0) StatusText.Text = Loc.F("yoink.item.reloaded", reloadedItems);
         }
         catch (Exception ex)
         {
@@ -1247,6 +1260,17 @@ public partial class YoinkWindow : Window
     }
 
     /// <summary>Shows or hides the body of the bone mapping card; the mapping itself is kept.</summary>
+    /// <summary>Adds a collapse chevron to the left panel cards so long sections can be folded.</summary>
+    private void SetupCardCollapse()
+    {
+        CardCollapse.Attach(TargetCard, TargetTitle);
+        CardCollapse.Attach(ItemCard, ItemTitle);
+        CardCollapse.Attach(SourceCard, SourceTitle);
+        CardCollapse.Attach(AnimsCard, AnimsTitle);
+        CardCollapse.Attach(TargetAnimsCard, TargetAnimsTitle);
+        CardCollapse.Attach(EditingCard, EditingTitle);
+    }
+
     private void ApplyMappingCollapsed()
     {
         if (MappingBody == null || MappingToggleText == null) return;
@@ -1315,17 +1339,19 @@ public partial class YoinkWindow : Window
 
     private void OnSaveProfileClick(object sender, RoutedEventArgs e)
     {
-        if (MappedPairCount() == 0 || (_target == null && _source == null))
+        bool hasExtras = (_target != null && _handItems.Count > 0) || _addedTakes.Any(t => t.Source == null && t.Animation.Playable);
+        if ((MappedPairCount() == 0 && !hasExtras) || (_target == null && _source == null))
         {
             StatusText.Text = Loc.T("yoink.profile.needMapping");
             return;
         }
         var profile = YoinkProfile.FromMapping(_target, _source, _targetMap, _sourceMap);
-        if (profile.Bones.Count == 0)
+        if (profile.Bones.Count == 0 && !hasExtras)
         {
             StatusText.Text = Loc.T("yoink.profile.needMapping");
             return;
         }
+        PopulateProfileExtras(profile);
         var dlg = new SaveFileDialog
         {
             Title = Loc.T("yoink.profile.saveTitle"),
@@ -1349,7 +1375,11 @@ public partial class YoinkWindow : Window
             profile.Save(path);
             YoinkProfileStore.Remember(AppSettings.YoinkProfileIndexPath, path, profile);
             RefreshRecentProfiles();
-            StatusText.Text = Loc.F("yoink.profile.saved", path);
+            int extraItems = profile.HandItems.Count;
+            int extraAnims = profile.AddedAnimations.Count;
+            StatusText.Text = extraItems + extraAnims > 0
+                ? Loc.F("yoink.profile.savedExtras", path, extraItems, extraAnims)
+                : Loc.F("yoink.profile.saved", path);
         }
         catch (Exception ex)
         {
@@ -1443,11 +1473,13 @@ public partial class YoinkWindow : Window
             RefreshRecentProfiles();
             RefreshMappingRows();
             RemapAddedTakes();
+            var extras = ApplyProfileExtras(profile);
             UpdateInfo();
             UpdateStatus();
             string text = Loc.F("yoink.profile.loaded", profile.DisplayName(path), result.Pairs, HumanoidRigDetector.AllBones.Length);
             string diff = DescribeProfileResult(result);
             if (diff.Length > 0) text += "\n" + diff;
+            if (extras.Items + extras.Animations > 0) text += "\n" + Loc.F("yoink.profile.extrasLoaded", extras.Items, extras.Animations);
             StatusText.Text = text;
         }
         catch (Exception ex)
@@ -2196,6 +2228,7 @@ public partial class YoinkWindow : Window
         DuplicateAddedButton.IsEnabled = addedIndex >= 0;
         ApplySettingsButton.IsEnabled = addedIndex >= 0 && _addedTakes.Where((_, i) => i != addedIndex).Any(t => t.Source != null);
         ResetAddedButton.IsEnabled = addedIndex >= 0 && _addedTakes[addedIndex].Source != null;
+        NewAnimButton.IsEnabled = _target != null && !_exporting;
     }
 
     /// <summary>Index of the selected added take in <see cref="_addedTakes"/>, or -1 when an original or nothing is selected.</summary>
@@ -2603,6 +2636,7 @@ public partial class YoinkWindow : Window
             if (_poseSession == null && EditableTargetIndex() < 0) SetPoseEditMode(false, silent: true);
             else RefreshPoseHandles();
         }
+        if (_itemAdjustMode) RefreshItemAdjustHandles();
         UpdatePlayButton();
         UpdatePreviewInfo();
         UpdateTimeline();
@@ -3221,6 +3255,7 @@ public partial class YoinkWindow : Window
             SetPoseEditMode(false, silent: true);
             return;
         }
+        if (_itemAdjustMode) SetItemAdjustMode(false, silent: true);
         if (EditableTargetIndex() < 0 || PoseHandleNodes().Count == 0)
         {
             TransformToggle.IsChecked = false;
@@ -3297,6 +3332,7 @@ public partial class YoinkWindow : Window
 
     private void OnPoseHover(float x, float y)
     {
+        if (_itemAdjustMode) { OnItemAdjustHover(x, y); return; }
         if (!_poseEditing || _preview.Renderer == null) return;
         int node = _preview.Renderer.PickPoseHandle(x, y);
         _preview.Renderer.SetPoseHover(node);
@@ -3305,6 +3341,7 @@ public partial class YoinkWindow : Window
     /// <summary>Transform mode press: grabs the bone handle under the cursor and starts a pose edit session.</summary>
     private bool OnPoseEditStart(float x, float y)
     {
+        if (_itemAdjustMode) return ItemAdjustStart(x, y);
         if (!_poseEditing || _target == null || _preview.Renderer == null) return false;
         int index = EditableTargetIndex();
         if (index < 0)
@@ -3330,6 +3367,7 @@ public partial class YoinkWindow : Window
     /// Move translates it and Scale resizes it.</summary>
     private void OnPoseEditDrag(float x, float y, float totalDx, float totalDy)
     {
+        if (_itemAdjustMode) { ItemAdjustDrag(x, y, totalDx, totalDy); return; }
         if (!_poseEditing || _poseSession == null || _target == null || _preview.Renderer == null) return;
         int index = _preview.AnimationIndex;
         if (index < 0 || index >= _target.Animations.Count) return;
@@ -3358,6 +3396,7 @@ public partial class YoinkWindow : Window
 
     private void OnPoseEditEnd()
     {
+        if (_itemAdjustMode) { ItemAdjustEnd(); return; }
         if (_poseSession == null) return;
         bool edited = _poseUndoTaken;
         _poseSession = null;
@@ -3688,6 +3727,39 @@ public partial class YoinkWindow : Window
                     SceneExporter.Export(targetScene, path, format, baked, humanoid, exportOptions);
                 });
                 ReportExportStatus(Loc.F("yoink.export.success", path));
+            }
+            if (_appSettings.YoinkHandItemsSeparateFiles && _handItems.Count > 0)
+            {
+                string exportDir = batch ? (outFolder ?? "") : Path.GetDirectoryName(outPath ?? "") ?? "";
+                if (exportDir.Length > 0)
+                {
+                    var itemsToExport = new List<(ModelScene Model, string Name)>();
+                    foreach (var info in _handItems)
+                        if (_itemModels.TryGetValue(info, out var itemModel) && itemModel != null) itemsToExport.Add((itemModel, info.Name));
+                    if (itemsToExport.Count > 0)
+                    {
+                        string dir = exportDir;
+                        string modelBase = Path.GetFileNameWithoutExtension(_target.FileName);
+                        var itemFormat = format == ModelExportFormat.Vrm ? ModelExportFormat.Fbx : format;
+                        string itemExt = SceneExporter.Extension(itemFormat);
+                        int written = await Task.Run(() =>
+                        {
+                            int count = 0;
+                            Directory.CreateDirectory(dir);
+                            foreach (var (itemModel, itemName) in itemsToExport)
+                            {
+                                string safe = string.Concat(itemName.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+                                if (safe.Length == 0) safe = "Item";
+                                string itemPath = Path.Combine(dir, $"{modelBase}_{safe}{itemExt}");
+                                SceneExporter.Export(itemModel, itemPath, itemFormat, new List<AnimationData>(), null, exportOptions);
+                                count++;
+                            }
+                            return count;
+                        });
+                        if (written > 0)
+                            ReportExportStatus(StatusText.Text + "\n" + Loc.F("yoink.item.separateExported", written));
+                    }
+                }
             }
             if (startFrame == 0 && endFrame == 0 && exportedTakes.Count > 0)
             {

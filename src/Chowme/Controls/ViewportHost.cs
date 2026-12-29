@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -1105,6 +1106,9 @@ public sealed class ViewportHost : HwndHost
         _renderer?.SetHighlightNode(_highlightNode);
     }
 
+    /// <summary>Draws a cyan wireframe selection box around the given meshes. Pass null to clear it.</summary>
+    public void SetOutlineMeshes(IReadOnlyList<int>? meshIndices) => _renderer?.SetOutlineMeshes(meshIndices);
+
     public void SelectAnimation(int index)
     {
         _pendingAnimation = index;
@@ -1113,6 +1117,26 @@ public sealed class ViewportHost : HwndHost
     }
     /// <summary>Rebuilds the animation evaluator after the scene animation list changed.</summary>
     public void RefreshAnimations(int selectIndex = -1, bool play = false) => _renderer?.RefreshAnimations(selectIndex, play);
+    /// <summary>Shows the pose overlay (bones and handles) on top of the mesh (true) or hidden behind it (false).</summary>
+    public void SetPoseXRay(bool enabled) => _renderer?.SetPoseXRay(enabled);
+
+    /// <summary>Points the camera at a world position without changing its angles or distance.</summary>
+    public void SetCameraTarget(Vector3 target)
+    {
+        if (_renderer == null) return;
+        _renderer.Camera.Target = target;
+        _renderer.MarkDirty();
+    }
+
+    /// <summary>Centers the camera on a world point and fits a sphere of the given radius.</summary>
+    public void FocusOn(Vector3 center, float radius)
+    {
+        if (_renderer == null) return;
+        _renderer.Camera.FocusOn(center, radius);
+        _renderer.MarkDirty();
+        RaiseCameraMoved();
+    }
+
     public void SetPreviewAnimation(AnimationData animation, double seconds) => _renderer?.SetPreviewAnimation(animation, seconds);
     public void SetAnimationTime(double seconds) => _renderer?.SetAnimationTime(seconds);
     public void SetMorphWeight(int meshIndex, int targetIndex, float weight) => _renderer?.SetMorphWeight(meshIndex, targetIndex, weight);

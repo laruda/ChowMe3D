@@ -51,7 +51,7 @@ public sealed class CurveView : FrameworkElement
     private static readonly Pen OutHandlePen = new(OutHandleBrush, 1.2);
     private static readonly Pen InHandlePen = new(InHandleBrush, 1.2);
 
-    private readonly List<(AnimationKeyRef Key, bool Outgoing, double X, double Y)> _handles = new();
+    private readonly List<(AnimationKeyRef Key, bool Outgoing, double X, double Y, double KeyX, double KeyY)> _handles = new();
     private readonly Dictionary<AnimationKeyRef, float> _dragStartValues = new();
     private AnimationEditSession? _session;
     private int _nodeIndex = -1;
@@ -78,8 +78,24 @@ public sealed class CurveView : FrameworkElement
     private int _rangeEnd;
 
     private bool _marquee;
+    private List<AnimationKeyRef>? _marqueeBaseKeys;
+    private bool _marqueeAdditive;
     private Point _marqueeStart;
     private Point _marqueeEnd;
+    private bool _boxSelectMode;
+    private bool _snapEnabled = true;
+    private double _snapPixels = 6;
+    private bool _zoomRectActive;
+    private Point _zoomStart;
+    private Point _zoomEnd;
+    private readonly bool[] _showAxis = { true, true, true };
+    private List<int> _dragOriginFrames = new();
+    private List<int> _dragSnapTargets = new();
+    private static readonly Pen AxisXPen = FrozenPen(Color.FromRgb(0xFF, 0x6B, 0x7B), 1.1);
+    private static readonly Pen AxisYPen = FrozenPen(Color.FromRgb(0x4A, 0xDE, 0x80), 1.1);
+    private static readonly Pen AxisZPen = FrozenPen(Color.FromRgb(0xC8, 0x9B, 0xFF), 1.1);
+    private static readonly Pen ZoomPen = FrozenPen(Color.FromRgb(0xFF, 0xD2, 0x4A), 1);
+    private static readonly Brush ZoomFill = Frozen(Color.FromArgb(26, 0xFF, 0xD2, 0x4A));
     private bool _panning;
     private Point _panStart;
     private double _panStartView;
@@ -94,6 +110,8 @@ public sealed class CurveView : FrameworkElement
 
     public event EventHandler? Changed;
     public event EventHandler? SelectionChanged;
+    /// <summary>Raised on every mouse move while a selection rectangle is dragged, before the mouse is released.</summary>
+    public event EventHandler? SelectionPreview;
     /// <summary>Raised when the user double-clicks an existing key, to open the key value window.</summary>
     public Action<AnimationKeyRef>? KeyDoubleClicked;
 
@@ -127,6 +145,39 @@ public sealed class CurveView : FrameworkElement
         get => _dragAxis;
         set => _dragAxis = value;
     }
+
+    /// <summary>Fixed box select: a left drag draws the selection rectangle even on top of keys.</summary>
+    public bool BoxSelectMode
+    {
+        get => _boxSelectMode;
+        set => _boxSelectMode = value;
+    }
+
+    /// <summary>Snaps dragged keys to keys of other rows, markers and events while close.</summary>
+    public bool SnapEnabled
+    {
+        get => _snapEnabled;
+        set => _snapEnabled = value;
+    }
+
+    public double SnapPixels
+    {
+        get => _snapPixels;
+        set { _snapPixels = double.IsFinite(value) ? Math.Clamp(value, 0, 40) : 6; }
+    }
+
+    /// <summary>Shows or hides the overlay curve of one axis (0 X, 1 Y, 2 Z). The active axis is always drawn.</summary>
+    public void SetAxisVisible(int axis, bool visible)
+    {
+        if (axis < 0 || axis > 2) return;
+        _showAxis[axis] = visible;
+        InvalidateVisual();
+    }
+
+    public bool IsAxisVisible(int axis) => axis >= 0 && axis <= 2 && _showAxis[axis];
+
+    public double ViewStartFrame => _viewStartFrame;
+    public double ViewEndFrame => _viewEndFrame;
 
     /// <summary>Sets the tangent snap used while dragging a tangent handle. The step is in value units per second.</summary>
     public void SetTangentSnap(bool enabled, double stepPerSecond)
@@ -227,31 +278,38 @@ public sealed class CurveView : FrameworkElement
         double ticksPerFrame = _session.TicksPerSecond / _session.Fps;
 
         float minValue = float.MaxValue, maxValue = float.MinValue;
-        foreach (var key in keys)
-        {
-            float v = Axis(key.Value);
-            if (v < minValue) minValue = v;
-            if (v > maxValue) maxValue = v;
-        }
         double sampleStart = Math.Max(0, viewStart);
         double sampleEnd = Math.Min(lastFrame, viewEnd);
         if (sampleEnd < sampleStart) sampleEnd = sampleStart;
         double sampleStep = Math.Max(0.1, (sampleEnd - sampleStart) / 240.0);
-        var samples = new List<(double Frame, float Value)>();
-        for (double frame = sampleStart; frame <= sampleEnd + 1e-6; frame += sampleStep)
+        var samplesByAxis = new List<(double Frame, float Value)>?[3];
+        for (int a = 0; a < 3; a++)
         {
-            float v = Axis(AnimationSampler.SampleVector(keys, frame * ticksPerFrame));
-            samples.Add((frame, v));
-            if (v < minValue) minValue = v;
-            if (v > maxValue) maxValue = v;
+            if (a != _axis && !_showAxis[a]) continue;
+            var list = new List<(double Frame, float Value)>();
+            foreach (var key in keys)
+            {
+                float v = AxisOf(key.Value, a);
+                if (v < minValue) minValue = v;
+                if (v > maxValue) maxValue = v;
+            }
+            for (double frame = sampleStart; frame <= sampleEnd + 1e-6; frame += sampleStep)
+            {
+                float v = AxisOf(AnimationSampler.SampleVector(keys, frame * ticksPerFrame), a);
+                list.Add((frame, v));
+                if (v < minValue) minValue = v;
+                if (v > maxValue) maxValue = v;
+            }
+            if (list.Count == 0 || list[^1].Frame < sampleEnd - 1e-6)
+            {
+                float v = AxisOf(AnimationSampler.SampleVector(keys, sampleEnd * ticksPerFrame), a);
+                list.Add((sampleEnd, v));
+                if (v < minValue) minValue = v;
+                if (v > maxValue) maxValue = v;
+            }
+            samplesByAxis[a] = list;
         }
-        if (samples.Count == 0 || samples[^1].Frame < sampleEnd - 1e-6)
-        {
-            float v = Axis(AnimationSampler.SampleVector(keys, sampleEnd * ticksPerFrame));
-            samples.Add((sampleEnd, v));
-            if (v < minValue) minValue = v;
-            if (v > maxValue) maxValue = v;
-        }
+        var samples = samplesByAxis[_axis] ?? new List<(double Frame, float Value)>();
         if (!float.IsFinite(minValue) || !float.IsFinite(maxValue)) { minValue = 0; maxValue = 1; }
         float range = maxValue - minValue;
         if (range < 1e-4f) { minValue -= 1f; maxValue += 1f; range = maxValue - minValue; }
@@ -325,20 +383,25 @@ public sealed class CurveView : FrameworkElement
             if (xOut < _plotRight) dc.DrawRectangle(RangeMask, null, new Rect(xOut, _plotTop, _plotRight - xOut, _plotBottom - _plotTop));
         }
 
-        // Curve.
-        var geometry = new StreamGeometry();
-        using (var g = geometry.Open())
+        // Curves: the active axis in blue, other visible axes as colored overlays (X red, Y green, Z purple).
+        for (int a = 0; a < 3; a++)
         {
-            bool first = true;
-            foreach (var (frame, value) in samples)
+            var list = samplesByAxis[a];
+            if (list == null || list.Count == 0) continue;
+            var geometry = new StreamGeometry();
+            using (var g = geometry.Open())
             {
-                var p = new Point(X(frame), Y(value));
-                if (first) { g.BeginFigure(p, false, false); first = false; }
-                else g.LineTo(p, true, true);
+                bool first = true;
+                foreach (var (frame, value) in list)
+                {
+                    var p = new Point(X(frame), Y(value));
+                    if (first) { g.BeginFigure(p, false, false); first = false; }
+                    else g.LineTo(p, true, true);
+                }
             }
+            geometry.Freeze();
+            dc.DrawGeometry(null, a == _axis ? CurvePen : a == 0 ? AxisXPen : a == 1 ? AxisYPen : AxisZPen, geometry);
         }
-        geometry.Freeze();
-        dc.DrawGeometry(null, CurvePen, geometry);
 
         if (_rangeEnabled && lastFrame > 0)
         {
@@ -356,35 +419,21 @@ public sealed class CurveView : FrameworkElement
         // Tangent handles of the selected keys in manual cubic modes. The handle midpoint (X) is the segment
         // third and the height (Y) uses the real curve slope (tangent * weight), so the handle lies on the curve
         // tangent line. A fallback length is used without neighbors.
-        _handles.Clear();
-        double XTime(double ticks) => X(ticks / ticksPerFrame);
-        foreach (var key in keys)
+        ComputeHandles();
+        foreach (var handle in _handles)
         {
-            int frame = _session.FrameOfTime(key.Time);
-            if (frame < viewStart - 1 || frame > viewEnd + 1) continue;
-            var keyRef = new AnimationKeyRef(_nodeIndex, _kind, frame);
-            if (!_session.SelectedKeys.Contains(keyRef)) continue;
-            if (key.Interpolation != KeyInterpolation.Cubic || key.AutoTangent) continue;
-            int index = Array.IndexOf(keys, key);
-            double outWeight = float.IsFinite(key.OutWeight) ? Math.Clamp(key.OutWeight, AnimationEditSession.MinWeight, AnimationEditSession.MaxWeight) : AnimationEditSession.DefaultWeight;
-            double inWeight = float.IsFinite(key.InWeight) ? Math.Clamp(key.InWeight, AnimationEditSession.MinWeight, AnimationEditSession.MaxWeight) : AnimationEditSession.DefaultWeight;
-            double outBase = BaseHandleTicks(keys, index, true);
-            double inBase = BaseHandleTicks(keys, index, false);
-            double keyValue = Axis(key.Value);
-            var keyPoint = new Point(X(frame), Y(keyValue));
-            // The weight sets the horizontal handle length (base * weight) and the vertical length uses
-            // tangent * weight^2 * base, so the handle line slope equals the real curve derivative
-            // (tangent * weight) and moving the handle in X changes the weight.
-            double hxOut = XTime(key.Time + outBase * outWeight);
-            double hyOut = Y(keyValue + Axis(key.OutTangent) * outWeight * outWeight * outBase);
-            dc.DrawLine(OutHandlePen, keyPoint, new Point(hxOut, hyOut));
-            dc.DrawEllipse(OutHandleBrush, null, new Point(hxOut, hyOut), 3.2, 3.2);
-            _handles.Add((keyRef, true, hxOut, hyOut));
-            double hxIn = XTime(key.Time - inBase * inWeight);
-            double hyIn = Y(keyValue - Axis(key.InTangent) * inWeight * inWeight * inBase);
-            dc.DrawLine(InHandlePen, keyPoint, new Point(hxIn, hyIn));
-            dc.DrawEllipse(InHandleBrush, null, new Point(hxIn, hyIn), 3.2, 3.2);
-            _handles.Add((keyRef, false, hxIn, hyIn));
+            var keyPoint = new Point(handle.KeyX, handle.KeyY);
+            var handlePoint = new Point(handle.X, handle.Y);
+            if (handle.Outgoing)
+            {
+                dc.DrawLine(OutHandlePen, keyPoint, handlePoint);
+                dc.DrawEllipse(OutHandleBrush, null, handlePoint, 4, 4);
+            }
+            else
+            {
+                dc.DrawLine(InHandlePen, keyPoint, handlePoint);
+                dc.DrawEllipse(InHandleBrush, null, handlePoint, 4, 4);
+            }
         }
 
         // Keys.
@@ -404,6 +453,54 @@ public sealed class CurveView : FrameworkElement
             var rect = NormalizedRect(_marqueeStart, _marqueeEnd);
             dc.DrawRectangle(MarqueeFill, MarqueePen, rect);
         }
+        if (_zoomRectActive)
+        {
+            var zr = NormalizedRect(_zoomStart, _zoomEnd);
+            dc.DrawRectangle(ZoomFill, ZoomPen, zr);
+        }
+    }
+
+    private static float AxisOf(Vector3 v, int axis) => axis switch { 0 => v.X, 1 => v.Y, _ => v.Z };
+
+    /// <summary>Rebuilds the tangent handle positions from the current view and curve so hit testing never uses
+    /// stale coordinates after a selection, zoom or edit.</summary>
+    private void ComputeHandles()
+    {
+        _handles.Clear();
+        if (_session == null || _nodeIndex < 0) return;
+        var keys = _session.GetCurveKeys(_nodeIndex, _kind);
+        if (keys == null || keys.Length == 0) return;
+        if (_plotRight <= _plotLeft || _plotBottom <= _plotTop) return;
+        EnsureView();
+        double viewStart = _viewStartFrame;
+        double viewEnd = _viewEndFrame;
+        double viewSpan = Math.Max(1e-6, viewEnd - viewStart);
+        double ticksPerFrame = _session.TicksPerSecond / Math.Max(1e-9, _session.Fps);
+        double XFrame(double frame) => _plotLeft + (frame - viewStart) / viewSpan * (_plotRight - _plotLeft);
+        double XTime(double ticks) => XFrame(ticks / Math.Max(1e-9, ticksPerFrame));
+        double YValue(double value) => _plotBottom - (value - _minValue) / Math.Max(1e-9, _maxValue - _minValue) * (_plotBottom - _plotTop);
+        for (int index = 0; index < keys.Length; index++)
+        {
+            var key = keys[index];
+            int frame = _session.FrameOfTime(key.Time);
+            if (frame < viewStart - 1 || frame > viewEnd + 1) continue;
+            var keyRef = new AnimationKeyRef(_nodeIndex, _kind, frame);
+            if (!_session.SelectedKeys.Contains(keyRef)) continue;
+            if (key.Interpolation != KeyInterpolation.Cubic || key.AutoTangent) continue;
+            double outWeight = float.IsFinite(key.OutWeight) ? Math.Clamp(key.OutWeight, AnimationEditSession.MinWeight, AnimationEditSession.MaxWeight) : AnimationEditSession.DefaultWeight;
+            double inWeight = float.IsFinite(key.InWeight) ? Math.Clamp(key.InWeight, AnimationEditSession.MinWeight, AnimationEditSession.MaxWeight) : AnimationEditSession.DefaultWeight;
+            double outBase = BaseHandleTicks(keys, index, true);
+            double inBase = BaseHandleTicks(keys, index, false);
+            double keyValue = Axis(key.Value);
+            double keyX = XFrame(frame);
+            double keyY = YValue(keyValue);
+            double hxOut = XTime(key.Time + outBase * outWeight);
+            double hyOut = YValue(keyValue + Axis(key.OutTangent) * outWeight * outWeight * outBase);
+            _handles.Add((keyRef, true, hxOut, hyOut, keyX, keyY));
+            double hxIn = XTime(key.Time - inBase * inWeight);
+            double hyIn = YValue(keyValue - Axis(key.InTangent) * inWeight * inWeight * inBase);
+            _handles.Add((keyRef, false, hxIn, hyIn, keyX, keyY));
+        }
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -412,17 +509,19 @@ public sealed class CurveView : FrameworkElement
         if (_session == null || _nodeIndex < 0) return;
         Focus();
         EnsureView();
+        ComputeHandles();
         var p = e.GetPosition(this);
         var keys = _session.GetCurveKeys(_nodeIndex, _kind);
         if (keys == null || keys.Length == 0) return;
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-        // Alt starts a selection box even on top of a key (dense clips have no empty space to start it).
+        // Alt (or the fixed box mode) starts a selection box even on top of a key.
         bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        bool box = alt || _boxSelectMode;
         // Keys win over handles near them so small neighboring keys stay selectable.
         AnimationKeyRef? hit = null;
         double best = 8;
-        if (!alt)
+        if (!box)
         {
             foreach (var key in keys)
             {
@@ -459,6 +558,8 @@ public sealed class CurveView : FrameworkElement
                 _dragKey = keyHit;
                 _dragAnchorFrame = keyHit.Frame;
                 _dragAppliedDelta = 0;
+                _dragOriginFrames = _session.SelectedKeys.Select(k => k.Frame).Distinct().OrderBy(f => f).ToList();
+                _dragSnapTargets = SnapTargetFrames();
                 FreezeRangeForDrag();
                 _session.BeginEditGroup();
                 _session.BeginKeyMove();
@@ -468,25 +569,29 @@ public sealed class CurveView : FrameworkElement
             e.Handled = true;
             return;
         }
-        foreach (var handle in _handles)
+        // Keys always win over tangent handles. Handles are only grabbed when the click is not on a key,
+        // so dragging a node never turns into dragging one of its handles.
+        if (!alt && _handles.Count > 0)
         {
-            if (alt) break;
-            if (Distance(handle.X, handle.Y, p.X, p.Y) > 8) continue;
-            _draggingHandle = true;
-            _dragKey = handle.Key;
-            _dragOutgoing = handle.Outgoing;
-            // Keep the grab offset so a vertical-only drag does not jump the weight.
-            double grabTicksPerFrame = _session.TicksPerSecond / Math.Max(1e-9, _session.Fps);
-            double grabMouseTicks = FrameAtXDouble(p.X) * grabTicksPerFrame;
-            double grabHandleTicks = FrameAtXDouble(handle.X) * grabTicksPerFrame;
-            _handleGrabOffsetTicks = grabMouseTicks - grabHandleTicks;
-            FreezeRangeForDrag();
-            _session.BeginEditGroup();
-            CaptureMouse();
-            e.Handled = true;
-            return;
+            int bestHandle = -1;
+            double bestHandleDistance = 10;
+            for (int i = 0; i < _handles.Count; i++)
+            {
+                var handle = _handles[i];
+                double hd = Distance(handle.X, handle.Y, p.X, p.Y);
+                if (hd < bestHandleDistance) { bestHandleDistance = hd; bestHandle = i; }
+            }
+            if (bestHandle >= 0)
+            {
+                var handle = _handles[bestHandle];
+                if (BeginHandleDrag(handle.Key, handle.Outgoing, handle.X, p.X))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
         }
-        if (!alt && e.ClickCount == 2 && IsInsidePlot(p))
+        if (!box && e.ClickCount == 2 && IsInsidePlot(p))
         {
             int frame = FrameFromX(p.X);
             if (_session.AddKey(_nodeIndex, _kind, frame))
@@ -501,10 +606,12 @@ public sealed class CurveView : FrameworkElement
             e.Handled = true;
             return;
         }
-        if (IsInsidePlot(p))
+        if (IsInsidePlot(p) || _boxSelectMode)
         {
             _marquee = true;
             _marqueeStart = _marqueeEnd = p;
+            _marqueeAdditive = ctrl;
+            _marqueeBaseKeys = ctrl ? _session.SelectedKeys.ToList() : null;
             CaptureMouse();
             InvalidateVisual();
             e.Handled = true;
@@ -514,6 +621,23 @@ public sealed class CurveView : FrameworkElement
         _anchorKey = null;
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         InvalidateVisual();
+    }
+
+    private bool BeginHandleDrag(AnimationKeyRef keyRef, bool outgoing, double handleX, double mouseX)
+    {
+        if (_session == null) return false;
+        _draggingHandle = true;
+        _dragKey = keyRef;
+        _dragOutgoing = outgoing;
+        // Keep the grab offset so a vertical-only drag does not jump the weight.
+        double grabTicksPerFrame = _session.TicksPerSecond / Math.Max(1e-9, _session.Fps);
+        double grabMouseTicks = FrameAtXDouble(mouseX) * grabTicksPerFrame;
+        double grabHandleTicks = FrameAtXDouble(handleX) * grabTicksPerFrame;
+        _handleGrabOffsetTicks = grabMouseTicks - grabHandleTicks;
+        FreezeRangeForDrag();
+        _session.BeginEditGroup();
+        CaptureMouse();
+        return true;
     }
 
     private void FreezeRangeForDrag()
@@ -554,6 +678,15 @@ public sealed class CurveView : FrameworkElement
         if (_marquee)
         {
             _marqueeEnd = p;
+            // Live preview: keys inside the rectangle highlight while the mouse is still down.
+            ApplyCurveMarqueeRect(NormalizedRect(_marqueeStart, _marqueeEnd), _marqueeBaseKeys);
+            SelectionPreview?.Invoke(this, EventArgs.Empty);
+            InvalidateVisual();
+            return;
+        }
+        if (_zoomRectActive)
+        {
+            _zoomEnd = p;
             InvalidateVisual();
             return;
         }
@@ -619,6 +752,12 @@ public sealed class CurveView : FrameworkElement
             {
                 int frame = FrameFromX(p.X);
                 int delta = frame - _dragAnchorFrame;
+                if (_snapEnabled && _snapPixels > 0 && _dragOriginFrames.Count > 0 && (Keyboard.Modifiers & ModifierKeys.Control) == 0)
+                {
+                    double pixelsPerFrame = (_plotRight - _plotLeft) / Math.Max(1e-6, _viewEndFrame - _viewStartFrame);
+                    int threshold = Math.Max(1, (int)Math.Round(_snapPixels / Math.Max(1e-6, pixelsPerFrame)));
+                    delta = KeySnap.SnapDelta(delta, _dragOriginFrames, _dragSnapTargets, threshold, _session.LastFrame);
+                }
                 if (delta != _dragAppliedDelta)
                 {
                     int applied = _session.PreviewMoveSelectedKeys(delta);
@@ -674,9 +813,10 @@ public sealed class CurveView : FrameworkElement
             _marqueeEnd = e.GetPosition(this);
             ReleaseMouseCapture();
             var rect = NormalizedRect(_marqueeStart, _marqueeEnd);
+            bool ctrlUp = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             if (rect.Width < 3 && rect.Height < 3)
             {
-                if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+                if (!TryClickKey(_marqueeStart, ctrlUp) && !ctrlUp)
                 {
                     _session.ClearSelection();
                     _anchorKey = null;
@@ -685,30 +825,50 @@ public sealed class CurveView : FrameworkElement
             }
             else
             {
-                SelectKeysInRect(rect, (Keyboard.Modifiers & ModifierKeys.Control) != 0);
+                ApplyCurveMarqueeRect(rect, _marqueeAdditive ? _marqueeBaseKeys : null);
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
             }
+            _marqueeBaseKeys = null;
+            _dragOriginFrames.Clear();
+            _dragSnapTargets.Clear();
             InvalidateVisual();
             e.Handled = true;
         }
     }
 
+    // Inclusive overlap test: a rectangle dragged exactly along the key line has zero height and
+    // Rect.IntersectsWith treats it as empty, so a flat drag would select nothing.
+    private static bool Touches(Rect box, Rect selection) =>
+        box.Left <= selection.Right && box.Right >= selection.Left &&
+        box.Top <= selection.Bottom && box.Bottom >= selection.Top;
+
     private void SelectKeysInRect(Rect rect, bool add)
+    {
+        if (_session == null || _nodeIndex < 0) return;
+        ApplyCurveMarqueeRect(rect, add ? _session.SelectedKeys.ToList() : null);
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Sets the selection to the base keys plus every key touched by the rectangle, without raising
+    /// SelectionChanged (the live preview and the final drop call it themselves).</summary>
+    private void ApplyCurveMarqueeRect(Rect rect, IReadOnlyList<AnimationKeyRef>? baseKeys)
     {
         if (_session == null || _nodeIndex < 0) return;
         var keys = _session.GetCurveKeys(_nodeIndex, _kind);
         if (keys == null || keys.Length == 0) return;
-        if (!add) _session.ClearSelection();
-        var picked = new List<AnimationKeyRef>();
+        _session.ClearSelection();
+        if (baseKeys != null)
+            foreach (var key in baseKeys) _session.SelectKey(key, true);
+        AnimationKeyRef? last = null;
         foreach (var key in keys)
         {
             var kp = KeyPoint(key);
-            if (!new Rect(kp.X - 5, kp.Y - 5, 10, 10).IntersectsWith(rect)) continue;
+            if (!Touches(new Rect(kp.X - 5, kp.Y - 5, 10, 10), rect)) continue;
             var keyRef = new AnimationKeyRef(_nodeIndex, _kind, _session.FrameOfTime(key.Time));
             if (!_session.SelectedKeys.Contains(keyRef)) _session.SelectKey(keyRef, true);
-            picked.Add(keyRef);
+            last = keyRef;
         }
-        if (picked.Count > 0) _anchorKey = picked[^1];
-        SelectionChanged?.Invoke(this, EventArgs.Empty);
+        if (last is { } anchor) _anchorKey = anchor;
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
@@ -727,6 +887,17 @@ public sealed class CurveView : FrameworkElement
     protected override void OnMouseUp(MouseButtonEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.ChangedButton == MouseButton.Right && _zoomRectActive)
+        {
+            _zoomRectActive = false;
+            ReleaseMouseCapture();
+            var rect = NormalizedRect(_zoomStart, _zoomEnd);
+            if (rect.Width >= 4 && rect.Height >= 4) ApplyZoomRect(rect);
+            else ShowCurveMenu(_zoomStart);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
         if (e.ChangedButton == MouseButton.Middle && _panning)
         {
             _panning = false;
@@ -770,7 +941,8 @@ public sealed class CurveView : FrameworkElement
     {
         if (e.Key == Key.F && _session != null)
         {
-            ResetView();
+            // F fits the view to the selected keys of this row; without a selection it shows the whole clip.
+            if (!FitToSelection()) ResetView();
             e.Handled = true;
             return;
         }
@@ -801,6 +973,22 @@ public sealed class CurveView : FrameworkElement
             SelectionChanged?.Invoke(this, EventArgs.Empty);
             InvalidateVisual();
         }
+        // Right-drag on empty plot space draws a zoom rectangle; a simple right click opens the menu.
+        if (clicked == null && IsInsidePlot(p))
+        {
+            _zoomRectActive = true;
+            _zoomStart = _zoomEnd = p;
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+        ShowCurveMenu(p);
+        e.Handled = true;
+    }
+
+    private void ShowCurveMenu(Point p)
+    {
+        if (_session == null || _nodeIndex < 0) return;
         var menu = new ContextMenu();
         int menuFrame = IsInsidePlot(p) ? FrameFromX(p.X) : _session.CurrentFrame;
         if (IsInsidePlot(p))
@@ -822,6 +1010,50 @@ public sealed class CurveView : FrameworkElement
             };
             menu.Items.Add(add);
         }
+        var copyCurve = new MenuItem { Header = Loc.T("yoink.editor.curve.copy") };
+        var curveRowIndex = _nodeIndex;
+        var curveKind = _kind;
+        copyCurve.Click += (_, _) =>
+        {
+            if (_session == null) return;
+            if (_session.CopyCurveChannel(curveRowIndex, curveKind) > 0) InvalidateVisual();
+        };
+        menu.Items.Add(copyCurve);
+        var pasteCurve = new MenuItem { Header = Loc.T("yoink.editor.curve.paste"), IsEnabled = _session.HasClipboard };
+        pasteCurve.Click += (_, _) =>
+        {
+            if (_session == null) return;
+            if (_session.PasteCurveChannel(curveRowIndex, curveKind, menuFrame) > 0)
+            {
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+                Changed?.Invoke(this, EventArgs.Empty);
+                InvalidateVisual();
+            }
+        };
+        menu.Items.Add(pasteCurve);
+        var easing = new MenuItem { Header = Loc.T("yoink.editor.curve.easing"), IsEnabled = _session.SelectedKeys.Count > 0 };
+        foreach (var (preset, key, tipKey) in new[]
+        {
+            (EasingPreset.Smooth, "yoink.editor.curve.easing.smooth", "yoink.editor.curve.easing.smooth.tip"),
+            (EasingPreset.Bounce, "yoink.editor.curve.easing.bounce", "yoink.editor.curve.easing.bounce.tip"),
+            (EasingPreset.Elastic, "yoink.editor.curve.easing.elastic", "yoink.editor.curve.easing.elastic.tip")
+        })
+        {
+            var item = new MenuItem { Header = Loc.T(key), ToolTip = Loc.T(tipKey) };
+            var chosen = preset;
+            item.Click += (_, _) =>
+            {
+                if (_session == null) return;
+                if (_session.ApplyEasingPreset(_session.SelectedKeys.ToList(), chosen) > 0)
+                {
+                    SelectionChanged?.Invoke(this, EventArgs.Empty);
+                    Changed?.Invoke(this, EventArgs.Empty);
+                    InvalidateVisual();
+                }
+            };
+            easing.Items.Add(item);
+        }
+        menu.Items.Add(easing);
         var pasteRow = new MenuItem { Header = Loc.T("yoink.editor.pasteRow"), IsEnabled = _session.HasClipboard };
         pasteRow.Click += (_, _) =>
         {
@@ -865,7 +1097,172 @@ public sealed class CurveView : FrameworkElement
         menu.Items.Add(new Separator());
         menu.Items.Add(delete);
         menu.IsOpen = true;
-        e.Handled = true;
+    }
+
+    /// <summary>Click selection used in box mode: selects the key nearest to the click, if any.</summary>
+    private bool TryClickKey(Point p, bool ctrl)
+    {
+        if (_session == null || _nodeIndex < 0) return false;
+        var keys = _session.GetCurveKeys(_nodeIndex, _kind);
+        if (keys == null || keys.Length == 0) return false;
+        AnimationKeyRef? hit = null;
+        double best = 9;
+        foreach (var key in keys)
+        {
+            var keyRef = new AnimationKeyRef(_nodeIndex, _kind, _session.FrameOfTime(key.Time));
+            var kp = KeyPoint(key);
+            double d = Distance(kp.X, kp.Y, p.X, p.Y);
+            if (d < best) { best = d; hit = keyRef; }
+        }
+        if (hit is not { } keyHit) return false;
+        _session.SelectKey(keyHit, ctrl);
+        _anchorKey = keyHit;
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+        InvalidateVisual();
+        return true;
+    }
+
+    private List<int> SnapTargetFrames()
+    {
+        var frames = new SortedSet<int>();
+        if (_session == null) return frames.ToList();
+        foreach (var row in _session.Rows())
+            foreach (int frame in row.Frames) frames.Add(frame);
+        double fps = Math.Max(1, _session.Fps);
+        foreach (var marker in _session.Markers) frames.Add((int)Math.Round(marker.Time * fps));
+        foreach (var ev in _session.Events) frames.Add((int)Math.Round(ev.Time * fps));
+        foreach (int extra in _session.ExtraSnapFrames) frames.Add(extra);
+        return frames.ToList();
+    }
+
+    /// <summary>Zooms the view to the frames and values covered by the selected keys of the active row.</summary>
+    public bool FitToSelection()
+    {
+        if (_session == null || _nodeIndex < 0) return false;
+        int min = int.MaxValue, max = int.MinValue;
+        foreach (var keyRef in _session.SelectedKeys)
+        {
+            if (keyRef.NodeIndex != _nodeIndex || keyRef.Kind != _kind) continue;
+            if (keyRef.Frame < min) min = keyRef.Frame;
+            if (keyRef.Frame > max) max = keyRef.Frame;
+        }
+        if (min == int.MaxValue) return false;
+        double last = LastFrame;
+        double start = Math.Max(0, min - 2);
+        double end = Math.Min(last, max + 2);
+        double minSpan = Math.Min(2.0, last);
+        if (end - start < minSpan)
+        {
+            double center = (start + end) * 0.5;
+            start = Math.Clamp(center - minSpan * 0.5, 0, Math.Max(0, last - minSpan));
+            end = start + minSpan;
+        }
+        _viewStartFrame = start;
+        _viewEndFrame = end;
+        _viewLastFrame = last;
+        _viewValid = true;
+        _dragRangeFrozen = false;
+        ClampView();
+        InvalidateVisual();
+        return true;
+    }
+
+    private void ApplyZoomRect(Rect rect)
+    {
+        if (_session == null) return;
+        double f0 = FrameAtXDouble(rect.Left);
+        double f1 = FrameAtXDouble(rect.Right);
+        if (f1 - f0 < 0.25) { f0 = FrameAtXDouble(rect.Left); f1 = Math.Min(LastFrame, f0 + Math.Min(2.0, LastFrame)); }
+        _viewStartFrame = Math.Min(f0, f1);
+        _viewEndFrame = Math.Max(f1, _viewStartFrame + 0.25);
+        _viewLastFrame = LastFrame;
+        _viewValid = true;
+        float vTop = ValueFromY(rect.Top), vBottom = ValueFromY(rect.Bottom);
+        float lo = MathF.Min(vTop, vBottom), hi = MathF.Max(vTop, vBottom);
+        if (hi - lo > 1e-6f)
+        {
+            _dragRangeFrozen = true;
+            _dragMinValue = lo;
+            _dragMaxValue = hi;
+        }
+        ClampView();
+        InvalidateVisual();
+    }
+
+    /// <summary>Test hook: selects keys touched by a rectangle in view coordinates.</summary>
+    public int TestMarquee(Point from, Point to, bool add = false)
+    {
+        var rect = NormalizedRect(from, to);
+        SelectKeysInRect(rect, add);
+        return _session?.SelectedKeys.Count ?? 0;
+    }
+
+    /// <summary>Test hook: live rectangle preview with an explicit base selection snapshot.</summary>
+    public int TestMarqueePreview(Point from, Point to, IReadOnlyList<AnimationKeyRef>? baseKeys)
+    {
+        ApplyCurveMarqueeRect(NormalizedRect(from, to), baseKeys);
+        return _session?.SelectedKeys.Count ?? 0;
+    }
+
+    /// <summary>Test hook: click selection of the nearest key.</summary>
+    public bool TestClickKey(Point p, bool ctrl = false) => TryClickKey(p, ctrl);
+
+    /// <summary>Test hook: zooms to a rectangle like a right-drag.</summary>
+    public void TestZoomRect(Rect rect) => ApplyZoomRect(rect);
+
+    /// <summary>Test hook: sets the size and plot area like a render pass would, without drawing.</summary>
+    public void TestLayout(double width, double height)
+    {
+        if (width < 20 || height < 20) return;
+        Measure(new Size(width, height));
+        Arrange(new Rect(0, 0, width, height));
+        EnsureView();
+        _plotLeft = PlotLeft;
+        _plotTop = PlotTop;
+        _plotRight = Math.Max(_plotLeft + 10, width - PlotRight);
+        _plotBottom = Math.Max(_plotTop + 10, height - PlotBottom);
+        if (_session == null) return;
+        var keys = _session.GetCurveKeys(_nodeIndex, _kind);
+        if (keys == null || keys.Length == 0) return;
+        float minValue = float.MaxValue, maxValue = float.MinValue;
+        for (int a = 0; a < 3; a++)
+        {
+            if (a != _axis && !_showAxis[a]) continue;
+            foreach (var key in keys)
+            {
+                float v = AxisOf(key.Value, a);
+                if (v < minValue) minValue = v;
+                if (v > maxValue) maxValue = v;
+            }
+        }
+        if (!float.IsFinite(minValue) || !float.IsFinite(maxValue)) { minValue = 0; maxValue = 1; }
+        float range = maxValue - minValue;
+        if (range < 1e-4f) { minValue -= 1f; maxValue += 1f; range = maxValue - minValue; }
+        minValue -= range * 0.12f;
+        maxValue += range * 0.12f;
+        if (_dragRangeFrozen)
+        {
+            _minValue = _dragMinValue;
+            _maxValue = _dragMaxValue;
+        }
+        else
+        {
+            _dragMinValue = minValue;
+            _dragMaxValue = maxValue;
+            _minValue = minValue;
+            _maxValue = maxValue;
+        }
+    }
+
+    /// <summary>Test hook: view point of the key at a frame (needs a previous render for the plot area).</summary>
+    public Point TestKeyPoint(int frame)
+    {
+        if (_session == null) return default;
+        var keys = _session.GetCurveKeys(_nodeIndex, _kind);
+        if (keys == null) return default;
+        foreach (var key in keys)
+            if (_session.FrameOfTime(key.Time) == frame) return KeyPoint(key);
+        return default;
     }
 
     private void AddModeItem(ContextMenu menu, string locKey, CurveTangentMode mode)

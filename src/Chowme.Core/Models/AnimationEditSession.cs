@@ -27,7 +27,7 @@ public sealed class AnimationPropertyRow
 /// key edits (add, delete, move, copy, paste) with undo and redo. The session works on a deep copy of the animation;
 /// read <see cref="Animation"/> to get the edited result.
 /// </summary>
-public sealed class AnimationEditSession
+public sealed partial class AnimationEditSession
 {
     private sealed class ClipKey
     {
@@ -60,6 +60,7 @@ public sealed class AnimationEditSession
         public AnimationData? Animation;
         public PoseData? Pose;
         public int Frame;
+        public AnimationUndoKind Kind = AnimationUndoKind.Edit;
     }
 
     private readonly Stack<UndoState> _undo = new();
@@ -136,6 +137,9 @@ public sealed class AnimationEditSession
         get => _hideNonDeform;
         set { _hideNonDeform = value; }
     }
+
+    /// <summary>When true the property rows of FBX transform helper bones ($AssimpFbx$) are hidden.</summary>
+    public bool HideAuxHelperBones { get; set; }
     public IReadOnlyList<AnimationKeyRef> SelectedKeys => _selection;
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
@@ -325,6 +329,7 @@ public sealed class AnimationEditSession
         {
             if (ch.NodeIndex < 0) continue;
             if (_hideNonDeform && _deformNodes.Count > 0 && !_deformNodes.Contains(ch.NodeIndex)) continue;
+            if (HideAuxHelperBones && _scene != null && ch.NodeIndex < _scene.Nodes.Count && IsTransformHelperNode(_scene.Nodes[ch.NodeIndex])) continue;
             string name = _scene != null && ch.NodeIndex < _scene.Nodes.Count ? _scene.Nodes[ch.NodeIndex].Name : $"Bone {ch.NodeIndex}";
             if (ch.PositionKeys.Length > 0)
             {
@@ -952,7 +957,7 @@ public sealed class AnimationEditSession
     /// frames. Each key takes its value from the model-space mirrored pose at that frame; unpaired and center
     /// bones are mirrored in place. Missing target keys and channels are created. Selects the new keys and returns
     /// how many were written.</summary>
-    public int MirrorSelectedKeys()
+    public int MirrorSelectedKeys(int frameOffset = 0)
     {
         if (_scene == null) return 0;
         var existing = _selection.Where(KeyExists).ToList();
@@ -1006,7 +1011,7 @@ public sealed class AnimationEditSession
                 var clip = CloneClip(one[0]);
                 clip.NodeIndex = targetNode;
                 clip.Kind = keyRef.Kind;
-                clip.RelativeFrame = frame;
+                clip.RelativeFrame = frame + frameOffset;
                 if (keyRef.Kind == AnimationPropertyKind.Position)
                 {
                     clip.Vector = targetPose.Position;
@@ -1660,6 +1665,7 @@ public sealed class AnimationEditSession
     public bool RotateBone(int nodeIndex, Quaternion localDelta)
     {
         if (!_hasPose || nodeIndex < 0 || nodeIndex >= _workRot.Length) return false;
+        if (IsLockedForEdit(nodeIndex, AnimationPropertyKind.Rotation)) return false;
         if (!IsFinite(localDelta)) return false;
         localDelta = Quaternion.Normalize(localDelta);
         if (HasRotationLocks)
@@ -1686,6 +1692,7 @@ public sealed class AnimationEditSession
     public bool MoveBone(int nodeIndex, Vector3 localDelta)
     {
         if (!_hasPose || nodeIndex < 0 || nodeIndex >= _workPos.Length) return false;
+        if (IsLockedForEdit(nodeIndex, AnimationPropertyKind.Position)) return false;
         if (!IsFinite(localDelta)) return false;
         if (_posLocks[0]) localDelta.X = 0f;
         if (_posLocks[1]) localDelta.Y = 0f;
@@ -1721,6 +1728,7 @@ public sealed class AnimationEditSession
     {
         if (!_hasPose || _scene == null) return false;
         if (nodeIndex < 0 || nodeIndex >= _scene.Nodes.Count || nodeIndex >= _workRot.Length) return false;
+        if (IsLockedForEdit(nodeIndex, AnimationPropertyKind.Rotation)) return false;
         if (!IsFinite(worldAxis) || worldAxis.LengthSquared() < 1e-12f) return false;
         if (!float.IsFinite(radians) || MathF.Abs(radians) < 1e-7f) return false;
         var world = ComputeWorkingWorld();
@@ -1788,6 +1796,7 @@ public sealed class AnimationEditSession
     public bool ScaleBone(int nodeIndex, Vector3 factor)
     {
         if (!_hasPose || nodeIndex < 0 || nodeIndex >= _workScale.Length) return false;
+        if (IsLockedForEdit(nodeIndex, AnimationPropertyKind.Scale)) return false;
         if (!IsFinite(factor)) return false;
         if (_scaleLocks[0]) factor.X = 1f;
         if (_scaleLocks[1]) factor.Y = 1f;
@@ -2007,20 +2016,32 @@ public sealed class AnimationEditSession
 
     /// <summary>Applies a copied pose to the working pose and auto-keys the changed properties according to
     /// <see cref="AutoKey"/>. With mirror it applies the mirrored pose. Returns how many bones changed.</summary>
-    public int PastePose(PoseData pose, bool mirror = false)
+    public int PastePose(PoseData pose, bool mirror = false, float weight = 1f)
     {
         if (!_hasPose || _scene == null || pose == null) return 0;
         var applied = mirror ? MirrorPose(pose) : pose;
+        float blendWeight = float.IsFinite(weight) ? Math.Clamp(weight, 0f, 1f) : 1f;
+        if (blendWeight <= 1e-5f) return 0;
         int count = Math.Min(_scene.Nodes.Count, _workPos.Length);
         var changes = new List<(int Node, BoneLocalPose Target, bool Pos, bool Rot, bool Scale)>();
         for (int i = 0; i < count; i++)
         {
             if (!applied.Bones.TryGetValue(i, out var target) || !IsFinitePose(target)) continue;
+            if (IsLockedForEdit(i, AnimationPropertyKind.Position) && IsLockedForEdit(i, AnimationPropertyKind.Rotation) && IsLockedForEdit(i, AnimationPropertyKind.Scale)) continue;
+            if (blendWeight < 0.9999f)
+            {
+                target = new BoneLocalPose
+                {
+                    Position = Vector3.Lerp(_workPos[i], target.Position, blendWeight),
+                    Rotation = Quaternion.Normalize(Quaternion.Slerp(Quaternion.Normalize(_workRot[i]), Quaternion.Normalize(target.Rotation), blendWeight)),
+                    Scale = Vector3.Lerp(_workScale[i], target.Scale, blendWeight)
+                };
+            }
             target = ApplyAxisLocksToLocal(i, target);
             Quaternion targetRot = Quaternion.Normalize(target.Rotation);
-            bool dp = Vector3.DistanceSquared(target.Position, _workPos[i]) > 1e-10f;
-            bool dr = !QuaternionsClose(targetRot, _workRot[i]);
-            bool ds = Vector3.DistanceSquared(target.Scale, _workScale[i]) > 1e-10f;
+            bool dp = !IsLockedForEdit(i, AnimationPropertyKind.Position) && Vector3.DistanceSquared(target.Position, _workPos[i]) > 1e-10f;
+            bool dr = !IsLockedForEdit(i, AnimationPropertyKind.Rotation) && !QuaternionsClose(targetRot, _workRot[i]);
+            bool ds = !IsLockedForEdit(i, AnimationPropertyKind.Scale) && Vector3.DistanceSquared(target.Scale, _workScale[i]) > 1e-10f;
             if (dp || dr || ds) changes.Add((i, target, dp, dr, ds));
         }
         if (changes.Count == 0) return 0;
@@ -2154,7 +2175,7 @@ public sealed class AnimationEditSession
 
     /// <summary>Persistent IK target setup for one limb end bone (foot or hand): world target, optional free
     /// pole, blend and blend keys.</summary>
-    public sealed class IkLimbSetup
+    public sealed partial class IkLimbSetup
     {
         public bool Enabled { get; set; } = true;
         public Vector3 Target { get; set; }
@@ -2169,9 +2190,46 @@ public sealed class AnimationEditSession
         public Vector3 PoleLocal { get; set; }
         public float Blend { get; set; } = 1f;
         public SortedDictionary<int, float> BlendKeys { get; } = new();
+        /// <summary>Maximum stretch fraction of the chain when the target is out of reach (0 = off).</summary>
+        public float StretchMax { get; set; }
+        /// <summary>Part of the lower bone roll moved to the upper bone (0 to 0.5).</summary>
+        public float TwistShare { get; set; }
+        /// <summary>Foot roll: rotate the foot around the toe or the heel when the ankle height changes.</summary>
+        public bool FootRoll { get; set; }
+        /// <summary>Toe bone used as foot roll pivot (-1 = first real child of the end bone).</summary>
+        public int ToeNode { get; set; } = -1;
+        /// <summary>Keep the target planted in the world while the root moves (subtracts the root motion).</summary>
+        public bool FollowRootMotion { get; set; }
+        /// <summary>Elastic stretch: the chain gets thinner (volume preserved) while it stretches along its length.</summary>
+        public bool Elastic { get; set; }
+        /// <summary>Per-limb chain length (1-4). 0 uses the global <see cref="IkChainLength"/>.</summary>
+        public int ChainLengthOverride { get; set; }
+        /// <summary>Optional bone used as pole target for this limb (-1 = none).</summary>
+        public int PoleNode { get; set; } = -1;
+        /// <summary>When true the target moves with the body bone that carries the limb.</summary>
+        public bool TargetFollowsBody { get; set; }
+        public int TargetAnchorNode { get; set; } = -1;
+        public Vector3 TargetLocal { get; set; }
+        /// <summary>Pushes the elbow or knee pole out of simple body capsules.</summary>
+        public bool AvoidBodyCollision { get; set; }
+        /// <summary>Width in degrees of the soft damping band before a joint limit (0 = hard limit).</summary>
+        public float SoftLimitDeg { get; set; }
+        /// <summary>Optional ground plane: the target never goes below <see cref="GroundY"/>.</summary>
+        public bool HasGroundPlane { get; set; }
+        public float GroundY { get; set; }
+        /// <summary>Rotates the end bone (hand or foot) toward <see cref="EndOrientation"/>.</summary>
+        public bool HasEndOrientation { get; set; }
+        public Quaternion EndOrientation { get; set; } = Quaternion.Identity;
+        public float EndOrientationWeight { get; set; } = 1f;
+        /// <summary>Share of the shoulder or clavicle rotation that helps the limb reach its target (0 to 1).</summary>
+        public float ClavicleAssist { get; set; }
+        /// <summary>Extension fraction (0 to 1) where the clavicle assist starts.</summary>
+        public float ClavicleThreshold { get; set; } = 0.85f;
+        /// <summary>Share of the torso or hip shift toward an out-of-reach target (0 to 1).</summary>
+        public float HipCompensation { get; set; }
     }
 
-    public bool HasIkLimbs => _ikLimbs.Count > 0;
+    public bool HasIkLimbs => _ikLimbs.Count > 0 || _ikConstraints.Count > 0;
     public IReadOnlyDictionary<int, IkLimbSetup> IkLimbs => _ikLimbs;
 
     /// <summary>Creates or updates the persistent IK target of a limb. The limb is solved automatically by
@@ -2281,9 +2339,31 @@ public sealed class AnimationEditSession
                 PoleFollowsBody = pair.Value.PoleFollowsBody,
                 PoleAnchorNode = pair.Value.PoleAnchorNode,
                 PoleLocal = pair.Value.PoleLocal,
-                Blend = Math.Clamp(pair.Value.Blend, 0f, 1f)
+                Blend = Math.Clamp(pair.Value.Blend, 0f, 1f),
+                StretchMax = Math.Clamp(pair.Value.StretchMax, 0f, 1f),
+                TwistShare = Math.Clamp(pair.Value.TwistShare, 0f, 0.5f),
+                FootRoll = pair.Value.FootRoll,
+                ToeNode = pair.Value.ToeNode,
+                FollowRootMotion = pair.Value.FollowRootMotion,
+                Elastic = pair.Value.Elastic,
+                ChainLengthOverride = Math.Clamp(pair.Value.ChainLengthOverride, 0, 4),
+                PoleNode = pair.Value.PoleNode,
+                TargetFollowsBody = pair.Value.TargetFollowsBody,
+                TargetAnchorNode = pair.Value.TargetAnchorNode,
+                TargetLocal = pair.Value.TargetLocal,
+                AvoidBodyCollision = pair.Value.AvoidBodyCollision,
+                SoftLimitDeg = Math.Clamp(pair.Value.SoftLimitDeg, 0f, 30f),
+                HasGroundPlane = pair.Value.HasGroundPlane,
+                GroundY = pair.Value.GroundY,
+                HasEndOrientation = pair.Value.HasEndOrientation,
+                EndOrientation = pair.Value.EndOrientation,
+                EndOrientationWeight = Math.Clamp(pair.Value.EndOrientationWeight, 0f, 1f),
+                ClavicleAssist = Math.Clamp(pair.Value.ClavicleAssist, 0f, 1f),
+                ClavicleThreshold = Math.Clamp(pair.Value.ClavicleThreshold, 0f, 1f),
+                HipCompensation = Math.Clamp(pair.Value.HipCompensation, 0f, 1f)
             };
             foreach (var key in pair.Value.BlendKeys) copy.BlendKeys[key.Key] = Math.Clamp(key.Value, 0f, 1f);
+            CopyIkLimbProFields(pair.Value, copy);
             _ikLimbs[pair.Key] = copy;
         }
     }
@@ -2355,9 +2435,28 @@ public sealed class AnimationEditSession
         {
             Enabled = setup.Enabled,
             Target = Mirror(setup.Target),
-            Blend = setup.Blend
+            Blend = setup.Blend,
+            StretchMax = setup.StretchMax,
+            TwistShare = setup.TwistShare,
+            FootRoll = setup.FootRoll,
+            FollowRootMotion = setup.FollowRootMotion,
+            Elastic = setup.Elastic,
+            ChainLengthOverride = setup.ChainLengthOverride,
+            AvoidBodyCollision = setup.AvoidBodyCollision,
+            SoftLimitDeg = setup.SoftLimitDeg,
+            HasGroundPlane = setup.HasGroundPlane,
+            GroundY = setup.GroundY,
+            HasEndOrientation = setup.HasEndOrientation,
+            EndOrientation = new Quaternion(setup.EndOrientation.X, -setup.EndOrientation.Y, -setup.EndOrientation.Z, setup.EndOrientation.W),
+            EndOrientationWeight = setup.EndOrientationWeight,
+            ClavicleAssist = setup.ClavicleAssist,
+            ClavicleThreshold = setup.ClavicleThreshold,
+            HipCompensation = setup.HipCompensation,
+            PoleNode = setup.PoleNode < 0 ? -1 : FindMirroredBone(setup.PoleNode),
+            ToeNode = setup.ToeNode < 0 ? -1 : FindMirroredBone(setup.ToeNode)
         };
         foreach (var key in setup.BlendKeys) copy.BlendKeys[key.Key] = Math.Clamp(key.Value, 0f, 1f);
+        CopyIkLimbProFields(setup, copy);
         _ikLimbs[other] = copy;
         if (setup.HasPole)
         {
@@ -2392,6 +2491,7 @@ public sealed class AnimationEditSession
     public float EvaluateIkLimbBlend(IkLimbSetup setup, int frame)
     {
         if (setup == null) return 1f;
+        if (setup.BlendCurve.Count > 0 && TryEvaluateIkBlendCurve(setup, frame, out float curvedBlend)) return curvedBlend;
         if (setup.BlendKeys.Count == 0) return Math.Clamp(setup.Blend, 0f, 1f);
         float? before = null, after = null;
         int beforeFrame = int.MinValue, afterFrame = int.MaxValue;
@@ -2474,25 +2574,14 @@ public sealed class AnimationEditSession
         return true;
     }
 
-    private Quaternion ApplyJointLimit(int nodeIndex, Quaternion rot)
-    {
-        if (!_jointMinDeg.TryGetValue(nodeIndex, out var min) || !_jointMaxDeg.TryGetValue(nodeIndex, out var max)) return rot;
-        Vector3 e = AnimationSampler.ToEuler(rot);
-        const float deg = MathF.PI / 180f;
-        Vector3 clamped = new(
-            Math.Clamp(e.X, min.X * deg, max.X * deg),
-            Math.Clamp(e.Y, min.Y * deg, max.Y * deg),
-            Math.Clamp(e.Z, min.Z * deg, max.Z * deg));
-        if (Vector3.DistanceSquared(clamped, e) < 1e-12f) return rot;
-        return QuatSafe(AnimationSampler.FromEuler(clamped));
-    }
+    private Quaternion ApplyJointLimit(int nodeIndex, Quaternion rot) => ApplyHingeAndLimit(nodeIndex, rot);
 
     /// <summary>Solves every enabled persistent limb IK target (feet, hands) toward its world target using its
     /// pole and its blend at the current frame. Runs after pose edits so feet stay pinned when hips or the body
     /// move; with Auto-key it writes keys in one undo group.</summary>
     public bool SolveIkLimbs()
     {
-        if (!_hasPose || _scene == null || _ikLimbs.Count == 0) return false;
+        if (!_hasPose || _scene == null || (_ikLimbs.Count == 0 && _ikConstraints.Count == 0)) return false;
         bool ownGroup = _editGroupDepth == 0;
         if (ownGroup) BeginEditGroup();
         bool savedPin = IkPinning;
@@ -2500,6 +2589,8 @@ public sealed class AnimationEditSession
         Vector3? savedPoleWorld = IkPoleWorld;
         float savedBlend = IkBlend;
         bool savedAuto = IkPlaneAuto;
+        int savedChain = _ikChainLength;
+        float savedSoft = _ikSoftLimitDeg;
         bool any = false;
         try
         {
@@ -2514,28 +2605,60 @@ public sealed class AnimationEditSession
                 if (end < 0 || end >= _scene.Nodes.Count) continue;
                 float blend = EvaluateIkLimbBlend(setup, CurrentFrame);
                 if (blend <= 1e-5f) continue;
-                Vector3 target = setup.Target;
-                if (TryClampIkTarget(end, target, out var targetClamped)) target = targetClamped;
-                setup.Target = target;
-                IkBlend = blend;
-                Vector3? poleWorld = null;
-                if (setup.HasPole)
+                _ikChainLength = setup.ChainLengthOverride > 0 ? Math.Clamp(setup.ChainLengthOverride, 1, 4) : savedChain;
+                _ikSoftLimitDeg = Math.Clamp(setup.SoftLimitDeg, 0f, 30f);
+                if (setup.UseSpline && setup.SplinePoints.Length == 4)
                 {
-                    Vector3 pole = setup.Pole;
-                    if (setup.PoleFollowsBody && setup.PoleAnchorNode >= 0 && setup.PoleAnchorNode < _scene.Nodes.Count)
-                    {
-                        var poleWorldAll = ComputeWorkingWorld();
-                        pole = Vector3.Transform(setup.PoleLocal, poleWorldAll[setup.PoleAnchorNode]);
-                        if (IsFinite(pole)) setup.Pole = pole;
-                    }
-                    poleWorld = pole;
+                    if (SolveSplineIkLimb(end, setup, blend)) any = true;
+                    continue;
                 }
+                Vector3 target = ResolveIkLimbTargetWorld(end, setup, out var rootOffset);
+                bool extraMoved = ApplyIkHipCompensationPre(end, setup, target);
+                float stretchNow = EvaluateIkLimbStretch(setup, CurrentFrame);
+                if (TryClampIkTarget(end, target, out var targetClamped, stretchNow)) target = targetClamped;
+                setup.Target = target + rootOffset;
+                IkBlend = blend;
+                Vector3? poleWorld = ResolveIkLimbPoleWorld(end, setup);
+                if (poleWorld is Vector3 poleCandidate && setup.AvoidBodyCollision && AdjustIkPoleForBody(end, poleCandidate, out var pushedPole))
+                    poleWorld = pushedPole;
+                if (poleWorld is Vector3 meshPoleCandidate && setup.AvoidMeshCollision && AdjustIkPoleForMesh(end, meshPoleCandidate, out var meshPushedPole))
+                    poleWorld = meshPushedPole;
                 IkPoleWorld = poleWorld;
-                if (SolveIk(end, target)) any = true;
+                float savedStretch = _ikStretchMax, savedTwist = _ikTwistShare;
+                bool savedElastic = _ikElasticStretch;
+                _ikStretchMax = stretchNow;
+                _ikTwistShare = setup.TwistShare;
+                _ikElasticStretch = setup.Elastic;
+                bool solved;
+                try { solved = SolveIk(end, target); }
+                finally
+                {
+                    _ikStretchMax = savedStretch;
+                    _ikTwistShare = savedTwist;
+                    _ikElasticStretch = savedElastic;
+                }
+                if (setup.FootRoll && ApplyFootRoll(end, setup)) solved = true;
+                if (ApplyIkClavicleAssist(end, setup, target)) solved = true;
+                if (ApplyIkEndOrientation(end, setup, blend)) solved = true;
+                if (ApplyIkEndAimRoll(end, setup, blend)) solved = true;
+                if (setup.HasGrab && setup.GrabOrientation && _scene != null && setup.GrabNode >= 0 && setup.GrabNode < _scene.Nodes.Count)
+                {
+                    var grabWorld = ComputeWorkingWorld();
+                    if (setup.GrabNode < grabWorld.Length)
+                    {
+                        Quaternion grabRot = Quaternion.Normalize(QuatFromMatrix(RotationPart(grabWorld[setup.GrabNode])) * setup.GrabRotation);
+                        if (ApplyIkEndWorldRotation(end, grabRot, 1f, blend)) solved = true;
+                    }
+                }
+                if (extraMoved) solved = true;
+                if (solved) any = true;
             }
+            if (SolveIkConstraints()) any = true;
         }
         finally
         {
+            _ikChainLength = savedChain;
+            _ikSoftLimitDeg = savedSoft;
             IkPinning = savedPin;
             IkPoleNode = savedPoleNode;
             IkPoleWorld = savedPoleWorld;
@@ -2549,17 +2672,24 @@ public sealed class AnimationEditSession
     /// <summary>Bakes every enabled limb IK rig into rotation keys of the clip for all frames, so exported clips
     /// keep the IK result without the rig. Uses the blend and blend keys of each limb at every frame. Returns the
     /// number of limb solutions written.</summary>
-    public int BakeIkLimbs()
+    public int BakeIkLimbs(int fromFrame = -1, int toFrame = -1, int fps = 0)
     {
         if (!_hasPose || _scene == null || _ikLimbs.Count == 0) return 0;
         int savedFrame = CurrentFrame;
         var savedAuto = AutoKey;
+        double savedFps = _animation.Fps;
+        int start = fromFrame >= 0 ? Math.Clamp(fromFrame, 0, LastFrame) : 0;
+        int finish = toFrame >= 0 ? Math.Clamp(toFrame, 0, LastFrame) : LastFrame;
+        if (finish < start) (start, finish) = (finish, start);
         int baked = 0;
         BeginEditGroup();
         try
         {
             AutoKey = AutoKeyMode.Generate;
-            for (int frame = 0; frame <= LastFrame; frame++)
+            if (fps > 0) _animation.Fps = Math.Clamp(fps, 1, 240);
+            int savedChain = _ikChainLength;
+            float savedSoft = _ikSoftLimitDeg;
+            for (int frame = start; frame <= finish; frame++)
             {
                 SetCurrentFrame(frame);
                 ResetPose();
@@ -2571,17 +2701,34 @@ public sealed class AnimationEditSession
                     if (end < 0 || end >= _scene.Nodes.Count) continue;
                     float blend = EvaluateIkLimbBlend(setup, frame);
                     if (blend <= 1e-5f) continue;
-                    Vector3 target = setup.Target;
-                    if (TryClampIkTarget(end, target, out var targetClamped)) target = targetClamped;
-                    setup.Target = target;
+                    _ikChainLength = setup.ChainLengthOverride > 0 ? Math.Clamp(setup.ChainLengthOverride, 1, 4) : savedChain;
+                    _ikSoftLimitDeg = Math.Clamp(setup.SoftLimitDeg, 0f, 30f);
+                    if (setup.UseSpline && setup.SplinePoints.Length == 4)
+                    {
+                        if (SolveSplineIkLimb(end, setup, blend)) baked++;
+                        continue;
+                    }
+                    Vector3 target = ResolveIkLimbTargetWorld(end, setup, out var rootOffset);
+                    bool extraMoved = ApplyIkHipCompensationPre(end, setup, target);
+                    float bakeStretch = EvaluateIkLimbStretch(setup, frame);
+                    if (TryClampIkTarget(end, target, out var targetClamped, bakeStretch)) target = targetClamped;
+                    setup.Target = target + rootOffset;
                     bool savedPlaneAuto = IkPlaneAuto;
                     int savedPoleNode = IkPoleNode;
                     float savedBlend = IkBlend;
                     Vector3? savedPole = IkPoleWorld;
+                    float savedStretch = _ikStretchMax, savedTwist = _ikTwistShare;
+                    bool savedElastic = _ikElasticStretch;
                     IkPlaneAuto = true;
                     IkPoleNode = -1;
                     IkBlend = blend;
-                    IkPoleWorld = TryGetIkLimbPoleWorld(end, out var poleWorld) ? poleWorld : null;
+                    var poleWorld = ResolveIkLimbPoleWorld(end, setup);
+                    if (poleWorld is Vector3 bakePole && setup.AvoidBodyCollision && AdjustIkPoleForBody(end, bakePole, out var pushed)) poleWorld = pushed;
+                    if (poleWorld is Vector3 bakeMeshPole && setup.AvoidMeshCollision && AdjustIkPoleForMesh(end, bakeMeshPole, out var meshPushed)) poleWorld = meshPushed;
+                    IkPoleWorld = poleWorld;
+                    _ikStretchMax = bakeStretch;
+                    _ikTwistShare = setup.TwistShare;
+                    _ikElasticStretch = setup.Elastic;
                     bool solved;
                     try { solved = SolveIk(end, target); }
                     finally
@@ -2590,14 +2737,34 @@ public sealed class AnimationEditSession
                         IkPoleNode = savedPoleNode;
                         IkBlend = savedBlend;
                         IkPoleWorld = savedPole;
+                        _ikStretchMax = savedStretch;
+                        _ikTwistShare = savedTwist;
+                        _ikElasticStretch = savedElastic;
                     }
+                    if (setup.FootRoll && ApplyFootRoll(end, setup)) solved = true;
+                    if (ApplyIkClavicleAssist(end, setup, target)) solved = true;
+                    if (ApplyIkEndOrientation(end, setup, blend)) solved = true;
+                    if (ApplyIkEndAimRoll(end, setup, blend)) solved = true;
+                    if (setup.HasGrab && setup.GrabOrientation && setup.GrabNode >= 0 && setup.GrabNode < _scene.Nodes.Count)
+                    {
+                        var grabWorld = ComputeWorkingWorld();
+                        if (setup.GrabNode < grabWorld.Length)
+                        {
+                            Quaternion grabRot = Quaternion.Normalize(QuatFromMatrix(RotationPart(grabWorld[setup.GrabNode])) * setup.GrabRotation);
+                            if (ApplyIkEndWorldRotation(end, grabRot, 1f, blend)) solved = true;
+                        }
+                    }
+                    if (extraMoved) solved = true;
                     if (solved) baked++;
                 }
             }
+            _ikChainLength = savedChain;
+            _ikSoftLimitDeg = savedSoft;
         }
         finally
         {
             AutoKey = savedAuto;
+            _animation.Fps = savedFps;
             EndEditGroup();
             SetCurrentFrame(savedFrame);
             ResetPose();
@@ -2823,7 +2990,7 @@ public sealed class AnimationEditSession
 
     /// <summary>Clamps a desired IK target to the reach of a two-bone chain so the preview handle stays on the
     /// limb instead of floating away.</summary>
-    public bool TryClampIkTarget(int endNode, Vector3 targetWorld, out Vector3 clamped)
+    public bool TryClampIkTarget(int endNode, Vector3 targetWorld, out Vector3 clamped, float stretchMax = 0f)
     {
         clamped = targetWorld;
         if (!_hasPose || _scene == null || endNode < 0 || endNode >= _scene.Nodes.Count || !IsFinite(targetWorld)) return false;
@@ -2841,7 +3008,9 @@ public sealed class AnimationEditSession
         float minFlex = Math.Clamp(IkMinFlexionDeg, 0f, 170f) * MathF.PI / 180f;
         float maxReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(minFlex)));
         float nearest = MathF.Abs(l1 - l2) + margin;
-        float farthest = MathF.Min(l1 + l2 - margin, MathF.Max(nearest + margin, maxReach - margin));
+        float farthest = stretchMax > 1e-4f
+            ? MathF.Max(nearest + margin, (l1 + l2) * (1f + Math.Clamp(stretchMax, 0f, 1f)) - margin)
+            : MathF.Min(l1 + l2 - margin, MathF.Max(nearest + margin, maxReach - margin));
         float clampedDist = Math.Clamp(dist, nearest, farthest);
         if (MathF.Abs(clampedDist - dist) < 1e-5f) return false;
         clamped = s + offset / dist * clampedDist;
@@ -2866,6 +3035,8 @@ public sealed class AnimationEditSession
         // No real parent bone to rotate (hips or scene root): move the bone itself to the target.
         if (chain.Count == 0 || (chain.Count == 1 && _scene.Nodes[chain[0]].Parent < 0))
             return TranslateIkEnd(endNode, targetWorld);
+        // Locked bones are never moved by IK.
+        if (chain.Any(j => IsLockedForEdit(j, AnimationPropertyKind.Rotation))) return false;
         var oldRot = new Dictionary<int, Quaternion>();
         var newRot = new Dictionary<int, Quaternion>();
         foreach (int joint in chain)
@@ -2873,6 +3044,40 @@ public sealed class AnimationEditSession
             var q = Quaternion.Normalize(_workRot[joint]);
             oldRot[joint] = q;
             newRot[joint] = q;
+        }
+        // Stretch: when the target is out of reach and the limb allows it, scale the chain bones along their
+        // length (local Y) up to the stretch limit. The scales go back to the base scale when the target returns
+        // inside the normal reach.
+        bool scaleChanged = false;
+        if (chain.Count == 2 && _ikStretchMax > 1e-4f)
+        {
+            foreach (int joint in chain)
+            {
+                Vector3 baseScale = _scene.Nodes[joint].BaseScale;
+                if (Vector3.DistanceSquared(baseScale, _workScale[joint]) > 1e-10f)
+                {
+                    _workScale[joint] = baseScale;
+                    scaleChanged = true;
+                }
+            }
+            var baseWorld = ComputeWorkingWorld();
+            Vector3 rootPos = baseWorld[chain[1]].Translation;
+            float l1b = Vector3.Distance(rootPos, baseWorld[chain[0]].Translation);
+            float l2b = Vector3.Distance(baseWorld[chain[0]].Translation, baseWorld[endNode].Translation);
+            float reach = l1b + l2b;
+            float want = Vector3.Distance(rootPos, targetWorld);
+            if (reach > 1e-5f && want > reach)
+            {
+                float stretch = MathF.Min(want / reach, 1f + Math.Clamp(_ikStretchMax, 0f, 1f));
+                // Elastic mode keeps the bone volume: thinner cross-section while the chain stretches.
+                float thin = _ikElasticStretch && stretch > 1e-4f ? 1f / MathF.Sqrt(stretch) : 1f;
+                foreach (int joint in chain)
+                {
+                    Vector3 baseScale = _scene.Nodes[joint].BaseScale;
+                    _workScale[joint] = new Vector3(baseScale.X * thin, baseScale.Y * stretch, baseScale.Z * thin);
+                }
+                scaleChanged = true;
+            }
         }
         var world = ComputeWorkingWorld();
         bool ok = false;
@@ -2883,7 +3088,9 @@ public sealed class AnimationEditSession
                 foreach (int joint in chain) newRot[joint] = oldRot[joint];
         }
         if (!ok) SolveCcdIk(chain, endNode, targetWorld, newRot);
-        bool changed = false;
+        if (ok && chain.Count == 2 && _ikTwistShare > 1e-4f)
+            ApplyTwistShare(chain[0], chain[1], endNode, targetWorld, world, newRot);
+        bool changed = scaleChanged;
         foreach (int joint in chain)
         {
             Quaternion target = Quaternion.Normalize(newRot[joint]);
@@ -2894,17 +3101,27 @@ public sealed class AnimationEditSession
         }
         if (!changed) return false;
         bool willWrite = AutoKey != AutoKeyMode.Off && chain.Any(j =>
-            !QuatClose(newRot[j], oldRot[j]) && ShouldWriteKey(j, AnimationPropertyKind.Rotation));
-        if (willWrite) PushUndo();
+            (!QuatClose(newRot[j], oldRot[j]) && IkKeyDeltaAllowed(newRot[j], oldRot[j]) && ShouldWriteKey(j, AnimationPropertyKind.Rotation)) ||
+            (scaleChanged && ShouldWriteKey(j, AnimationPropertyKind.Scale)));
+        if (willWrite) PushUndo(AnimationUndoKind.Ik);
         else PushPoseUndo();
         bool anyKey = false;
         foreach (int joint in chain)
         {
             if (QuatClose(newRot[joint], oldRot[joint])) continue;
             _workRot[joint] = newRot[joint];
-            if (AutoKey != AutoKeyMode.Off && WritePoseProperty(_animation, joint, AnimationPropertyKind.Rotation,
+            if (AutoKey != AutoKeyMode.Off && IkKeyDeltaAllowed(newRot[joint], oldRot[joint]) &&
+                WritePoseProperty(_animation, joint, AnimationPropertyKind.Rotation,
                     LocalPoseAt(joint), AutoKey == AutoKeyMode.Update))
                 anyKey = true;
+        }
+        if (scaleChanged && AutoKey != AutoKeyMode.Off)
+        {
+            foreach (int joint in chain)
+            {
+                if (WritePoseProperty(_animation, joint, AnimationPropertyKind.Scale, LocalPoseAt(joint), AutoKey == AutoKeyMode.Update))
+                    anyKey = true;
+            }
         }
         if (anyKey) MarkAnimationChangedFromPose();
         return true;
@@ -2914,6 +3131,7 @@ public sealed class AnimationEditSession
     /// locks and Auto-key. It uses the same undo grouping as the rotation IK.</summary>
     private bool TranslateIkEnd(int endNode, Vector3 targetWorld)
     {
+        if (IsLockedForEdit(endNode, AnimationPropertyKind.Position)) return false;
         int n = _scene!.Nodes.Count;
         if (endNode < 0 || endNode >= n || _workPos.Length < n) return false;
         var world = ComputeWorkingWorld();
@@ -3095,14 +3313,37 @@ public sealed class AnimationEditSession
                 }
             }
         }
-        for (int iter = 0; iter < 24; iter++)
+        _ikOscillation.Remove(endNode);
+        float chainLength = 1f;
+        {
+            float sum = 0f;
+            Vector3 rootP = world[chain.Count > 0 ? chain[^1] : endNode].Translation;
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                Vector3 p = world[chain[i]].Translation;
+                sum += Vector3.Distance(rootP, p);
+                rootP = p;
+            }
+            if (chain.Count > 0) sum += Vector3.Distance(rootP, world[endNode].Translation);
+            if (sum > 1e-4f) chainLength = sum;
+        }
+        float ccdTol = MathF.Max(1e-6f, IkTolerance * chainLength);
+        float ccdTolSq = ccdTol * ccdTol;
+        float bestError = float.MaxValue;
+        int stall = 0;
+        int maxIter = Math.Clamp(_ikIterations, 1, 64);
+        for (int iter = 0; iter < maxIter; iter++)
         {
             ComputeWorldWith(newRot, world);
+            float errNow = Vector3.Distance(world[endNode].Translation, target);
+            if (errNow < ccdTol) break;
+            if (errNow < bestError - ccdTol * 0.05f) { bestError = errNow; stall = 0; }
+            else if (++stall >= 3) { _ikOscillation.Add(endNode); break; }
             foreach (int joint in chain)
             {
                 Vector3 jp = world[joint].Translation;
                 Vector3 ep = world[endNode].Translation;
-                if (Vector3.DistanceSquared(ep, target) < 1e-9f) break;
+                if (Vector3.DistanceSquared(ep, target) < ccdTolSq) break;
                 Vector3 v0 = ep - jp;
                 Vector3 v1 = target - jp;
                 if (v0.LengthSquared() < 1e-12f || v1.LengthSquared() < 1e-12f) continue;
@@ -3112,7 +3353,7 @@ public sealed class AnimationEditSession
                 newRot[joint] = QuatFromMatrix(localM);
                 ComputeWorldWith(newRot, world);
             }
-            if (Vector3.DistanceSquared(world[endNode].Translation, target) < 1e-9f) break;
+            if (Vector3.DistanceSquared(world[endNode].Translation, target) < ccdTolSq) break;
         }
     }
 
@@ -3268,7 +3509,9 @@ public sealed class AnimationEditSession
     {
         if (_undo.Count == 0) return false;
         var state = _undo.Pop();
-        _redo.Push(CaptureUndoState(state.Animation != null));
+        var redoState = CaptureUndoState(state.Animation != null);
+        redoState.Kind = state.Kind;
+        _redo.Push(redoState);
         RestoreUndoState(state);
         _selection.Clear();
         SyncClipTiming();
@@ -3280,7 +3523,9 @@ public sealed class AnimationEditSession
     {
         if (_redo.Count == 0) return false;
         var state = _redo.Pop();
-        _undo.Push(CaptureUndoState(state.Animation != null));
+        var undoState = CaptureUndoState(state.Animation != null);
+        undoState.Kind = state.Kind;
+        _undo.Push(undoState);
         RestoreUndoState(state);
         _selection.Clear();
         SyncClipTiming();
@@ -3694,6 +3939,77 @@ public sealed class AnimationEditSession
         return Math.Max(0, before - CountAnimationKeys(clone));
     }
 
+    /// <summary>Blend of each active IK limb over the clip: the maximum value of its fixed blend, blend keys or
+    /// blend curve. Nodes whose rotation an active IK limb drives get a tolerance boost in smart mode.</summary>
+    private Dictionary<int, float> IkSimplifyWeights()
+    {
+        var weights = new Dictionary<int, float>();
+        if (_scene == null || _ikLimbs.Count == 0) return weights;
+        foreach (var pair in _ikLimbs)
+        {
+            var setup = pair.Value;
+            if (setup == null || !setup.Enabled) continue;
+            int endNode = pair.Key;
+            if (endNode < 0 || endNode >= _scene.Nodes.Count) continue;
+            float maxBlend;
+            if (setup.BlendCurve.Count > 0)
+            {
+                maxBlend = 0f;
+                foreach (var key in setup.BlendCurve.Values) maxBlend = MathF.Max(maxBlend, key.Value);
+            }
+            else if (setup.BlendKeys.Count > 0)
+            {
+                maxBlend = 0f;
+                foreach (float value in setup.BlendKeys.Values) maxBlend = MathF.Max(maxBlend, value);
+            }
+            else maxBlend = setup.Blend;
+            maxBlend = Math.Clamp(maxBlend, 0f, 1f);
+            if (maxBlend <= 1e-4f) continue;
+            int chainLength = setup.ChainLengthOverride > 0 ? Math.Clamp(setup.ChainLengthOverride, 1, 4) : IkChainLength;
+            foreach (int bone in CollectIkChain(endNode, chainLength))
+            {
+                if (bone < 0) continue;
+                weights[bone] = weights.TryGetValue(bone, out float old) ? MathF.Max(old, maxBlend) : maxBlend;
+            }
+        }
+        return weights;
+    }
+
+    /// <summary>True when at least one active IK limb drives bones of the model, so smart simplification treats
+    /// their stored rotation curves with a higher tolerance.</summary>
+    public bool HasIkSimplifyDrivenBones => IkSimplifyWeights().Count > 0;
+
+    /// <summary>Simplifies every curve with Ramer–Douglas–Peucker. Strength 0 to 1 picks how much error is
+    /// allowed relative to each curve range. Bones driven by active IK limbs use up to four times the tolerance.
+    /// Returns the number of removed keys.</summary>
+    public int SimplifyCurvesSmart(float strength)
+    {
+        var weights = IkSimplifyWeights();
+        PushUndo();
+        int removed = AnimationStudio.SimplifyCurvesSmart(_animation, strength, weights);
+        if (removed > 0)
+        {
+            _selection.Clear();
+            HasChanges = true;
+            AfterEdit();
+        }
+        else
+        {
+            _undo.Pop();
+        }
+        return removed;
+    }
+
+    /// <summary>Counts how many keys a smart simplification would remove, without changing the clip.</summary>
+    public int PreviewSimplifyCurvesSmart(float strength)
+    {
+        var weights = IkSimplifyWeights();
+        var clone = AnimationCloner.Clone(_animation);
+        int before = CountAnimationKeys(clone);
+        AnimationStudio.SimplifyCurvesSmart(clone, strength, weights);
+        return Math.Max(0, before - CountAnimationKeys(clone));
+    }
+
     private static int CountAnimationKeys(AnimationData anim)
     {
         int count = 0;
@@ -3878,19 +4194,21 @@ public sealed class AnimationEditSession
         ResetPose();
     }
 
-    private void PushUndo() => PushUndoState(true);
+    private void PushUndo(AnimationUndoKind kind = AnimationUndoKind.Edit) => PushUndoState(true, kind);
 
     /// <summary>Stores a pose snapshot for edits made with Auto-key Off, where the animation curves do not change.</summary>
-    private void PushPoseUndo() => PushUndoState(false);
+    private void PushPoseUndo() => PushUndoState(false, AnimationUndoKind.Pose);
 
-    private void PushUndoState(bool includeAnimation)
+    private void PushUndoState(bool includeAnimation, AnimationUndoKind kind = AnimationUndoKind.Edit)
     {
         if (_editGroupDepth > 0)
         {
             if (_editGroupSnapshotTaken) return;
             _editGroupSnapshotTaken = true;
         }
-        _undo.Push(CaptureUndoState(includeAnimation));
+        var captured = CaptureUndoState(includeAnimation);
+        captured.Kind = kind;
+        _undo.Push(captured);
         if (_undo.Count > 100)
         {
             var keep = _undo.ToArray().Take(100).Reverse().ToArray();
@@ -3991,15 +4309,20 @@ public sealed class AnimationEditSession
 
     private bool WritePoseProperty(AnimationData anim, int nodeIndex, AnimationPropertyKind kind, BoneLocalPose local, bool onlyIfExisting)
     {
+        if (IsLockedForEdit(nodeIndex, kind)) return false;
         var ch = FindChannelIn(anim, nodeIndex);
+        int frame = CurrentFrame;
+        double tick = TickOfFrame(frame);
+        // Smart auto-key: only channels whose value really changes at this frame are keyed.
+        if (!PoseValueChanged(anim, nodeIndex, kind, local, tick)) return false;
+        // Auto-key thresholds: ignore changes below the configured angle or distance.
+        if (!MeetsAutoKeyThreshold(nodeIndex, kind, local, tick)) return false;
         if (ch == null)
         {
             if (onlyIfExisting) return false;
             ch = new AnimationChannelData { NodeIndex = nodeIndex };
             anim.Channels.Add(ch);
         }
-        int frame = CurrentFrame;
-        double tick = TickOfFrame(frame);
         switch (kind)
         {
             case AnimationPropertyKind.Position:
@@ -4026,6 +4349,47 @@ public sealed class AnimationEditSession
                     ch.ProgressionKeys = InsertSorted(ch.ProgressionKeys, new ScalarKeyData { Time = tick, Value = progression });
                 }
                 return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>True when the edited local pose differs from the value the animation already has at the frame
+    /// (or from the rest pose when the channel or key does not exist).</summary>
+    private bool PoseValueChanged(AnimationData anim, int nodeIndex, AnimationPropertyKind kind, BoneLocalPose local, double tick)
+    {
+        var ch = FindChannelIn(anim, nodeIndex);
+        var node = _scene != null && nodeIndex >= 0 && nodeIndex < _scene.Nodes.Count ? _scene.Nodes[nodeIndex] : null;
+        switch (kind)
+        {
+            case AnimationPropertyKind.Position:
+            {
+                Vector3 current = ch != null && ch.PositionKeys.Length > 0
+                    ? AnimationSampler.SampleVector(ch.PositionKeys, tick)
+                    : node?.BasePosition ?? Vector3.Zero;
+                return Vector3.DistanceSquared(current, local.Position) > 1e-9f;
+            }
+            case AnimationPropertyKind.Scale:
+            {
+                Vector3 current = ch != null && ch.ScalingKeys.Length > 0
+                    ? AnimationSampler.SampleVector(ch.ScalingKeys, tick)
+                    : node?.BaseScale ?? Vector3.One;
+                return Vector3.DistanceSquared(current, local.Scale) > 1e-9f;
+            }
+            case AnimationPropertyKind.Rotation:
+            {
+                if (ch != null && UsesEulerKeys(ch))
+                {
+                    Vector3 current = ch.EulerKeys.Length > 0
+                        ? AnimationSampler.SampleVector(ch.EulerKeys, tick)
+                        : AnimationSampler.ToEuler(node?.BaseRotation ?? local.Rotation);
+                    return Vector3.DistanceSquared(current, AnimationSampler.ToEuler(local.Rotation)) > 1e-7f;
+                }
+                Quaternion currentRot = ch != null && ch.RotationKeys.Length > 0
+                    ? AnimationSampler.SampleRotation(ch, tick)
+                    : (node?.BaseRotation ?? Quaternion.Identity);
+                return !QuaternionsClose(currentRot, local.Rotation, 1e-9f);
+            }
             default:
                 return false;
         }

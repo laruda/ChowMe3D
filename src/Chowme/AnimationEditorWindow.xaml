@@ -1,4 +1,4 @@
-<Window x:Class="Chowme.AnimationEditorWindow"
+﻿<Window x:Class="Chowme.AnimationEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -224,6 +224,9 @@
                     <Button x:Name="RedoButton" Style="{StaticResource ActionButton}" Click="OnRedoClick" Margin="0,0,6,0">
                         <TextBlock x:Name="RedoText" FontSize="11.5"/>
                     </Button>
+                    <Button x:Name="UndoHistoryButton" Style="{StaticResource ActionButton}" Click="OnUndoHistoryClick" Margin="0,0,6,0">
+                        <TextBlock x:Name="UndoHistoryText" FontSize="11.5"/>
+                    </Button>
                     <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="4,0,10,0" VerticalAlignment="Center"/>
                     <Button x:Name="PlayPauseButton" Style="{StaticResource ActionButton}" Click="OnPlayPauseClick" Padding="10,3">
                         <TextBlock x:Name="PlayPauseText" FontSize="11.5"/>
@@ -236,11 +239,14 @@
                     </ToggleButton>
                 </WrapPanel>
                 <Border Height="1" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,6"/>
-                <WrapPanel>
+                <WrapPanel x:Name="TransformPanel" Visibility="Collapsed">
                     <TextBlock x:Name="PoseLabel" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <ComboBox x:Name="AutoKeyCombo" Style="{StaticResource DarkCombo}" Width="118" SelectionChanged="OnAutoKeyChanged" Margin="0,0,10,0"/>
                     <TextBlock x:Name="PoseToolLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                    <ComboBox x:Name="PoseToolCombo" Style="{StaticResource DarkCombo}" Width="88" SelectionChanged="OnPoseToolChanged" Margin="0,0,10,0"/>
+                    <ComboBox x:Name="PoseToolCombo" Style="{StaticResource DarkCombo}" Width="88" SelectionChanged="OnPoseToolChanged" Margin="0,0,6,0"/>
+                    <ToggleButton x:Name="GizmoSpaceButton" Style="{StaticResource ToolToggle}" Checked="OnGizmoSpaceToggle" Unchecked="OnGizmoSpaceToggle" Padding="8,3" Margin="0,0,10,0">
+                        <TextBlock x:Name="GizmoSpaceText" FontSize="11"/>
+                    </ToggleButton>
                     <TextBlock x:Name="PoseBoneLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBlock x:Name="PoseBoneText" FontSize="11.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" MinWidth="76"/>
                     <TextBlock x:Name="RotateLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
@@ -288,6 +294,9 @@
                     </Button>
                 </WrapPanel>
                 <WrapPanel Margin="0,6,0,0">
+                    <ToggleButton x:Name="TransformToggle" Style="{StaticResource ToolToggle}" Checked="OnTransformToggle" Unchecked="OnTransformToggle" Margin="0,0,6,0" Padding="8,3">
+                        <TextBlock x:Name="TransformToggleText" FontSize="11"/>
+                    </ToggleButton>
                     <ToggleButton x:Name="IkToggle" Style="{StaticResource ToolToggle}" Checked="OnIkToggle" Unchecked="OnIkToggle" Margin="0,0,6,0" Padding="8,3">
                         <TextBlock x:Name="IkToggleText" FontSize="11"/>
                     </ToggleButton>
@@ -298,7 +307,11 @@
                         <TextBlock x:Name="AnimSettingsToggleText" FontSize="11"/>
                     </ToggleButton>
                 </WrapPanel>
-                <WrapPanel x:Name="IkPanel" Margin="0,6,0,0" Visibility="Collapsed">
+                <Border x:Name="IkPanel" Margin="0,6,0,0" Visibility="Collapsed">
+                    <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <Expander x:Name="IkGroupTarget" Style="{StaticResource EditorExpander}" IsExpanded="True">
+                                <WrapPanel>
                     <TextBlock x:Name="IkChainLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBox x:Name="IkChainBox" Style="{StaticResource YoinkField}" Width="30" Height="24" Text="2" LostFocus="OnIkFieldLostFocus" KeyDown="OnIkFieldKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,8,0"/>
                     <TextBlock x:Name="IkPlaneLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -336,13 +349,37 @@
                     <Button x:Name="IkPasteRigButton" Style="{StaticResource ActionButton}" Click="OnIkPasteRigClick" Padding="8,3" Margin="4,0,0,0">
                         <TextBlock x:Name="IkPasteRigText" FontSize="11"/>
                     </Button>
+                    <Button x:Name="IkPresetButton" Style="{StaticResource ActionButton}" Click="OnIkPresetClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkPresetText" FontSize="11"/>
+                    </Button>
                     <Button x:Name="IkMirrorRigButton" Style="{StaticResource ActionButton}" Click="OnIkMirrorRigClick" Padding="8,3" Margin="4,0,0,0">
                         <TextBlock x:Name="IkMirrorRigText" FontSize="11"/>
                     </Button>
                     <Button x:Name="IkBakeButton" Style="{StaticResource ActionButton}" Click="OnIkBakeClick" Padding="8,3" Margin="4,0,0,0">
                         <TextBlock x:Name="IkBakeText" FontSize="11"/>
                     </Button>
+                    <WrapPanel Margin="6,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="IkStretchLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkStretchBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="IkTwistLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkTwistBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <ToggleButton x:Name="IkFootRollToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkFootRollText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkElasticToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkElasticText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkRootMotionToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkRootMotionText" FontSize="11"/>
+                        </ToggleButton>
+                        <TextBlock x:Name="IkHingeLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <ComboBox x:Name="IkHingeCombo" Style="{StaticResource DarkCombo}" Width="76" SelectionChanged="OnIkComboChanged"/>
+                    </WrapPanel>
                     <TextBlock x:Name="IkHandlesHint" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                </WrapPanel>
+                            </Expander>
+                            <Expander x:Name="IkGroupLimits" Style="{StaticResource EditorExpander}" IsExpanded="True">
+                                <StackPanel>
                     <WrapPanel Margin="0,4,0,0">
                         <TextBlock x:Name="IkLimitsLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <TextBox x:Name="IkMinXBox" Style="{StaticResource YoinkField}" Width="42" Height="24" Margin="0,0,2,0" GotFocus="OnVectorBoxGotFocus"/>
@@ -359,7 +396,207 @@
                         </Button>
                         <TextBlock x:Name="IkStatusText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
                     </WrapPanel>
-                </WrapPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <ToggleButton x:Name="IkCollisionToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkCollisionText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkClavicleToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkClavicleText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkHipCompToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkHipCompText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkEndOrientToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkEndOrientText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkGroundToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkGroundText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkTargetBodyToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkTargetBodyText" FontSize="11"/>
+                        </ToggleButton>
+                        <TextBlock x:Name="IkBakeFromLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkBakeFromBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="" GotFocus="OnVectorBoxGotFocus" Margin="0,0,4,0"/>
+                        <TextBlock x:Name="IkBakeToLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkBakeToBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="IkLimbChainLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkLimbChainBox" Style="{StaticResource YoinkField}" Width="30" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="IkSoftLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkSoftBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="IkRecordLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkRecordBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <Button x:Name="IkAutoFixButton" Style="{StaticResource ActionButton}" Click="OnIkAutoFixClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkAutoFixText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkAutoPresetButton" Style="{StaticResource ActionButton}" Click="OnIkAutoPresetClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkAutoPresetText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkHipDownButton" Style="{StaticResource ActionButton}" Click="OnIkHipDownClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkHipDownText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkHipUpButton" Style="{StaticResource ActionButton}" Click="OnIkHipUpClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkHipUpText" FontSize="11"/>
+                        </Button>
+                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                            <Expander x:Name="IkGroupOverlays" Style="{StaticResource EditorExpander}">
+                                <StackPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <ToggleButton x:Name="IkShowChainToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProChanged" Unchecked="OnIkProChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkShowChainText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkLimitConesToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProChanged" Unchecked="OnIkProChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkLimitConesText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkTrailToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProChanged" Unchecked="OnIkProChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkTrailText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkOnionIkToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProChanged" Unchecked="OnIkProChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkOnionIkText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkContactToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProChanged" Unchecked="OnIkProChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkContactText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkMeshAvoidToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProConfigChanged" Unchecked="OnIkProConfigChanged" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkMeshAvoidText" FontSize="11"/>
+                        </ToggleButton>
+                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                            <Expander x:Name="IkGroupFine" Style="{StaticResource EditorExpander}">
+                                <StackPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <TextBlock x:Name="IkSwingLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkSwingBox" Style="{StaticResource YoinkField}" Width="36" Height="24" Text="0" GotFocus="OnVectorBoxGotFocus" Margin="0,0,3,0"/>
+                        <TextBox x:Name="IkTwistMinBox" Style="{StaticResource YoinkField}" Width="40" Height="24" Text="-180" GotFocus="OnVectorBoxGotFocus" Margin="0,0,3,0"/>
+                        <TextBox x:Name="IkTwistMaxBox" Style="{StaticResource YoinkField}" Width="40" Height="24" Text="180" GotFocus="OnVectorBoxGotFocus" Margin="0,0,4,0"/>
+                        <Button x:Name="IkSwingApplyButton" Style="{StaticResource ActionButton}" Click="OnIkSwingApplyClick" Padding="8,3" Margin="0,0,8,0">
+                            <TextBlock x:Name="IkSwingApplyText" FontSize="11"/>
+                        </Button>
+                        <TextBlock x:Name="IkPoleAngleLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkPoleAngleBox" Style="{StaticResource YoinkField}" Width="40" Height="24" Text="0" GotFocus="OnVectorBoxGotFocus" Margin="0,0,3,0"/>
+                        <TextBlock x:Name="IkPoleDistLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkPoleDistBox" Style="{StaticResource YoinkField}" Width="40" Height="24" Text="0" GotFocus="OnVectorBoxGotFocus" Margin="0,0,4,0"/>
+                        <Button x:Name="IkPoleNumButton" Style="{StaticResource ActionButton}" Click="OnIkPoleNumClick" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkPoleNumText" FontSize="11"/>
+                        </Button>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <Button x:Name="IkSnapToFkButton" Style="{StaticResource ActionButton}" Click="OnIkSnapToFkClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkSnapToFkText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkSnapToIkButton" Style="{StaticResource ActionButton}" Click="OnIkSnapToIkClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkSnapToIkText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkKeyFkButton" Style="{StaticResource ActionButton}" Click="OnIkKeyFkClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkKeyFkText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkKeyIkButton" Style="{StaticResource ActionButton}" Click="OnIkKeyIkClick" Padding="8,3" Margin="0,0,8,0">
+                            <TextBlock x:Name="IkKeyIkText" FontSize="11"/>
+                        </Button>
+                        <TextBlock x:Name="IkIterLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkIterBox" Style="{StaticResource YoinkField}" Width="30" Height="24" Text="24" LostFocus="OnIkProConfigLostFocus" KeyDown="OnIkProConfigKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="IkTolLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkTolBox" Style="{StaticResource YoinkField}" Width="48" Height="24" Text="0.0005" LostFocus="OnIkProConfigLostFocus" KeyDown="OnIkProConfigKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="IkCurveModeCombo" Style="{StaticResource DarkCombo}" Width="80" SelectionChanged="OnIkProComboChanged" Margin="0,0,4,0"/>
+                        <TextBlock x:Name="IkCurveInLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkCurveInBox" Style="{StaticResource YoinkField}" Width="36" Height="24" Text="0" GotFocus="OnVectorBoxGotFocus" Margin="0,0,3,0"/>
+                        <TextBlock x:Name="IkCurveOutLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkCurveOutBox" Style="{StaticResource YoinkField}" Width="36" Height="24" Text="0" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <Button x:Name="IkBlendCurveKeyButton" Style="{StaticResource ActionButton}" Click="OnIkBlendCurveKeyClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkBlendCurveKeyText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkStretchKeyButton" Style="{StaticResource ActionButton}" Click="OnIkStretchKeyClick" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkStretchKeyText" FontSize="11"/>
+                        </Button>
+                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                            <Expander x:Name="IkGroupCapture" Style="{StaticResource EditorExpander}">
+                                <StackPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <TextBlock x:Name="IkGrabLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <ComboBox x:Name="IkGrabCombo" Style="{StaticResource DarkCombo}" Width="130" SelectionChanged="OnIkProComboChanged" Margin="0,0,4,0"/>
+                        <Button x:Name="IkGrabButton" Style="{StaticResource ActionButton}" Click="OnIkGrabClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkGrabText" FontSize="11"/>
+                        </Button>
+                        <ToggleButton x:Name="IkGrabOrientToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProConfigChanged" Unchecked="OnIkProConfigChanged" Padding="8,3" Margin="0,0,8,0">
+                            <TextBlock x:Name="IkGrabOrientText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkSplineToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProConfigChanged" Unchecked="OnIkProConfigChanged" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkSplineText" FontSize="11"/>
+                        </ToggleButton>
+                        <Button x:Name="IkSplineCreateButton" Style="{StaticResource ActionButton}" Click="OnIkSplineCreateClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkSplineCreateText" FontSize="11"/>
+                        </Button>
+                        <ToggleButton x:Name="IkSplineStretchToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProConfigChanged" Unchecked="OnIkProConfigChanged" Padding="8,3" Margin="0,0,8,0">
+                            <TextBlock x:Name="IkSplineStretchText" FontSize="11"/>
+                        </ToggleButton>
+                        <Button x:Name="IkPlantButton" Style="{StaticResource ActionButton}" Click="OnIkPlantClick" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkPlantText" FontSize="11"/>
+                        </Button>
+                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                            <Expander x:Name="IkGroupGround" Style="{StaticResource EditorExpander}">
+                                <StackPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <Button x:Name="IkAddGroundButton" Style="{StaticResource ActionButton}" Click="OnIkAddGroundClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkAddGroundText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkClearGroundButton" Style="{StaticResource ActionButton}" Click="OnIkClearGroundClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkClearGroundText" FontSize="11"/>
+                        </Button>
+                        <ToggleButton x:Name="IkGroundAutoToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProConfigChanged" Unchecked="OnIkProConfigChanged" Padding="8,3" Margin="0,0,8,0">
+                            <TextBlock x:Name="IkGroundAutoText" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton x:Name="IkMirrorLiveToggle" Style="{StaticResource ToolToggle}" Checked="OnIkProChanged" Unchecked="OnIkProChanged" Padding="8,3" Margin="0,0,10,0">
+                            <TextBlock x:Name="IkMirrorLiveText" FontSize="11"/>
+                        </ToggleButton>
+                        <TextBlock x:Name="IkPoseNameLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkPoseNameBox" Style="{StaticResource YoinkField}" Width="86" Height="24" Text="" GotFocus="OnVectorBoxGotFocus" Margin="0,0,4,0"/>
+                        <TextBlock x:Name="IkPoseTagsLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkPoseTagsBox" Style="{StaticResource YoinkField}" Width="86" Height="24" Text="" GotFocus="OnVectorBoxGotFocus" Margin="0,0,4,0"/>
+                        <Button x:Name="IkPoseSaveButton" Style="{StaticResource ActionButton}" Click="OnIkPoseSaveClick" Padding="8,3" Margin="0,0,8,0">
+                            <TextBlock x:Name="IkPoseSaveText" FontSize="11"/>
+                        </Button>
+                        <TextBox x:Name="IkPoseSearchBox" Style="{StaticResource YoinkField}" Width="96" Height="24" Text="" GotFocus="OnVectorBoxGotFocus" Margin="0,0,4,0"/>
+                        <Button x:Name="IkPoseLibButton" Style="{StaticResource ActionButton}" Click="OnIkPoseLibClick" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkPoseLibText" FontSize="11"/>
+                        </Button>
+                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                            <Expander x:Name="IkGroupConstraints" Style="{StaticResource EditorExpander}">
+                                <StackPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <TextBlock x:Name="IkConstraintLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <ComboBox x:Name="IkConstraintKindCombo" Style="{StaticResource DarkCombo}" Width="112" SelectionChanged="OnIkProComboChanged" Margin="0,0,4,0"/>
+                        <TextBlock x:Name="IkConstraintTargetLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <ComboBox x:Name="IkConstraintTargetCombo" Style="{StaticResource DarkCombo}" Width="124" SelectionChanged="OnIkProComboChanged" Margin="0,0,4,0"/>
+                        <TextBlock x:Name="IkConstraintWeightLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkConstraintWeightBox" Style="{StaticResource YoinkField}" Width="36" Height="24" Text="1" GotFocus="OnVectorBoxGotFocus" LostFocus="OnIkConstraintWeightCommit" KeyDown="OnIkConstraintWeightKeyDown" Margin="0,0,4,0"/>
+                        <Button x:Name="IkConstraintAddButton" Style="{StaticResource ActionButton}" Click="OnIkConstraintAddClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkConstraintAddText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkConstraintRemoveButton" Style="{StaticResource ActionButton}" Click="OnIkConstraintRemoveClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkConstraintRemoveText" FontSize="11"/>
+                        </Button>
+                        <Button x:Name="IkConstraintKeyButton" Style="{StaticResource ActionButton}" Click="OnIkConstraintKeyClick" Padding="8,3" Margin="0,0,4,0">
+                            <TextBlock x:Name="IkConstraintKeyText" FontSize="11"/>
+                        </Button>
+                        <ToggleButton x:Name="IkConstraintOnToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConstraintOnChanged" Unchecked="OnIkConstraintOnChanged" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkConstraintOnText" FontSize="11"/>
+                        </ToggleButton>
+                        <TextBlock x:Name="IkConstraintInfo" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="IkDiagText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
                 <WrapPanel x:Name="PoseLibPanel" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="PoseLibNameLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBox x:Name="PoseLibNameBox" Style="{StaticResource YoinkField}" Width="110" Height="24" Text="Pose 1" KeyDown="OnPoseLibNameKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
@@ -367,12 +604,18 @@
                         <TextBlock x:Name="PoseLibSaveText" FontSize="11"/>
                     </Button>
                     <ComboBox x:Name="PoseLibCombo" Style="{StaticResource DarkCombo}" Width="140" SelectionChanged="OnPoseLibSelectionChanged" MouseDoubleClick="OnPoseLibDoubleClick" Margin="0,0,6,0"/>
+                    <TextBlock x:Name="PoseBlendLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox x:Name="PoseBlendWeightBox" Style="{StaticResource YoinkField}" Width="36" Height="24" Text="1" Margin="0,0,6,0" LostFocus="OnPoseBlendChanged" KeyDown="OnPoseBlendKeyDown" GotFocus="OnVectorBoxGotFocus"/>
                     <Button x:Name="PoseLibLoadButton" Style="{StaticResource ActionButton}" Click="OnPoseLibLoadClick" Padding="8,3" Margin="0,0,4,0">
                         <TextBlock x:Name="PoseLibLoadText" FontSize="11"/>
                     </Button>
                     <Button x:Name="PoseLibDeleteButton" Style="{StaticResource ActionButton}" Click="OnPoseLibDeleteClick" Padding="8,3">
                         <TextBlock x:Name="PoseLibDeleteText" FontSize="11"/>
                     </Button>
+                    <CheckBox x:Name="PoseMirrorLiveCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnPoseMirrorLiveChanged" Margin="10,0,0,0">
+                        <TextBlock x:Name="PoseMirrorLiveText" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
+                    </CheckBox>
+                    <WrapPanel x:Name="PoseLibThumbs" Margin="0,4,0,0"/>
                 </WrapPanel>
                 <WrapPanel x:Name="AnimSettingsPanel" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="AnimSettingsTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -381,40 +624,44 @@
                     </CheckBox>
                     <TextBlock x:Name="TangentSnapLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBox x:Name="TangentSnapBox" Style="{StaticResource YoinkField}" Width="52" Height="24" KeyDown="OnTangentSnapKeyDown" LostFocus="OnTangentSnapLostFocus" GotFocus="OnTangentSnapGotFocus"/>
+                    <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="10,0,8,0" VerticalAlignment="Center"/>
+                    <CheckBox x:Name="KeySnapCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnKeySnapChanged" Margin="0,0,4,0">
+                        <TextBlock x:Name="KeySnapText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}"/>
+                    </CheckBox>
+                    <TextBox x:Name="KeySnapPixelsBox" Style="{StaticResource YoinkField}" Width="34" Height="24" KeyDown="OnKeySnapKeyDown" LostFocus="OnKeySnapLostFocus" GotFocus="OnVectorBoxGotFocus"/>
+                    <CheckBox x:Name="HideAuxCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnHideAuxClick" Margin="12,0,0,0">
+                        <TextBlock x:Name="HideAuxText" FontSize="11.5" Foreground="{DynamicResource TextDimBrush}"/>
+                    </CheckBox>
+                    <TextBlock x:Name="MirrorOffsetLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="12,0,4,0"/>
+                    <TextBox x:Name="MirrorOffsetBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnMirrorOffsetLostFocus" KeyDown="OnMirrorOffsetKeyDown" GotFocus="OnVectorBoxGotFocus"/>
                 </WrapPanel>
             </StackPanel>
         </Border>
 
-        <!-- Property list, dopesheet, curves and 3D preview -->
+        <!-- Dockable panels: properties, curves, 3D preview and animation assistant -->
         <Border Grid.Row="2" Margin="16,12,16,10" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="8">
             <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="LeftColumn" Width="*" MinWidth="540"/>
-                    <ColumnDefinition x:Name="MainSplitterColumn" Width="5"/>
-                    <ColumnDefinition x:Name="PreviewColumn" Width="340" MinWidth="220"/>
-                </Grid.ColumnDefinitions>
-
-                <Grid Grid.Column="0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*" MinHeight="100"/>
-                        <RowDefinition Height="5"/>
-                        <RowDefinition x:Name="CurveRow" Height="230" MinHeight="140"/>
-                    </Grid.RowDefinitions>
-                    <Border Grid.Row="0" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1" CornerRadius="8,0,0,0" Padding="0,6">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="260"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="PropertiesHeader" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                            <DockPanel Grid.Column="1" Margin="10,0,10,0" LastChildFill="False">
+                <controls:DockingHost x:Name="Dock"/>
+                <Grid x:Name="DockStash" Visibility="Collapsed">
+                    <!-- Panel: Properties + dopesheet -->
+                    <Grid x:Name="PanelSheet" Background="{DynamicResource PanelBrush}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1" Padding="0,6">
+                            <DockPanel Margin="10,0,10,0" LastChildFill="False">
+                                <ToggleButton x:Name="BoxSelectToggle" DockPanel.Dock="Right" Style="{StaticResource ToolToggle}" Checked="OnBoxSelectToggle" Unchecked="OnBoxSelectToggle" Padding="7,2" Margin="0,0,6,0">
+                                    <TextBlock x:Name="BoxSelectText" FontSize="11"/>
+                                </ToggleButton>
+                                <Button x:Name="SheetFitButton" DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Click="OnSheetFitClick" Padding="7,2" Margin="0,0,6,0">
+                                    <TextBlock x:Name="SheetFitText" FontSize="11"/>
+                                </Button>
                                 <TextBox x:Name="FilterBox" DockPanel.Dock="Right" Style="{StaticResource YoinkField}" Width="150" Height="24" TextChanged="OnFilterChanged"/>
                                 <TextBlock x:Name="TimelineHint" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
-                        </Grid>
-                    </Border>
-                    <ScrollViewer x:Name="SheetScroll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        </Border>
+                        <ScrollViewer x:Name="SheetScroll" Grid.Row="1" Style="{StaticResource DarkScrollViewer}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="260"/>
@@ -464,21 +711,22 @@
                                 <controls:DopesheetView x:Name="Sheet"/>
                             </Border>
                         </Grid>
-                    </ScrollViewer>
+                        </ScrollViewer>
+                    </Grid>
 
-                    <GridSplitter Grid.Row="2" Style="{StaticResource EditorSplitterH}"/>
-
-                    <!-- Curve view -->
-                    <Border Grid.Row="3" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" Padding="10,7,10,9">
+                    <!-- Panel: Curves -->
+                    <Border x:Name="PanelCurves" Background="{DynamicResource PanelBrush}" Padding="10,7,10,9">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
                             <WrapPanel Grid.Row="0" Margin="0,0,0,5">
-                                <TextBlock x:Name="CurveLabel" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                 <ComboBox x:Name="CurveRowCombo" Style="{StaticResource DarkCombo}" Width="205" SelectionChanged="OnCurveRowChanged"/>
                                 <ComboBox x:Name="CurveAxisCombo" Style="{StaticResource DarkCombo}" Width="52" Margin="6,0,0,0" SelectionChanged="OnCurveAxisChanged"/>
+                                <ToggleButton x:Name="CurveAxisXToggle" Style="{StaticResource ToolToggle}" Click="OnCurveAxisToggle" Tag="0" IsChecked="True" Width="24" Padding="0,2" Margin="4,0,0,0"><TextBlock FontSize="11" Text="X"/></ToggleButton>
+                                <ToggleButton x:Name="CurveAxisYToggle" Style="{StaticResource ToolToggle}" Click="OnCurveAxisToggle" Tag="1" IsChecked="True" Width="24" Padding="0,2" Margin="2,0,0,0"><TextBlock FontSize="11" Text="Y"/></ToggleButton>
+                                <ToggleButton x:Name="CurveAxisZToggle" Style="{StaticResource ToolToggle}" Click="OnCurveAxisToggle" Tag="2" IsChecked="True" Width="24" Padding="0,2" Margin="2,0,0,0"><TextBlock FontSize="11" Text="Z"/></ToggleButton>
                                 <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="8,0,8,0" VerticalAlignment="Center"/>
                                 <Button x:Name="TangentAutoButton" Style="{StaticResource ActionButton}" Click="OnTangentModeClick" Tag="Auto" Margin="0,0,4,0" Padding="8,3">
                                     <TextBlock x:Name="TangentAutoText" FontSize="11"/>
@@ -517,55 +765,43 @@
                                 <ToggleButton x:Name="CurveDragVerticalButton" Style="{StaticResource ToolToggle}" Click="OnCurveDragModeClick" Tag="2" Padding="7,2">
                                     <TextBlock x:Name="CurveDragVerticalText" FontSize="11"/>
                                 </ToggleButton>
+                                <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="8,0,8,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="CurveEasingLabel" FontSize="11" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <Button x:Name="EasingSmoothButton" Style="{StaticResource ActionButton}" Click="OnEasingPresetClick" Tag="Smooth" Padding="7,2" Margin="0,0,3,0">
+                                    <TextBlock x:Name="EasingSmoothText" FontSize="11"/>
+                                </Button>
+                                <Button x:Name="EasingBounceButton" Style="{StaticResource ActionButton}" Click="OnEasingPresetClick" Tag="Bounce" Padding="7,2" Margin="0,0,3,0">
+                                    <TextBlock x:Name="EasingBounceText" FontSize="11"/>
+                                </Button>
+                                <Button x:Name="EasingElasticButton" Style="{StaticResource ActionButton}" Click="OnEasingPresetClick" Tag="Elastic" Padding="7,2">
+                                    <TextBlock x:Name="EasingElasticText" FontSize="11"/>
+                                </Button>
                             </WrapPanel>
                             <Border Grid.Row="1" MinHeight="60" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6">
                                 <controls:CurveView x:Name="Curve"/>
                             </Border>
                         </Grid>
                     </Border>
-                </Grid>
 
-                <GridSplitter Grid.Column="1" Style="{StaticResource EditorSplitterV}"/>
-
-                <!-- Live 3D preview -->
-                <Border Grid.Column="2" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1,0,0,0">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition x:Name="PreviewRow" Height="*" MinHeight="150"/>
-                            <RowDefinition Height="5"/>
-                            <RowDefinition x:Name="AssistantRow" Height="300" MinHeight="110"/>
-                        </Grid.RowDefinitions>
-                        <Border Grid.Row="0" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1" CornerRadius="0,8,0,0" Padding="10,3,6,3">
-                            <DockPanel LastChildFill="True">
-                                <Button x:Name="PreviewMaxButton" DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Click="OnPreviewMaxClick" Padding="7,2">
-                                    <TextBlock x:Name="PreviewMaxText" FontSize="11"/>
-                                </Button>
-                                <TextBlock x:Name="PreviewTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center"/>
-                            </DockPanel>
+                    <!-- Panel: 3D preview -->
+                    <Grid x:Name="PanelPreview" Background="{DynamicResource BgBrush}">
+                        <Grid x:Name="EditorPreviewHost" ClipToBounds="True"/>
+                        <Border x:Name="PreviewEmptyPanel" Background="{DynamicResource BgBrush}">
+                            <TextBlock x:Name="PreviewEmptyText" FontSize="11.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap"
+                                       TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18"/>
                         </Border>
-                        <Grid Grid.Row="1" Background="{DynamicResource BgBrush}">
-                            <Grid x:Name="EditorPreviewHost" ClipToBounds="True"/>
-                            <Border x:Name="PreviewEmptyPanel" Background="{DynamicResource BgBrush}">
-                                <TextBlock x:Name="PreviewEmptyText" FontSize="11.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap"
-                                           TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18"/>
-                            </Border>
-                        </Grid>
-                        <GridSplitter Grid.Row="2" Style="{StaticResource EditorSplitterH}"/>
-                        <Border Grid.Row="3" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" CornerRadius="0,0,8,0">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <DockPanel Margin="10,6,10,4" LastChildFill="False">
-                                    <TextBlock x:Name="StationTitleText" DockPanel.Dock="Left" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="StationContextText" DockPanel.Dock="Right" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis"/>
-                                </DockPanel>
-                                <Border x:Name="StationLayersPanel" Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5,8,4" Margin="10,0,10,5">
+                    </Grid>
+
+                    <!-- Panel: Animation assistant -->
+                    <Border x:Name="PanelAssistant" Background="{DynamicResource PanelAltBrush}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Border x:Name="StationLayersPanel" Grid.Row="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5,8,4" Margin="10,8,10,5">
                                     <StackPanel>
                                         <TextBlock x:Name="StationLayerTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
                                         <TextBlock x:Name="StationLayerHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,3"/>
@@ -588,8 +824,8 @@
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
-                                <WrapPanel Grid.Row="2" Margin="10,0,10,4">
-                                    <ToggleButton x:Name="MuscleTabUpper" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="0" IsChecked="True" Padding="6,2" Margin="0,0,3,3">
+                            <WrapPanel Grid.Row="1" Margin="10,0,10,4">
+                                <ToggleButton x:Name="MuscleTabUpper" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="0" IsChecked="True" Padding="6,2" Margin="0,0,3,3">
                                         <TextBlock x:Name="MuscleTabUpperText" FontSize="10.5"/>
                                     </ToggleButton>
                                     <ToggleButton x:Name="MuscleTabLower" Style="{StaticResource ToolToggle}" Click="OnMuscleTabClick" Tag="1" Padding="6,2" Margin="0,0,3,3">
@@ -602,7 +838,7 @@
                                         <TextBlock x:Name="MuscleTabToolsText" FontSize="10.5"/>
                                     </ToggleButton>
                                 </WrapPanel>
-                                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="10,0,10,4">
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="10,0,10,4">
                                     <StackPanel>
                                         <TextBlock x:Name="MuscleNoHumanoidText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,2,0,4" Visibility="Collapsed"/>
                                         <StackPanel x:Name="MuscleUpperPanel">
@@ -638,6 +874,12 @@
                                             <TextBox x:Name="ClipNameBox" Style="{StaticResource YoinkField}" Width="128" Height="23" Margin="0,0,4,0"/>
                                             <Button x:Name="ClipRenameButton" Style="{StaticResource ActionButton}" Click="OnClipRenameClick" Padding="6,2"><TextBlock x:Name="ClipRenameText" FontSize="10.5"/></Button>
                                         </WrapPanel>
+                                        <WrapPanel Margin="0,4,0,2">
+                                            <ComboBox x:Name="TransitionToCombo" Style="{StaticResource DarkCombo}" Width="104" Margin="0,0,3,0"/>
+                                            <TextBox x:Name="TransitionFramesBox" Style="{StaticResource YoinkField}" Width="32" Height="23" Text="8" Margin="0,0,3,0"/>
+                                            <Button x:Name="TransitionButton" Style="{StaticResource ActionButton}" Click="OnTransitionClick" Padding="6,2" Margin="0,0,0,2"><TextBlock x:Name="TransitionText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <WrapPanel x:Name="ClipLibraryPanel" Margin="0,3,0,0"/>
                                             </StackPanel>
                                         </Border>
 
@@ -683,6 +925,10 @@
                                             <Button x:Name="FootApplyButton" Style="{StaticResource ActionButton}" Click="OnFootApplyClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="FootApplyText" FontSize="10.5"/></Button>
                                             <Button x:Name="FootClearButton" Style="{StaticResource ActionButton}" Click="OnFootClearClick" Padding="6,2"><TextBlock x:Name="FootClearText" FontSize="10.5"/></Button>
                                         </WrapPanel>
+                                        <WrapPanel Margin="0,2,0,2">
+                                            <Button x:Name="FootSlideCheckButton" Style="{StaticResource ActionButton}" Click="OnFootSlideCheckClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="FootSlideCheckText" FontSize="10.5"/></Button>
+                                            <Button x:Name="FootSlideFixButton" Style="{StaticResource ActionButton}" Click="OnFootSlideFixClick" Padding="6,2"><TextBlock x:Name="FootSlideFixText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
                                             </StackPanel>
                                         </Border>
 
@@ -714,29 +960,134 @@
                                             <TextBlock x:Name="RootLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                             <Button x:Name="RootExtractButton" Style="{StaticResource ActionButton}" Click="OnRootExtractClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="RootExtractText" FontSize="10.5"/></Button>
                                             <TextBlock x:Name="RootInfoText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
+                                            <Button x:Name="LoopCheckButton" Style="{StaticResource ActionButton}" Click="OnLoopCheckClick" Padding="6,2" Margin="6,0,0,0"><TextBlock x:Name="LoopValidateText" FontSize="10.5"/></Button>
                                         </WrapPanel>
                                         <WrapPanel Margin="0,0,0,3">
-                                            <TextBlock x:Name="ToleranceLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                            <TextBox x:Name="ToleranceBox" Style="{StaticResource YoinkField}" Width="46" Height="23" Text="0.001" Margin="0,0,4,0"/>
+                                            <TextBlock x:Name="SimplifyLevelLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <Slider x:Name="SimplifyLevelSlider" Style="{StaticResource SliderStyle}" Width="110" Minimum="0" Maximum="100" Value="40" SmallChange="5" LargeChange="10" VerticalAlignment="Center" Margin="0,0,4,0" ValueChanged="OnSimplifyLevelChanged"/>
+                                            <TextBlock x:Name="SimplifyPercentText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Width="34" Margin="0,0,4,0" Text="40%"/>
                                             <Button x:Name="SimplifyButton" Style="{StaticResource ActionButton}" Click="OnSimplifyClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="SimplifyText" FontSize="10.5"/></Button>
                                             <Button x:Name="ResampleButton" Style="{StaticResource ActionButton}" Click="OnResampleClick" Padding="6,2"><TextBlock x:Name="ResampleText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,0,0,3">
+                                            <TextBlock x:Name="AudioLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <Button x:Name="AudioLoadButton" Style="{StaticResource ActionButton}" Click="OnAudioLoadClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="AudioLoadText" FontSize="10.5"/></Button>
+                                            <Button x:Name="AudioClearButton" Style="{StaticResource ActionButton}" Click="OnAudioClearClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="AudioClearText" FontSize="10.5"/></Button>
+                                            <TextBlock x:Name="AudioInfoText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
                                         </WrapPanel>
                                         <WrapPanel Margin="0,0,0,3">
                                             <TextBlock x:Name="ReferenceLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                             <ComboBox x:Name="ReferenceCombo" Style="{StaticResource DarkCombo}" Width="132" SelectionChanged="OnReferenceComboChanged" Margin="0,0,3,0"/>
                                             <CheckBox x:Name="ReferenceToggle" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnReferenceToggle"><TextBlock x:Name="ReferenceToggleText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                            <CheckBox x:Name="CompareCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnCompareToggle" Margin="6,0,0,0"><TextBlock x:Name="CompareText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
                                         </WrapPanel>
                                         <CheckBox x:Name="HideNonDeformCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnHideNonDeformClick" Margin="0,2,0,3"><TextBlock x:Name="HideNonDeformText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                        <WrapPanel Margin="0,2,0,3">
+                                            <Button x:Name="DiagButton" Style="{StaticResource ActionButton}" Click="OnDiagClick" Padding="6,2" Margin="0,0,4,2"><TextBlock x:Name="DiagText" FontSize="10.5"/></Button>
+                                            <Button x:Name="VerifyButton" Style="{StaticResource ActionButton}" Click="OnVerifyClick" Padding="6,2" Margin="0,0,0,2"><TextBlock x:Name="VerifyText" FontSize="10.5"/></Button>
+                                        </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6,8,4" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <TextBlock x:Name="IdeaCardTitle" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,1"/>
+                                                <TextBlock x:Name="IdeaCardHint" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="IdeaAutoKeyLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <TextBlock x:Name="IdeaAutoKeyAngleLabel" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaAutoKeyAngleBox" Style="{StaticResource YoinkField}" Width="36" Height="23" Text="0" Margin="0,0,4,0"/>
+                                                    <TextBlock x:Name="IdeaAutoKeyDistLabel" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaAutoKeyDistBox" Style="{StaticResource YoinkField}" Width="36" Height="23" Text="0" Margin="0,0,4,0"/>
+                                                    <Button x:Name="IdeaApplyAutoKeyButton" Style="{StaticResource ActionButton}" Click="OnIdeaApplyAutoKeyClick" Padding="6,2"><TextBlock x:Name="IdeaApplyAutoKeyText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="IdeaBoneSetLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <TextBox x:Name="IdeaBoneSetNameBox" Style="{StaticResource YoinkField}" Width="78" Height="23" Margin="0,0,3,0"/>
+                                                    <Button x:Name="IdeaBoneSetSaveButton" Style="{StaticResource ActionButton}" Click="OnIdeaBoneSetSaveClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaBoneSetSaveText" FontSize="10.5"/></Button>
+                                                    <ComboBox x:Name="IdeaBoneSetCombo" Style="{StaticResource DarkCombo}" Width="104" Margin="0,0,3,0"/>
+                                                    <Button x:Name="IdeaBoneSetApplyButton" Style="{StaticResource ActionButton}" Click="OnIdeaBoneSetApplyClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaBoneSetApplyText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaBoneSetDeleteButton" Style="{StaticResource ActionButton}" Click="OnIdeaBoneSetDeleteClick" Padding="6,2"><TextBlock x:Name="IdeaBoneSetDeleteText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="IdeaLockLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <Button x:Name="IdeaLockBoneButton" Style="{StaticResource ActionButton}" Click="OnIdeaLockBoneClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaLockBoneText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaLockChannelButton" Style="{StaticResource ActionButton}" Click="OnIdeaLockChannelClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaLockChannelText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaClearLocksButton" Style="{StaticResource ActionButton}" Click="OnIdeaClearLocksClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaClearLocksText" FontSize="10.5"/></Button>
+                                                    <TextBlock x:Name="IdeaLockInfoText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <Button x:Name="IdeaCopyPoseNameButton" Style="{StaticResource ActionButton}" Click="OnIdeaCopyPoseNameClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaCopyPoseNameText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaPastePoseNameButton" Style="{StaticResource ActionButton}" Click="OnIdeaPastePoseNameClick" Padding="6,2" Margin="0,0,6,0"><TextBlock x:Name="IdeaPastePoseNameText" FontSize="10.5"/></Button>
+                                                    <TextBlock x:Name="IdeaHandLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <ComboBox x:Name="IdeaHandCombo" Style="{StaticResource DarkCombo}" Width="84" Margin="0,0,3,0"/>
+                                                    <TextBox x:Name="IdeaHandProgressBox" Style="{StaticResource YoinkField}" Width="34" Height="23" Text="1" Margin="0,0,3,0"/>
+                                                    <Button x:Name="IdeaHandApplyButton" Style="{StaticResource ActionButton}" Click="OnIdeaHandApplyClick" Padding="6,2"><TextBlock x:Name="IdeaHandApplyText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <Button x:Name="IdeaFootRollButton" Style="{StaticResource ActionButton}" Click="OnIdeaFootRollClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaFootRollText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaPenetrationButton" Style="{StaticResource ActionButton}" Click="OnIdeaPenetrationClick" Padding="6,2"><TextBlock x:Name="IdeaPenetrationText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="IdeaClampLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <TextBox x:Name="IdeaClampMinBox" Style="{StaticResource YoinkField}" Width="40" Height="23" Text="-1" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaClampMaxBox" Style="{StaticResource YoinkField}" Width="40" Height="23" Text="1" Margin="0,0,3,0"/>
+                                                    <Button x:Name="IdeaClampButton" Style="{StaticResource ActionButton}" Click="OnIdeaClampClick" Padding="6,2" Margin="0,0,6,0"><TextBlock x:Name="IdeaClampText" FontSize="10.5"/></Button>
+                                                    <TextBlock x:Name="IdeaSmoothLabel" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaSmoothStrengthBox" Style="{StaticResource YoinkField}" Width="34" Height="23" Text="0.5" Margin="0,0,3,0"/>
+                                                    <Button x:Name="IdeaSmoothButton" Style="{StaticResource ActionButton}" Click="OnIdeaSmoothClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaSmoothText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaNoiseButton" Style="{StaticResource ActionButton}" Click="OnIdeaNoiseClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaNoiseText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaMirrorCurveButton" Style="{StaticResource ActionButton}" Click="OnIdeaMirrorCurveClick" Padding="6,2"><TextBlock x:Name="IdeaMirrorCurveText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="IdeaClipToolsLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <ComboBox x:Name="IdeaFpsCombo" Style="{StaticResource DarkCombo}" Width="62" Margin="0,0,3,0"/>
+                                                    <Button x:Name="IdeaResampleFpsButton" Style="{StaticResource ActionButton}" Click="OnIdeaResampleFpsClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="IdeaResampleFpsText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaCloseLoopButton" Style="{StaticResource ActionButton}" Click="OnIdeaCloseLoopClick" Padding="6,2"><TextBlock x:Name="IdeaCloseLoopText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="IdeaRuleDurationLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaRuleDurationBox" Style="{StaticResource YoinkField}" Width="38" Height="23" Text="0" Margin="0,0,4,0"/>
+                                                    <TextBlock x:Name="IdeaRuleKeysLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaRuleKeysBox" Style="{StaticResource YoinkField}" Width="40" Height="23" Text="0" Margin="0,0,4,0"/>
+                                                    <TextBlock x:Name="IdeaRuleJumpLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaRuleJumpBox" Style="{StaticResource YoinkField}" Width="38" Height="23" Text="0" Margin="0,0,4,0"/>
+                                                    <TextBlock x:Name="IdeaRuleDriftLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                                                    <TextBox x:Name="IdeaRuleDriftBox" Style="{StaticResource YoinkField}" Width="42" Height="23" Text="0" Margin="0,0,4,0"/>
+                                                    <Button x:Name="IdeaValidateButton" Style="{StaticResource ActionButton}" Click="OnIdeaValidateClick" Padding="6,2"><TextBlock x:Name="IdeaValidateText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <WrapPanel Margin="0,0,0,3">
+                                                    <ToggleButton x:Name="IdeaXRayToggle" Style="{StaticResource ToolToggle}" IsChecked="True" Checked="OnIdeaXRayToggle" Unchecked="OnIdeaXRayToggle" Padding="7,2" Margin="0,0,4,0"><TextBlock x:Name="IdeaXRayText" FontSize="10.5"/></ToggleButton>
+                                                    <ToggleButton x:Name="IdeaFollowBoneToggle" Style="{StaticResource ToolToggle}" Checked="OnIdeaFollowBoneToggle" Unchecked="OnIdeaFollowBoneToggle" Padding="7,2" Margin="0,0,4,0"><TextBlock x:Name="IdeaFollowBoneText" FontSize="10.5"/></ToggleButton>
+                                                    <Button x:Name="IdeaAutoFrameButton" Style="{StaticResource ActionButton}" Click="OnIdeaAutoFrameClick" Padding="6,2" Margin="0,0,4,0"><TextBlock x:Name="IdeaAutoFrameText" FontSize="10.5"/></Button>
+                                                    <ToggleButton x:Name="IdeaLiveRecordToggle" Style="{StaticResource ToolToggle}" Checked="OnIdeaLiveRecordToggle" Unchecked="OnIdeaLiveRecordToggle" Padding="7,2" Margin="0,0,4,0"><TextBlock x:Name="IdeaLiveRecordText" FontSize="10.5"/></ToggleButton>
+                                                    <Button x:Name="IdeaContactSheetButton" Style="{StaticResource ActionButton}" Click="OnIdeaContactSheetClick" Padding="6,2" Margin="0,0,4,0"><TextBlock x:Name="IdeaContactSheetText" FontSize="10.5"/></Button>
+                                                    <Button x:Name="IdeaGifButton" Style="{StaticResource ActionButton}" Click="OnIdeaGifClick" Padding="6,2"><TextBlock x:Name="IdeaGifText" FontSize="10.5"/></Button>
+                                                </WrapPanel>
+                                                <TextBlock x:Name="IdeaValidationInfoText" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
                                         </StackPanel>
                                     </StackPanel>
                                 </ScrollViewer>
-                                <TextBlock x:Name="StationStatusText" Grid.Row="4" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="10,0,10,8"/>
-                            </Grid>
-                        </Border>
-                    </Grid>
-                </Border>
+                            <TextBlock x:Name="StationStatusText" Grid.Row="3" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="10,0,10,8"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Hidden titles kept for localization code; pane extras are moved by the dock to the pane headers -->
+                    <StackPanel x:Name="DockHidden" Visibility="Collapsed">
+                        <TextBlock x:Name="PropertiesHeader"/>
+                        <TextBlock x:Name="PreviewTitle"/>
+                        <TextBlock x:Name="CurveLabel"/>
+                        <TextBlock x:Name="StationTitleText"/>
+                    </StackPanel>
+                    <StackPanel x:Name="DockExtras" Visibility="Collapsed">
+                        <Button x:Name="PreviewMaxButton" Style="{StaticResource ActionButton}" Click="OnPreviewMaxClick" Padding="7,2">
+                            <TextBlock x:Name="PreviewMaxText" FontSize="11"/>
+                        </Button>
+                        <TextBlock x:Name="StationContextText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Border>
 
@@ -744,8 +1095,21 @@
         <Border Grid.Row="3" Padding="16,0,16,12">
             <DockPanel LastChildFill="False">
                 <TextBlock x:Name="SelectionText" DockPanel.Dock="Left" FontSize="11" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center"/>
+                <Button x:Name="LayoutButton" DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Padding="10,5" Margin="14,0,0,0" Click="OnLayoutButtonClick">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="LayoutButtonText" FontSize="11.5"/>
+                        <TextBlock Text=" ▾" FontSize="10" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ShortcutsButton" DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Padding="10,5" Margin="8,0,0,0" Click="OnShortcutsClick">
+                    <TextBlock x:Name="ShortcutsText" FontSize="11.5"/>
+                </Button>
+                <StackPanel x:Name="FavoritesBar" Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="10,0,0,0"/>
                 <Button x:Name="CloseFooterButton" DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Padding="14,6" Click="OnCloseClick">
                     <TextBlock x:Name="CloseFooterText" FontSize="11.5"/>
+                </Button>
+                <Button x:Name="ExportClipButton" DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Padding="10,5" Margin="0,0,8,0" Click="OnExportClipClick">
+                    <TextBlock x:Name="ExportClipText" FontSize="11.5"/>
                 </Button>
             </DockPanel>
         </Border>
