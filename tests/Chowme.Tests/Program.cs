@@ -2882,6 +2882,109 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     Check("ik-clamp-target-reach", clampFarReach && clampNearReach && clampInsideNoChange && clampSolveOk,
         $"far={clampFar} near={clampNear} hand={clampHand}");
 
+    // Persistent limb IK target: the hand stays pinned when the body moves, and blend keys interpolate FK/IK.
+    var rigLimbSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlaneAuto = true };
+    Vector3 rigLimbTarget = new(1f, 1f, 0f);
+    rigLimbSession.SetIkLimb(3, rigLimbTarget, 1f);
+    rigLimbSession.SetIkLimbPole(3, new Vector3(0f, 0f, 5f));
+    bool rigLimbFirst = rigLimbSession.SolveIkLimbs();
+    rigLimbSession.TryGetWorkingWorldPosition(3, out var rigLimbHand1);
+    bool rigLimbPinned = rigLimbFirst && Vector3.Distance(rigLimbHand1, rigLimbTarget) < 0.01f;
+    bool rigLimbMoved = rigLimbSession.MoveBone(0, new Vector3(0f, 0.4f, 0f));
+    bool rigLimbResolved = rigLimbSession.SolveIkLimbs();
+    rigLimbSession.TryGetWorkingWorldPosition(3, out var rigLimbHand2);
+    rigLimbSession.TryGetWorkingWorldPosition(1, out var rigLimbShoulder2);
+    bool rigLimbHeld = rigLimbMoved && rigLimbResolved && rigLimbShoulder2.Y > 0.3f
+        && Vector3.Distance(rigLimbHand2, rigLimbTarget) < 0.02f;
+
+    var blendKeySession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlaneAuto = true };
+    blendKeySession.SetIkLimb(3, new Vector3(1f, 1f, 0f), 0f);
+    blendKeySession.KeyIkLimbBlend(3, 0);
+    blendKeySession.SetIkLimbBlend(3, 1f);
+    blendKeySession.KeyIkLimbBlend(3, 10);
+    blendKeySession.TryGetIkLimb(3, out var blendSetup);
+    float blendAt5 = blendKeySession.EvaluateIkLimbBlend(blendSetup, 5);
+    bool blendLinear = MathF.Abs(blendAt5 - 0.5f) < 1e-3f && MathF.Abs(blendKeySession.EvaluateIkLimbBlend(blendSetup, 0)) < 1e-4f
+        && MathF.Abs(blendKeySession.EvaluateIkLimbBlend(blendSetup, 10) - 1f) < 1e-4f;
+    blendKeySession.SetCurrentFrame(5);
+    blendKeySession.SolveIkLimbs();
+    blendKeySession.TryGetWorkingWorldPosition(3, out var blendHand);
+    bool blendPartial = Vector3.Distance(blendHand, new Vector3(1f, 1f, 0f)) > 0.2f
+        && Vector3.Distance(blendHand, new Vector3(2f, 0f, 0f)) > 0.2f;
+    Check("ik-rig-limb-pin-blend", rigLimbPinned && rigLimbHeld && blendLinear && blendPartial,
+        $"hand1={rigLimbHand1} held={rigLimbHand2} shoulder={rigLimbShoulder2} blend={blendAt5:0.###} handBlend={blendHand}");
+
+    // Joint limits, minimum IK flexion and pole stability
+    var limitSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off };
+    limitSession.SetJointLimit(2, new Vector3(-30f, -30f, -30f), new Vector3(30f, 30f, 30f));
+    float limitDeg = MathF.PI / 180f;
+    limitSession.RotateBone(2, AnimationSampler.FromEuler(new Vector3(0f, 90f * limitDeg, 0f)));
+    limitSession.TryGetWorkingLocal(2, out _, out var limitRot, out _);
+    Vector3 limitEuler = AnimationSampler.ToEuler(limitRot) / limitDeg;
+    bool limitClamped = MathF.Abs(limitEuler.Y) <= 30.05f && MathF.Abs(limitEuler.X) <= 30.05f && MathF.Abs(limitEuler.Z) <= 30.05f;
+
+    var flexSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY, IkMinFlexionDeg = 30f };
+    bool flexSolved = flexSession.SolveIk(3, new Vector3(2.5f, 0f, 0f));
+    flexSession.TryGetWorkingWorldPosition(1, out var flexShoulder);
+    flexSession.TryGetWorkingWorldPosition(2, out var flexElbow);
+    flexSession.TryGetWorkingWorldPosition(3, out var flexHand);
+    Vector3 flexUpper = Vector3.Normalize(flexElbow - flexShoulder);
+    Vector3 flexLower = Vector3.Normalize(flexHand - flexElbow);
+    float flexDeg = MathF.Acos(Math.Clamp(Vector3.Dot(flexUpper, flexLower), -1f, 1f)) * 180f / MathF.PI;
+    bool flexLimited = flexSolved && flexDeg >= 29f && flexDeg <= 40f;
+
+    var stablePoleSession = new AnimationEditSession(MakeIkSceneH5(), MakeIkAnimH5()) { AutoKey = AutoKeyMode.Off, IkPlane = IkPlane.XY };
+    stablePoleSession.IkPoleWorld = new Vector3(0f, 0f, 5f);
+    stablePoleSession.SolveIk(3, new Vector3(1f, 1f, 0f));
+    stablePoleSession.IkPoleWorld = new Vector3(0.5f, 0.5f, 0f);
+    stablePoleSession.SolveIk(3, new Vector3(1f, 1f, 0f));
+    stablePoleSession.TryGetWorkingWorldPosition(2, out var stableElbow);
+    bool poleStable = stableElbow.Z > 0.3f && float.IsFinite(stableElbow.Z);
+    stablePoleSession.SetIkLimb(3, new Vector3(1f, 1f, 0f), 1f);
+    stablePoleSession.SetIkLimbPole(3, new Vector3(0.5f, 0.5f, 0.01f));
+    bool poleClampOk = stablePoleSession.TryClampIkPole(3, new Vector3(0.5f, 0.5f, 0.01f), out var poleClamped);
+    Vector3 lineAxis = Vector3.Normalize(new Vector3(1f, 1f, 0f));
+    float poleDist = (poleClamped - Vector3.Dot(poleClamped, lineAxis) * lineAxis).Length();
+    bool poleClampValid = poleClampOk && poleDist > 0.2f && poleClamped.Z > 0.2f && float.IsFinite(poleClamped.Z);
+    Check("ik-joint-limits-pole-stability", limitClamped && flexLimited && poleStable && poleClampValid,
+        $"limit={limitEuler} flex={flexDeg:0.##} elbow={stableElbow} clamp={poleClamped}");
+
+    string ikRigPath = Path.Combine(Path.GetTempPath(), "chowme-ikrig-" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        var rigStore = new IkRigStore(ikRigPath);
+        var rigRecord = new IkRigRecord();
+        rigRecord.Limbs.Add(new IkRigLimbRecord
+        {
+            Bone = "mixamorig:LeftFoot",
+            Target = new[] { 1f, 2f, 3f },
+            HasPole = true,
+            Pole = new[] { 0f, 1f, 1f },
+            Blend = 0.5f,
+            BlendKeys = new Dictionary<int, float> { [0] = 0f, [12] = 1f }
+        });
+        rigRecord.Limits.Add(new IkJointLimitRecord
+        {
+            Bone = "mixamorig:LeftLeg",
+            MinDegrees = new[] { -5f, -5f, -5f },
+            MaxDegrees = new[] { 120f, 20f, 20f }
+        });
+        rigStore.SaveRecord("model.fbx|clip", rigRecord);
+        var rigReload = new IkRigStore(ikRigPath);
+        var rigFound = rigReload.Find("model.fbx|clip");
+        bool rigStoreOk = rigFound != null && rigFound.Limbs.Count == 1 && rigFound.Limits.Count == 1
+            && rigFound.Limbs[0].Bone == "mixamorig:LeftFoot"
+            && rigFound.Limbs[0].BlendKeys.TryGetValue(12, out float storedBlend) && MathF.Abs(storedBlend - 1f) < 1e-5f
+            && IkRigStore.TryToVector(rigFound.Limbs[0].Target, out var storedTarget) && Vector3.Distance(storedTarget, new Vector3(1f, 2f, 3f)) < 1e-5f;
+        rigReload.Remove("model.fbx|clip");
+        bool rigStoreRemoved = new IkRigStore(ikRigPath).Find("model.fbx|clip") == null;
+        Check("ik-rig-store", rigStoreOk && rigStoreRemoved, $"saved={rigStoreOk} removed={rigStoreRemoved}");
+    }
+    finally
+    {
+        try { if (File.Exists(ikRigPath)) File.Delete(ikRigPath); } catch { }
+    }
+
     // IK on FBX rigs with Assimp transform helper nodes: rotates the real bones (not the helpers), and moves root
     // bones (hips) toward the target in world space, with keys, position locks and one undo step.
     var helperIkScene = new ModelScene { FileName = "ikHelper", FilePath = "ikHelper" };

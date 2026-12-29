@@ -121,6 +121,7 @@ public sealed class AppSettings
 
     /// <summary>JSON file with the saved Yoink editor poses (pose library).</summary>
     public static string YoinkPoseLibraryPath => Path.Combine(DataDirectory, "yoink-poses.json");
+    public static string YoinkIkRigPath => Path.Combine(DataDirectory, "yoink-ik-rig.json");
 
     /// <summary>JSON file with the custom game export profiles.</summary>
     public static string ExportProfilesPath => Path.Combine(DataDirectory, "export-profiles.json");
