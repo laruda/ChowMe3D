@@ -3,7 +3,7 @@
 ; Then compile this script:  ISCC.exe installer\Chowme.iss
 
 #define MyAppName "Chowme 3D"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Chowme"
 #define MyAppExeName "Chowme.exe"
 #define SourceDir "..\build\publish"

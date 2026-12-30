@@ -10,7 +10,7 @@
     <AssemblyName>Chowme</AssemblyName>
     <RootNamespace>Chowme.Linux</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.0.0</Version>
+    <Version>1.2.0</Version>
     <Product>Chowme 3D</Product>
     <Description>Chowme 3D — visor de modelos 3D para Linux (Avalonia + Vulkan)</Description>
   </PropertyGroup>

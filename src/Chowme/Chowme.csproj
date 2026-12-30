@@ -13,8 +13,8 @@
     <RootNamespace>Chowme</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <FileVersion>1.2.0.0</FileVersion>
     <AssemblyTitle>Chowme 3D</AssemblyTitle>
     <Product>Chowme 3D</Product>
     <Company>Chowme</Company>

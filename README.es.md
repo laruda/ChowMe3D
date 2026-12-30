@@ -39,6 +39,15 @@ Quería abrir modelos anime sin pasar por aros, ajustes extra ni flujos incómod
 
 Muchas herramientas no garantizaban cómo se verían mis modelos, escondían todo bajo la configuración de un motor o no estaban hechas para el tipo de archivos que uso a diario. Así que construí la herramienta que siempre necesité. Chowme 3D es ese visor — y ahora está aquí.
 
+## Novedades de la 1.2
+
+- **Transferencia de animaciones (Yoink)**: copia animaciones humanoides de un modelo a otro. Mapea huesos por nombre o por la forma del esqueleto, guarda y reutiliza perfiles de mapeo, y compara origen y destino lado a lado con reproducción sincronizada.
+- **Vista previa y ajustes**: cambia la velocidad, recorta el inicio y el final, activa bucle, retrasa, desplaza las caderas, mezcla dos animaciones, únelas con un fundido, cierra un bucle o mantén una pose fija antes de exportar.
+- **Exportación**: FBX, GLB y VRM conservando shape keys, rango de fotogramas y remuestreo a 30/60 fps, un archivo por animación, separación de root motion, LODs, colliders, texturas empaquetadas y perfiles para Unity, Unreal y Godot.
+- **Los modelos PMX se deforman y se mueven**: se aplican los pesos de piel PMX (BDEF, SDEF y QDEF), así que los modelos de MikuMikuDance siguen animaciones humanoides retargetizadas, incluidos brazos en pose A, manos y dedos.
+- **Presentación**: capturas PNG transparentes, GIF 360°, hoja de sprites 360° y vídeo MP4 (giro o animación actual).
+- **QA del modelo**: la ventana de estadísticas revisa huesos, pesos, normales, triángulos degenerados y tamaños de textura, previsualiza LOD1/LOD2 y exporta un informe QA en texto o JSON.
+
 ## Lo que ofrece Chowme 3D
 
 ### Onion skin para animación
@@ -221,7 +230,7 @@ sh installer/linux/build-deb.sh build/linux/Chowme-3D-linux-x64 build/Chowme-3D-
 
 El paquete incluye `Chowme`, `chowme-3d.desktop`, `chowme.png` y el runtime de .NET.
 
-El resultado está en `build\publish\` y `build\Chowme-Setup-1.0.0.exe`.
+El resultado está en `build\publish\` y `build\Chowme-Setup-1.2.0.exe`.
 
 ```powershell
 # Opcional: regenerar los shaders SPIR-V de Vulkan desde Shaders.cs
@@ -264,7 +273,7 @@ En resumen: **Blender para crear, Chowme 3D para ver.**
 
 ## Actualizaciones y calidad
 
-Chowme 3D está en desarrollo activo y tengo muchas ideas que quiero implementar en este software. Vienen más actualizaciones pronto, con mejoras en cada área: estabilidad, rendimiento, soporte de formatos, calidad de renderizado, sombreado, iluminación, herramientas, interfaz y pulido general. Cada sección de la aplicación seguirá recibiendo mejoras. La versión 1.0.0 es el punto de partida, no la meta final.
+Chowme 3D está en desarrollo activo y tengo muchas ideas que quiero implementar en este software. Vienen más actualizaciones pronto, con mejoras en cada área: estabilidad, rendimiento, soporte de formatos, calidad de renderizado, sombreado, iluminación, herramientas, interfaz y pulido general. Cada sección de la aplicación seguirá recibiendo mejoras. La versión 1.2.0 es el punto de partida, no la meta final.
 
 Los comentarios, reportes de errores y solicitudes de funciones son bienvenidos. El objetivo es simple: un visor rápido, hermoso, confiable y que respete tu tiempo.
 
@@ -308,6 +317,6 @@ Chowme 3D se publica bajo la Licencia MIT. Consulta [LICENSE](LICENSE).
 
 ---
 
-**Chowme 3D** · Versión 1.0.0 · Proyecto hecho por **Richard A. Nuñez V.** · [https://x.com/CruelBoxDevs](https://x.com/CruelBoxDevs)
+**Chowme 3D** · Versión 1.2.0 · Proyecto hecho por **Richard A. Nuñez V.** · [https://x.com/CruelBoxDevs](https://x.com/CruelBoxDevs)
 
 <p align="center">Vibe coded with the heart ❤️</p>

@@ -39,6 +39,15 @@ I wanted to open anime models without jumping through hoops, extra settings or a
 
 Many tools either did not guarantee how my models would look, buried everything under engine setup, or were not made for the kind of files I use every day. So I built the tool I always needed. Chowme 3D is that viewer — and now it is here.
 
+## What's new in 1.2
+
+- **Animation transfer (Yoink)**: copy humanoid animations from one model to another. Map bones by name or by skeleton shape, save and reuse mapping profiles, and compare source and target side by side with synchronized playback.
+- **Preview and edits**: adjust speed, trim the start and end, loop, delay, offset the hips, blend two animations, join them with a crossfade, close a loop or hold a fixed pose before exporting.
+- **Export**: FBX, GLB and VRM with shape keys kept, frame range and 30/60 fps resampling, one file per animation, root motion split, LODs, colliders, packed textures and engine profiles for Unity, Unreal and Godot.
+- **PMX models deform and move**: PMX skin weights (BDEF, SDEF and QDEF) are applied, so MikuMikuDance models follow retargeted humanoid animations, including A-pose arms, hands and fingers.
+- **Presentation**: transparent PNG screenshots, 360° GIF, 360° sprite sheet and MP4 video (turntable or current animation).
+- **Model QA**: the Stats window checks bones, weights, normals, degenerate triangles and texture sizes, previews LOD1/LOD2 and exports a QA report as text or JSON.
+
 ## What Chowme 3D offers
 
 ### Onion skin for animation
@@ -221,7 +230,7 @@ sh installer/linux/build-deb.sh build/linux/Chowme-3D-linux-x64 build/Chowme-3D-
 
 The package includes `Chowme`, `chowme-3d.desktop`, `chowme.png` and the .NET runtime.
 
-The output is `build\publish\` and `build\Chowme-Setup-1.0.0.exe`.
+The output is `build\publish\` and `build\Chowme-Setup-1.2.0.exe`.
 
 ```powershell
 # Optional: regenerate the Vulkan SPIR-V shaders from Shaders.cs
@@ -264,7 +273,7 @@ In short: **Blender for making, Chowme 3D for seeing.**
 
 ## Updates and quality
 
-Chowme 3D is actively developed, and I have many ideas that I want to implement in this software. More updates are coming soon, with improvements to every area: stability, performance, format support, rendering quality, shading, lighting, tools, interface and overall polish. Every section of the application will continue to receive improvements. Version 1.0.0 is the starting point, not the finish line.
+Chowme 3D is actively developed, and I have many ideas that I want to implement in this software. More updates are coming soon, with improvements to every area: stability, performance, format support, rendering quality, shading, lighting, tools, interface and overall polish. Every section of the application will continue to receive improvements. Version 1.2.0 is the starting point, not the finish line.
 
 Feedback, bug reports and feature requests are welcome. The goal is simple: a viewer that is fast, beautiful, dependable, and respectful of your time.
 
@@ -308,6 +317,6 @@ Chowme 3D is released under the MIT License. See [LICENSE](LICENSE).
 
 ---
 
-**Chowme 3D** · Version 1.0.0 · Project made by **Richard A. Nuñez V.** · [https://x.com/CruelBoxDevs](https://x.com/CruelBoxDevs)
+**Chowme 3D** · Version 1.2.0 · Project made by **Richard A. Nuñez V.** · [https://x.com/CruelBoxDevs](https://x.com/CruelBoxDevs)
 
 <p align="center">Vibe coded with the heart ❤️</p>

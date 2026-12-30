@@ -3,7 +3,7 @@
 # Usage: sh installer/linux/build-deb.sh [published-folder] [output-file]
 set -eu
 
-VERSION="1.0.0"
+VERSION="1.2.0"
 APP_ID="chowme-3d"
 SOURCE_DIR="${1:-build/linux/Chowme-3D-linux-x64}"
 OUTPUT_FILE="${2:-build/Chowme-3D-linux-x64.deb}"
