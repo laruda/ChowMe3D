@@ -230,7 +230,7 @@
                         <CheckBox x:Name="EngineRootMotionCheck" Style="{StaticResource DarkCheckBox}" Click="OnEngineCheckChanged" Margin="0,0,16,6">
                             <TextBlock x:Name="EngineRootMotionText" FontSize="11" Foreground="{DynamicResource TextDimBrush}"/>
                         </CheckBox>
-                        <CheckBox x:Name="EngineUnityScriptCheck" Style="{StaticResource DarkCheckBox}" Click="OnEngineCheckChanged" Margin="0,0,0,6">
+                        <CheckBox x:Name="EngineUnityScriptCheck" Style="{StaticResource DarkCheckBox}" Click="OnEngineCheckChanged" Margin="0,0,0,6" Visibility="Collapsed">
                             <TextBlock x:Name="EngineUnityScriptText" FontSize="11" Foreground="{DynamicResource TextDimBrush}" TextWrapping="Wrap"/>
                         </CheckBox>
                     </WrapPanel>

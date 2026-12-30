@@ -113,6 +113,8 @@ public sealed partial class AnimationEditSession
     private readonly Dictionary<int, Vector3> _ikPins = new();
     private readonly Dictionary<int, IkLimbSetup> _ikLimbs = new();
     private readonly Dictionary<int, Vector3> _lastIkBend = new();
+    private ModelScene? _limbBendHintScene;
+    private readonly Dictionary<int, Vector3> _limbBendHints = new();
     private readonly Dictionary<int, IkSolveCacheEntry> _ikSolveCache = new();
     private readonly Dictionary<int, IkWarmStart> _ikWarmStart = new();
     private sealed class IkSolveCacheEntry
@@ -2879,6 +2881,8 @@ public sealed partial class AnimationEditSession
         Vector3 dir;
         if (perp.LengthSquared() > 1e-10f) dir = Vector3.Normalize(perp);
         else if (_lastIkBend.TryGetValue(endNode, out var lastBend) && lastBend.LengthSquared() > 1e-10f) dir = Vector3.Normalize(lastBend);
+        else if (TryGetHumanoidLimbBendDir(endNode, out var naturalDir) && (naturalDir - axis * Vector3.Dot(naturalDir, axis)).LengthSquared() > 1e-8f)
+            dir = Vector3.Normalize(naturalDir - axis * Vector3.Dot(naturalDir, axis));
         else
         {
             Vector3 bend = Vector3.Cross(axis, Vector3.UnitY);
@@ -2967,6 +2971,15 @@ public sealed partial class AnimationEditSession
                 _ikSoftLimitDeg = Math.Clamp(setup.SoftLimitDeg, 0f, 30f);
                 if (setup.UseSpline && setup.SplinePoints.Length == 4)
                 {
+                    // The dragged target moves the end of the curve; the middle handles keep their shape.
+                    Vector3 splineTarget = setup.Target;
+                    float splineStretch = EvaluateIkLimbStretch(setup, CurrentFrame);
+                    if (TryClampIkTarget(end, splineTarget, out var splineClamped, splineStretch)) splineTarget = splineClamped;
+                    if (IsFinite(splineTarget))
+                    {
+                        setup.Target = splineTarget;
+                        SyncIkSplineEnd(end, setup, splineTarget);
+                    }
                     if (SolveSplineIkLimb(end, setup, blend)) any = true;
                     continue;
                 }
@@ -3070,6 +3083,14 @@ public sealed partial class AnimationEditSession
                     _ikSoftLimitDeg = Math.Clamp(setup.SoftLimitDeg, 0f, 30f);
                     if (setup.UseSpline && setup.SplinePoints.Length == 4)
                     {
+                        Vector3 bakeSplineTarget = setup.Target;
+                        float bakeSplineStretch = EvaluateIkLimbStretch(setup, frame);
+                        if (TryClampIkTarget(end, bakeSplineTarget, out var bakeSplineClamped, bakeSplineStretch)) bakeSplineTarget = bakeSplineClamped;
+                        if (IsFinite(bakeSplineTarget))
+                        {
+                            setup.Target = bakeSplineTarget;
+                            SyncIkSplineEnd(end, setup, bakeSplineTarget);
+                        }
                         if (SolveSplineIkLimb(end, setup, blend)) baked++;
                         continue;
                     }
@@ -3298,6 +3319,59 @@ public sealed partial class AnimationEditSession
         return false;
     }
 
+    /// <summary>Forward direction of the rig on the ground plane, averaged from both foot-to-toe directions of
+    /// the rest pose. Both feet are used so splayed feet (toes pointing outward) keep the body forward in the
+    /// middle instead of tilting every knee or elbow bend toward one side.</summary>
+    private bool TryGetHumanoidForward(out Vector3 forward)
+    {
+        forward = Vector3.UnitZ;
+        if (_scene == null) return false;
+        var rig = HumanoidRigDetector.Detect(_scene);
+        int Find(HumanBoneId id) => rig.TryGetValue(id, out int n) ? n : -1;
+        Vector3 sum = Vector3.Zero;
+        int count = 0;
+        foreach (var (footId, toeId) in new[] { (HumanBoneId.LeftFoot, HumanBoneId.LeftToes), (HumanBoneId.RightFoot, HumanBoneId.RightToes) })
+        {
+            int foot = Find(footId), toe = Find(toeId);
+            if (foot < 0 || toe < 0 || foot == toe) continue;
+            if (!TryGetRestWorldPosition(foot, out var footPos) || !TryGetRestWorldPosition(toe, out var toePos)) continue;
+            Vector3 f = toePos - footPos;
+            f.Y = 0f;
+            if (f.LengthSquared() <= 1e-8f) continue;
+            sum += Vector3.Normalize(f);
+            count++;
+        }
+        if (count == 0 || sum.LengthSquared() <= 1e-8f) return false;
+        forward = Vector3.Normalize(sum);
+        return true;
+    }
+
+    /// <summary>Natural bend direction of humanoid knees (forward) and elbows (backward), taken from the rest
+    /// pose foot-to-toe direction. Cached per scene.</summary>
+    private bool TryGetHumanoidLimbBendDir(int endNode, out Vector3 bendDir)
+    {
+        bendDir = default;
+        if (_scene == null || endNode < 0 || endNode >= _scene.Nodes.Count) return false;
+        if (!ReferenceEquals(_limbBendHintScene, _scene))
+        {
+            _limbBendHintScene = _scene;
+            _limbBendHints.Clear();
+            var rig = HumanoidRigDetector.Detect(_scene);
+            int Find(HumanBoneId id) => rig.TryGetValue(id, out int n) ? n : -1;
+            Vector3 forward = TryGetHumanoidForward(out var fwd) ? fwd : Vector3.UnitZ;
+            foreach (var (id, sign) in new[]
+            {
+                (HumanBoneId.LeftFoot, 1f), (HumanBoneId.RightFoot, 1f),
+                (HumanBoneId.LeftHand, -1f), (HumanBoneId.RightHand, -1f)
+            })
+            {
+                int n = Find(id);
+                if (n >= 0) _limbBendHints[n] = forward * sign;
+            }
+        }
+        return _limbBendHints.TryGetValue(endNode, out bendDir);
+    }
+
     /// <summary>Fallback bend direction for a straight limb when there is no pole or the plane is automatic.</summary>
     private Vector3 IkPlaneDirection(Vector3 axis)
     {
@@ -3317,27 +3391,82 @@ public sealed partial class AnimationEditSession
 
     /// <summary>Bend direction perpendicular to the chain axis: the pole handle or pole node when one is set,
     /// the current bend of the limb in automatic mode, or the selected plane as a fallback.</summary>
-    private Vector3 IkPerpendicular(Vector3 targetDir, Vector3 upperPos, Vector3 midPos, Vector3 endPos, float upperLength,
+    private Vector3 IkPerpendicular(int endNode, Vector3 targetDir, Vector3 upperPos, Vector3 midPos, Vector3 endPos, float upperLength,
         Matrix4x4[] world, out bool hasHint)
     {
         Vector3 hint;
         bool explicitPole = false;
-        if (IkPoleWorld is Vector3 poleWorld && IsFinite(poleWorld))
+        bool naturalBend = false;
+        bool hasNatural = TryGetHumanoidLimbBendDir(endNode, out var naturalDir);
+        Vector3? poleHint = null;
+        if (IkPoleWorld is Vector3 poleWorld && IsFinite(poleWorld)) poleHint = poleWorld - upperPos;
+        else if (IkPoleNode >= 0 && IkPoleNode < world.Length) poleHint = world[IkPoleNode].Translation - upperPos;
+        if (poleHint is Vector3 poleVec)
         {
-            hint = poleWorld - upperPos;
-            explicitPole = true;
+            // A pole that sits on the straight limb line (the automatic pole is the knee of a straight
+            // T-pose leg) does not define a bend side: a target that tilts away projects the pole to the
+            // other side and flips the knee or elbow backwards, where the directional limit blocks it and the
+            // limb cannot reach the target. Only while the pole is on the line do humanoid limbs bend toward
+            // their natural direction; a pole dragged away from the limb stays in the user's control.
+            Vector3 limbLine = endPos - upperPos;
+            float offAxis = limbLine.LengthSquared() > 1e-10f
+                ? (poleVec - limbLine * (Vector3.Dot(poleVec, limbLine) / limbLine.LengthSquared())).Length()
+                : poleVec.Length();
+            if (hasNatural && offAxis < upperLength * 0.05f)
+            {
+                hint = naturalDir;
+                naturalBend = true;
+            }
+            else if (hasNatural && HumanoidJointLimitsEnabled)
+            {
+                // With human limits on, a knee or elbow can only bend near its natural hinge (18 degrees of
+                // sideways). Use the pole, but keep its direction inside the allowed hinge cone and never
+                // on the hyperextension side: the user keeps the pole control and the solve still reaches
+                // the target without fighting the directional limit.
+                Vector3 polePerp = poleVec - targetDir * Vector3.Dot(poleVec, targetDir);
+                Vector3 natPerp = naturalDir - targetDir * Vector3.Dot(naturalDir, targetDir);
+                if (polePerp.LengthSquared() <= 1e-10f || natPerp.LengthSquared() <= 1e-10f ||
+                    Vector3.Dot(polePerp, natPerp) <= 0f)
+                {
+                    hint = naturalDir;
+                    naturalBend = true;
+                }
+                else
+                {
+                    natPerp = Vector3.Normalize(natPerp);
+                    polePerp = Vector3.Normalize(polePerp);
+                    float angle = MathF.Acos(Math.Clamp(Vector3.Dot(natPerp, polePerp), -1f, 1f));
+                    const float maxSide = 12f * MathF.PI / 180f;
+                    if (angle > maxSide)
+                    {
+                        Vector3 side = Vector3.Cross(natPerp, polePerp);
+                        if (side.LengthSquared() > 1e-10f)
+                            polePerp = Vector3.Normalize(natPerp * MathF.Cos(maxSide) +
+                                Vector3.Cross(Vector3.Normalize(side), natPerp) * MathF.Sin(maxSide));
+                    }
+                    hint = polePerp;
+                    explicitPole = true;
+                }
+            }
+            else
+            {
+                hint = poleVec;
+                explicitPole = true;
+            }
         }
-        else if (IkPoleNode >= 0 && IkPoleNode < world.Length)
+        else if (hasNatural)
         {
-            hint = world[IkPoleNode].Translation - upperPos;
-            explicitPole = true;
+            // Knees bend forward and elbows bend back, whatever the target height or reach. Without this a
+            // straight T-pose limb can pick a plane that makes the joint hyperextend.
+            hint = naturalDir;
+            naturalBend = true;
         }
         else
         {
             hint = IkPlaneDirection(targetDir);
         }
         Vector3 perp = hint - targetDir * Vector3.Dot(hint, targetDir);
-        if (!explicitPole && IkPlaneAuto)
+        if (!explicitPole && !naturalBend && IkPlaneAuto)
         {
             // Keep the current bend only when the limb is really bent. A straight rest limb (T-pose) must use
             // the fallback bend direction instead of the tiny off-axis angle to the target.
@@ -3355,36 +3484,119 @@ public sealed partial class AnimationEditSession
         return perp;
     }
 
-    /// <summary>Clamps a desired IK target to the reach of a two-bone chain so the preview handle stays on the
-    /// limb instead of floating away.</summary>
+    /// <summary>Maximum flexion the solver may use for the joint <paramref name="midNode"/>: the configured
+    /// maximum, capped by the humanoid swing limit of a knee or elbow when the human limits are on, so the
+    /// handle stops at the reach the limit really allows instead of letting the joint clamp the result.</summary>
+    private float EffectiveIkMaxFlexionDeg(int midNode)
+    {
+        float maxFlex = Math.Clamp(IkMaxFlexionDeg, MathF.Max(0f, IkMinFlexionDeg), 180f);
+        if (!HumanoidJointLimitsEnabled) return maxFlex;
+        if (TryGetHumanoidJointLimits(midNode, out float swing, out _, out _))
+            maxFlex = MathF.Min(maxFlex, Math.Clamp(swing, 0f, 180f));
+        return maxFlex;
+    }
+
+    /// <summary>Clamps a desired IK target to the reach of a chain so the preview handle stays on the limb
+    /// instead of floating away. Two-bone limbs use their knee or elbow flexion limit; longer chains, splines
+    /// and single joints keep the target inside the real length of the bones.</summary>
     public bool TryClampIkTarget(int endNode, Vector3 targetWorld, out Vector3 clamped, float stretchMax = 0f)
     {
         clamped = targetWorld;
         if (!_hasPose || _scene == null || endNode < 0 || endNode >= _scene.Nodes.Count || !IsFinite(targetWorld)) return false;
         var chain = CollectIkChain(endNode, IkChainLength);
-        if (chain.Count != 2) return false;
+        if (chain.Count == 2)
+        {
+            var world2 = ComputeWorkingWorld();
+            int mid = chain[0], upper = chain[1];
+            Vector3 s2 = world2[upper].Translation, e2 = world2[mid].Translation, h2 = world2[endNode].Translation;
+            float l1 = Vector3.Distance(s2, e2), l2 = Vector3.Distance(e2, h2);
+            if (l1 < 1e-5f || l2 < 1e-5f) return false;
+            Vector3 offset = targetWorld - s2;
+            float dist = offset.Length();
+            if (dist < 1e-6f) return false;
+            float margin = MathF.Max(1e-4f, (l1 + l2) * 5e-4f);
+            float minFlex = Math.Clamp(IkMinFlexionDeg, 0f, 170f) * MathF.PI / 180f;
+            float maxFlex = EffectiveIkMaxFlexionDeg(mid) * MathF.PI / 180f;
+            float maxReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(minFlex)));
+            float minFlexReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(maxFlex)));
+            float compressMax = _ikLimbs.TryGetValue(endNode, out var clampSetup) ? Math.Clamp(clampSetup.CompressMax, 0f, 0.6f) : 0f;
+            float nearest = MathF.Max(MathF.Abs(l1 - l2), minFlexReach) * (1f - compressMax) + margin;
+            float farthest = stretchMax > 1e-4f
+                ? MathF.Max(nearest + margin, (l1 + l2) * (1f + Math.Clamp(stretchMax, 0f, 1f)) - margin)
+                : MathF.Min(l1 + l2 - margin, MathF.Max(nearest + margin, maxReach - margin));
+            float clampedDist = Math.Clamp(dist, nearest, farthest);
+            if (MathF.Abs(clampedDist - dist) < 1e-5f) return false;
+            clamped = s2 + offset / dist * clampedDist;
+            return true;
+        }
+        // One joint, three or four joints, or a spline: clamp around the top bone of the chain.
+        List<int> nodes;
+        bool splineLimb = _ikLimbs.TryGetValue(endNode, out var splineClampSetup) && splineClampSetup.Enabled &&
+                          splineClampSetup.UseSpline && splineClampSetup.SplinePoints.Length == 4;
+        if (splineLimb)
+        {
+            int requested = splineClampSetup!.SplineBones >= 2 ? splineClampSetup.SplineBones :
+                (splineClampSetup.ChainLengthOverride > 0 ? splineClampSetup.ChainLengthOverride : 4);
+            nodes = CollectSplineBones(endNode, Math.Clamp(requested, 2, 8));
+        }
+        else
+        {
+            nodes = new List<int>(chain.Count + 1);
+            for (int i = chain.Count - 1; i >= 0; i--) nodes.Add(chain[i]);
+            nodes.Add(endNode);
+        }
+        if (nodes.Count < 2) return false;
         var world = ComputeWorkingWorld();
-        int mid = chain[0], upper = chain[1];
-        Vector3 s = world[upper].Translation, e = world[mid].Translation, h = world[endNode].Translation;
-        float l1 = Vector3.Distance(s, e), l2 = Vector3.Distance(e, h);
-        if (l1 < 1e-5f || l2 < 1e-5f) return false;
-        Vector3 offset = targetWorld - s;
-        float dist = offset.Length();
-        if (dist < 1e-6f) return false;
-        float margin = MathF.Max(1e-4f, (l1 + l2) * 5e-4f);
-        float minFlex = Math.Clamp(IkMinFlexionDeg, 0f, 170f) * MathF.PI / 180f;
-        float maxFlex = Math.Clamp(IkMaxFlexionDeg, MathF.Max(0f, IkMinFlexionDeg), 180f) * MathF.PI / 180f;
-        float maxReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(minFlex)));
-        float minFlexReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(maxFlex)));
-        float compressMax = _ikLimbs.TryGetValue(endNode, out var clampSetup) ? Math.Clamp(clampSetup.CompressMax, 0f, 0.6f) : 0f;
-        float nearest = MathF.Max(MathF.Abs(l1 - l2), minFlexReach) * (1f - compressMax) + margin;
-        float farthest = stretchMax > 1e-4f
-            ? MathF.Max(nearest + margin, (l1 + l2) * (1f + Math.Clamp(stretchMax, 0f, 1f)) - margin)
-            : MathF.Min(l1 + l2 - margin, MathF.Max(nearest + margin, maxReach - margin));
-        float clampedDist = Math.Clamp(dist, nearest, farthest);
-        if (MathF.Abs(clampedDist - dist) < 1e-5f) return false;
-        clamped = s + offset / dist * clampedDist;
+        if (nodes.Any(n => n < 0 || n >= world.Length)) return false;
+        float reach = 0f;
+        for (int i = 0; i + 1 < nodes.Count; i++)
+            reach += Vector3.Distance(world[nodes[i]].Translation, world[nodes[i + 1]].Translation);
+        if (reach < 1e-5f) return false;
+        Vector3 root = world[nodes[0]].Translation;
+        Vector3 offsetChain = targetWorld - root;
+        float distChain = offsetChain.Length();
+        if (distChain < 1e-6f) return false;
+        float chainMargin = MathF.Max(1e-4f, reach * 5e-4f);
+        float chainFarthest = stretchMax > 1e-4f
+            ? MathF.Max(chainMargin, reach * (1f + Math.Clamp(stretchMax, 0f, 1f)) - chainMargin)
+            : MathF.Max(chainMargin, reach - chainMargin);
+        // A chain of one joint rotates its child at a fixed distance from the joint.
+        float chainNearest = nodes.Count == 2 ? chainFarthest : chainMargin;
+        float chainDist = Math.Clamp(distChain, chainNearest, chainFarthest);
+        if (MathF.Abs(chainDist - distChain) < 1e-5f) return false;
+        clamped = root + offsetChain / distChain * chainDist;
         return true;
+    }
+
+    /// <summary>Distance from the limb end to its target under which the IK target handle may refine itself to
+    /// the pointer (small perspective and scale error). A limb held back by a joint limit or by a short chain
+    /// stays farther away, and its handle must stay on the target instead of chasing the cursor.</summary>
+    public float IkTargetRefineTolerance(int endNode)
+    {
+        if (!_hasPose || _scene == null || endNode < 0 || endNode >= _scene.Nodes.Count) return 1e-3f;
+        var world = ComputeWorkingWorld();
+        List<int> nodes;
+        bool splineLimb = _ikLimbs.TryGetValue(endNode, out var setup) && setup.Enabled &&
+                          setup.UseSpline && setup.SplinePoints.Length == 4;
+        if (splineLimb)
+        {
+            int requested = setup!.SplineBones >= 2 ? setup.SplineBones :
+                (setup.ChainLengthOverride > 0 ? setup.ChainLengthOverride : 4);
+            nodes = CollectSplineBones(endNode, Math.Clamp(requested, 2, 8));
+        }
+        else
+        {
+            var chain = CollectIkChain(endNode, IkChainLength);
+            nodes = new List<int>(chain.Count + 1);
+            for (int i = chain.Count - 1; i >= 0; i--) nodes.Add(chain[i]);
+            nodes.Add(endNode);
+        }
+        if (nodes.Count < 2 || nodes.Any(n => n < 0 || n >= world.Length)) return 1e-3f;
+        float reach = 0f;
+        for (int i = 0; i + 1 < nodes.Count; i++)
+            reach += Vector3.Distance(world[nodes[i]].Translation, world[nodes[i + 1]].Translation);
+        if (reach < 1e-4f) return 1e-3f;
+        return MathF.Max(reach * 0.002f, 1e-3f);
     }
 
     /// <summary>Solves IK for the end bone so it reaches <paramref name="targetWorld"/>. With IK pinning on, an existing
@@ -3407,11 +3619,9 @@ public sealed partial class AnimationEditSession
             splineSetup.UseSpline && splineSetup.SplinePoints.Length == 4 && !_bypassSplineSolver;
         if (splineSolve && splineSetup != null)
         {
-            if (Vector3.DistanceSquared(splineSetup.SplinePoints[3], targetWorld) > 1e-12f)
-            {
-                splineSetup.SplinePoints[3] = targetWorld;
-                splineSetup.Target = targetWorld;
-            }
+            Vector3 splineTarget = targetWorld;
+            if (TryClampIkTarget(endNode, splineTarget, out var splineClamped, _ikStretchMax)) splineTarget = splineClamped;
+            SyncIkSplineEnd(endNode, splineSetup, splineTarget);
             return SolveSplineIkLimb(endNode, splineSetup, IkBlend);
         }
         var chain = CollectIkChain(endNode, IkChainLength);
@@ -3721,14 +3931,14 @@ public sealed partial class AnimationEditSession
         float dist = toTarget.Length();
         Vector3 targetDir = dist > 1e-6f ? toTarget / dist : Vector3.UnitX;
         float minFlex = Math.Clamp(IkMinFlexionDeg, 0f, 170f) * MathF.PI / 180f;
-        float maxFlex = Math.Clamp(IkMaxFlexionDeg, MathF.Max(0f, IkMinFlexionDeg), 180f) * MathF.PI / 180f;
+        float maxFlex = EffectiveIkMaxFlexionDeg(mid) * MathF.PI / 180f;
         float maxReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(minFlex)));
         float minFlexReach = MathF.Sqrt(MathF.Max(0f, l1 * l1 + l2 * l2 + 2f * l1 * l2 * MathF.Cos(maxFlex)));
         float farLimit = MathF.Max(MathF.Abs(l1 - l2) + 2e-4f, maxReach - 1e-4f);
         float nearLimit = MathF.Max(MathF.Abs(l1 - l2) + 1e-4f, MathF.Min(farLimit, minFlexReach + 1e-4f));
         float d = Math.Clamp(MathF.Max(dist, 1e-6f), nearLimit, farLimit);
         Vector3 aimTarget = s + targetDir * d;
-        Vector3 perp = IkPerpendicular(targetDir, s, world[mid].Translation, h, l1, world, out _);
+        Vector3 perp = IkPerpendicular(endNode, targetDir, s, world[mid].Translation, h, l1, world, out _);
         if (perp.LengthSquared() < 1e-8f && _lastIkBend.TryGetValue(endNode, out var lastBend) && lastBend.LengthSquared() > 1e-10f)
         {
             Vector3 lp = lastBend - targetDir * Vector3.Dot(lastBend, targetDir);

@@ -2646,7 +2646,7 @@ public partial class AnimationEditorWindow : Window
         renderer.SetBoneGizmoSpace(_gizmoWorldSpace);
         UpdateIkLimbUi();
         ResolveIkTarget(out int ikEnd, out int ikMid);
-        bool ikActive = IkPanel.Visibility == Visibility.Visible && _activeBone >= 0;
+        bool ikActive = IkPanel.Visibility == Visibility.Visible && _activeBone >= 0 && IkHandleAvailable(ikEnd, ikMid);
         if (!ikActive) _ikTargetSelected = false;
         bool ikGizmo = IkGizmoActive() && ikEnd >= 0;
         bool activeHidden = !_showBones || (_ikHideDrivenBones && _activeBone >= 0 && _session.IsIkDrivenBone(_activeBone, _session.CurrentFrame));
@@ -2728,7 +2728,38 @@ public partial class AnimationEditorWindow : Window
         UpdatePreviewHandles();
     }
 
-    private bool IkGizmoActive() => _ikTargetSelected && _activeBone >= 0 && IkPanel.Visibility == Visibility.Visible;
+    private bool IkGizmoActive()
+    {
+        if (!_ikTargetSelected || _activeBone < 0 || IkPanel.Visibility != Visibility.Visible) return false;
+        ResolveIkTarget(out int ikEnd, out int ikMid);
+        return IkHandleAvailable(ikEnd, ikMid);
+    }
+
+    /// <summary>True when the end bone is a humanoid foot or hand: limb ends that can show and drag an IK
+    /// target even before Rig IK is turned on.</summary>
+    private bool IkEndIsHumanoidLimb(int endNode)
+    {
+        if (endNode < 0 || _humanoid.Count == 0) return false;
+        foreach (var pair in _humanoid)
+        {
+            if ((pair.Key is HumanBoneId.LeftFoot or HumanBoneId.RightFoot or HumanBoneId.LeftHand or HumanBoneId.RightHand) &&
+                pair.Value == endNode) return true;
+        }
+        return false;
+    }
+
+    /// <summary>True when the active bone owns a real IK target handle: an enabled IK limb covers it, it is a
+    /// humanoid foot or hand end, or a non-humanoid rig has a parent chain for it. Other bones (for example
+    /// the spine without its own IK limb) keep their normal FK handles instead of a fake IK target drawn on
+    /// top of them that steals the drag and moves the bone away.</summary>
+    private bool IkHandleAvailable(int endNode, int midNode)
+    {
+        if (_activeBone < 0 || endNode < 0) return false;
+        if (TryGetActiveIkLimbEndForBone(_activeBone, out _)) return true;
+        if (midNode < 0) return false;
+        if (_humanoid.Count == 0) return true;
+        return IkEndIsHumanoidLimb(endNode);
+    }
 
     private void SelectIkTargetHandle(bool selectBone = false)
     {
@@ -3040,6 +3071,10 @@ public partial class AnimationEditorWindow : Window
         if (renderer == null) return false;
         if (_activeBone >= 0 && IkPanel.Visibility == Visibility.Visible)
         {
+            ResolveIkTarget(out int handleEnd, out int handleMid);
+            // Bones without a real IK handle keep their FK handles: the IK target must not be picked on top.
+            if (IkHandleAvailable(handleEnd, handleMid))
+            {
             if (renderer.TryPickIkTarget(x, y, 16f))
             {
                 // Start the drag first. Selecting the bone rebuilds Properties and could consume the press,
@@ -3079,6 +3114,7 @@ public partial class AnimationEditorWindow : Window
                 renderer.SetIkTargetHover(false);
                 UpdatePreviewHandles();
                 return true;
+            }
             }
         }
         if (_activeBone >= 0 && IkGizmoActive() && renderer.TryPickIkGizmoRing(x, y, out int ringAxis))
@@ -3185,6 +3221,9 @@ public partial class AnimationEditorWindow : Window
         if (renderer == null || _activeBone < 0) return false;
         if (endNode < 0) ResolveIkTarget(out endNode, out _);
         if (endNode < 0) return false;
+        // Only a real IK limb (feet, hands, or any bone with Rig IK on) owns a draggable target.
+        bool hasDragLimb = _session.TryGetIkLimb(endNode, out var dragLimb) && dragLimb.Enabled;
+        if (!hasDragLimb && _humanoid.Count > 0 && !IkEndIsHumanoidLimb(endNode)) return false;
         Vector3 target = IkTargetWorldFor(endNode);
         if (!renderer.TryRayPlane(x, y, target, renderer.Camera.Forward, out var world)) return false;
         _ikTargetDrag = true;
@@ -3460,7 +3499,8 @@ public partial class AnimationEditorWindow : Window
     private void ApplyIkTargetWorld(int ikEnd, Vector3 value)
     {
         if (ikEnd < 0) return;
-        if (_session.TryClampIkTarget(ikEnd, value, out var clamped)) value = clamped;
+        bool targetClamped = _session.TryClampIkTarget(ikEnd, value, out var clamped);
+        if (targetClamped) value = clamped;
         _ikTargetDragValue = value;
         SetIkTargetBoxes(value);
         if (_session.IkPinning) _session.SetIkPin(ikEnd, value);
@@ -3509,28 +3549,45 @@ public partial class AnimationEditorWindow : Window
             _session.IkBlend = _session.EvaluateIkLimbBlend(limb, _session.CurrentFrame);
         }
         bool solved = _session.SolveIk(ikEnd, value);
-        if (solved && _ikDragCursorValid && _preview?.Renderer is { } refineRenderer)
+        if (solved && !targetClamped && _ikDragCursorValid && _preview?.Renderer is { } refineRenderer)
         {
             // Handle follows the cursor in screen space: correct the small perspective and reach error so the
-            // visible handle stays under the pointer while dragging.
+            // visible handle stays under the pointer while dragging. Only do it when the limb really reaches
+            // the target: a limb held back by a joint limit or by a short chain must leave the handle on the
+            // target, never chase the cursor (that made the spine handle run away to the sky).
+            float refineTolerance = _session.IkTargetRefineTolerance(ikEnd);
             for (int pass = 0; pass < 2; pass++)
             {
                 if (!_session.TryGetWorkingWorldPosition(ikEnd, out var endPos) ||
                     !refineRenderer.TryProjectToScreen(endPos, out float px, out float py)) break;
+                if (Vector3.Distance(endPos, value) > refineTolerance) break;
                 float dx = _ikDragCursorX - px, dy = _ikDragCursorY - py;
                 if (dx * dx + dy * dy < 0.6f) break;
                 float pixelsPerUnit = 0f;
                 if (refineRenderer.TryProjectToScreen(endPos + refineRenderer.Camera.Right * 0.1f, out float sx, out float sy))
                     pixelsPerUnit = MathF.Sqrt((sx - px) * (sx - px) + (sy - py) * (sy - py)) / 0.1f;
                 if (pixelsPerUnit < 1f) break;
+                Vector3 oldValue = value;
                 Vector3 refined = value + refineRenderer.Camera.Right * (dx / pixelsPerUnit)
                     - refineRenderer.Camera.Up * (dy / pixelsPerUnit);
-                if (_session.TryClampIkTarget(ikEnd, refined, out var clampRefined)) refined = clampRefined;
+                // A refinement that needs a clamp is out of reach: keep the handle where it is.
+                if (_session.TryClampIkTarget(ikEnd, refined, out _)) break;
                 if (Vector3.DistanceSquared(refined, value) < 1e-12f) break;
                 value = refined;
                 _ikTargetDragValue = value;
                 _session.SetIkLimbTarget(ikEnd, value);
-                if (!_session.SolveIk(ikEnd, value)) break;
+                bool reached = _session.SolveIk(ikEnd, value) &&
+                    _session.TryGetWorkingWorldPosition(ikEnd, out endPos) &&
+                    Vector3.Distance(endPos, value) <= refineTolerance;
+                if (!reached)
+                {
+                    // The refined target is out of reach: keep the handle on the previous target.
+                    value = oldValue;
+                    _ikTargetDragValue = value;
+                    _session.SetIkLimbTarget(ikEnd, value);
+                    _session.SolveIk(ikEnd, value);
+                    break;
+                }
             }
             SetIkTargetBoxes(value);
         }

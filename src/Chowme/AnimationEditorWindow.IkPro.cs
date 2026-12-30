@@ -888,7 +888,7 @@ public sealed partial class AnimationEditorWindow
         // Saved handles are world positions from another pose or frame. Put every target, pole and spline
         // control point on the current animation pose without moving bones, so handles match the limbs.
         foreach (var pair in _session.IkLimbs)
-            if (pair.Value.Enabled) _session.AlignIkHandlesToPose(pair.Key);
+            if (pair.Value.Enabled) _session.AlignIkHandlesToPose(pair.Key, rebuildSpline: true);
         _lastIkFrameSync = int.MinValue;
         foreach (var limit in record.Limits)
         {

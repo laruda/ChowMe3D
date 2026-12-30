@@ -12,6 +12,83 @@ public static class AnimationRetargeter
 
     private static readonly HumanBoneId[] AllIds = Enum.GetValues<HumanBoneId>();
 
+    // Preferred child bone to measure the rest direction of each bone (arms, legs, spine, hands and fingers).
+    private static readonly (HumanBoneId Parent, HumanBoneId Child)[] DirectionChains =
+    {
+        (HumanBoneId.Spine, HumanBoneId.Chest), (HumanBoneId.Chest, HumanBoneId.UpperChest),
+        (HumanBoneId.UpperChest, HumanBoneId.Neck), (HumanBoneId.Chest, HumanBoneId.Neck),
+        (HumanBoneId.Spine, HumanBoneId.Neck), (HumanBoneId.Neck, HumanBoneId.Head),
+        (HumanBoneId.LeftShoulder, HumanBoneId.LeftUpperArm), (HumanBoneId.LeftUpperArm, HumanBoneId.LeftLowerArm),
+        (HumanBoneId.LeftLowerArm, HumanBoneId.LeftHand), (HumanBoneId.LeftHand, HumanBoneId.LeftMiddleProximal),
+        (HumanBoneId.LeftHand, HumanBoneId.LeftIndexProximal), (HumanBoneId.LeftHand, HumanBoneId.LeftRingProximal),
+        (HumanBoneId.LeftHand, HumanBoneId.LeftLittleProximal), (HumanBoneId.LeftHand, HumanBoneId.LeftThumbProximal),
+        (HumanBoneId.RightShoulder, HumanBoneId.RightUpperArm), (HumanBoneId.RightUpperArm, HumanBoneId.RightLowerArm),
+        (HumanBoneId.RightLowerArm, HumanBoneId.RightHand), (HumanBoneId.RightHand, HumanBoneId.RightMiddleProximal),
+        (HumanBoneId.RightHand, HumanBoneId.RightIndexProximal), (HumanBoneId.RightHand, HumanBoneId.RightRingProximal),
+        (HumanBoneId.RightHand, HumanBoneId.RightLittleProximal), (HumanBoneId.RightHand, HumanBoneId.RightThumbProximal),
+        (HumanBoneId.LeftUpperLeg, HumanBoneId.LeftLowerLeg), (HumanBoneId.LeftLowerLeg, HumanBoneId.LeftFoot),
+        (HumanBoneId.LeftFoot, HumanBoneId.LeftToes),
+        (HumanBoneId.RightUpperLeg, HumanBoneId.RightLowerLeg), (HumanBoneId.RightLowerLeg, HumanBoneId.RightFoot),
+        (HumanBoneId.RightFoot, HumanBoneId.RightToes),
+        (HumanBoneId.LeftThumbProximal, HumanBoneId.LeftThumbIntermediate), (HumanBoneId.LeftThumbIntermediate, HumanBoneId.LeftThumbDistal),
+        (HumanBoneId.LeftIndexProximal, HumanBoneId.LeftIndexIntermediate), (HumanBoneId.LeftIndexIntermediate, HumanBoneId.LeftIndexDistal),
+        (HumanBoneId.LeftMiddleProximal, HumanBoneId.LeftMiddleIntermediate), (HumanBoneId.LeftMiddleIntermediate, HumanBoneId.LeftMiddleDistal),
+        (HumanBoneId.LeftRingProximal, HumanBoneId.LeftRingIntermediate), (HumanBoneId.LeftRingIntermediate, HumanBoneId.LeftRingDistal),
+        (HumanBoneId.LeftLittleProximal, HumanBoneId.LeftLittleIntermediate), (HumanBoneId.LeftLittleIntermediate, HumanBoneId.LeftLittleDistal),
+        (HumanBoneId.RightThumbProximal, HumanBoneId.RightThumbIntermediate), (HumanBoneId.RightThumbIntermediate, HumanBoneId.RightThumbDistal),
+        (HumanBoneId.RightIndexProximal, HumanBoneId.RightIndexIntermediate), (HumanBoneId.RightIndexIntermediate, HumanBoneId.RightIndexDistal),
+        (HumanBoneId.RightMiddleProximal, HumanBoneId.RightMiddleIntermediate), (HumanBoneId.RightMiddleIntermediate, HumanBoneId.RightMiddleDistal),
+        (HumanBoneId.RightRingProximal, HumanBoneId.RightRingIntermediate), (HumanBoneId.RightRingIntermediate, HumanBoneId.RightRingDistal),
+        (HumanBoneId.RightLittleProximal, HumanBoneId.RightLittleIntermediate), (HumanBoneId.RightLittleIntermediate, HumanBoneId.RightLittleDistal)
+    };
+
+    private static Vector3 RestBoneDirection(ModelScene scene, Matrix4x4[] rest, int node, HumanBoneId id,
+        bool targetSide, Dictionary<HumanBoneId, (int Target, int Source)> pairs)
+    {
+        if (node < 0 || node >= scene.Nodes.Count) return Vector3.Zero;
+        Vector3 origin = rest[node].Translation;
+        foreach (var (parent, child) in DirectionChains)
+        {
+            if (parent != id || !pairs.TryGetValue(child, out var pair)) continue;
+            int childNode = targetSide ? pair.Target : pair.Source;
+            if (childNode < 0 || childNode >= rest.Length) continue;
+            Vector3 dir = rest[childNode].Translation - origin;
+            if (dir.LengthSquared() > 1e-8f) return dir;
+        }
+        for (int other = 0; other < scene.Nodes.Count && other < rest.Length; other++)
+        {
+            if (scene.Nodes[other].Parent != node) continue;
+            Vector3 dir = rest[other].Translation - origin;
+            if (dir.LengthSquared() > 1e-8f) return dir;
+        }
+        int parentNode = scene.Nodes[node].Parent;
+        if (parentNode >= 0 && parentNode < rest.Length)
+        {
+            Vector3 dir = origin - rest[parentNode].Translation;
+            if (dir.LengthSquared() > 1e-8f) return dir;
+        }
+        return Vector3.Zero;
+    }
+
+    /// <summary>Row-vector rotation that takes direction <paramref name="from"/> to <paramref name="to"/> by the shortest arc.</summary>
+    private static Matrix4x4 AlignDirection(Vector3 from, Vector3 to)
+    {
+        if (from.LengthSquared() < 1e-10f || to.LengthSquared() < 1e-10f) return Matrix4x4.Identity;
+        from = Vector3.Normalize(from);
+        to = Vector3.Normalize(to);
+        float dot = Math.Clamp(Vector3.Dot(from, to), -1f, 1f);
+        if (dot > 0.999999f) return Matrix4x4.Identity;
+        Vector3 axis = Vector3.Cross(from, to);
+        if (axis.LengthSquared() < 1e-10f)
+        {
+            axis = Vector3.Cross(from, MathF.Abs(from.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX);
+            if (axis.LengthSquared() < 1e-10f) axis = Vector3.Cross(from, Vector3.UnitZ);
+        }
+        if (axis.LengthSquared() < 1e-10f) return Matrix4x4.Identity;
+        axis = Vector3.Normalize(axis);
+        return Matrix4x4.CreateFromQuaternion(Quaternion.CreateFromAxisAngle(axis, MathF.Acos(dot)));
+    }
+
     public static AnimationData? Retarget(
         ModelScene target, ModelScene source, AnimationData sourceAnim,
         IReadOnlyDictionary<HumanBoneId, int> targetNodes, IReadOnlyDictionary<HumanBoneId, int> sourceNodes,
@@ -56,6 +133,21 @@ public static class AnimationRetargeter
         if (pairs.TryGetValue(HumanBoneId.Hips, out var hipsPair))
             align = Transpose(sourceRestRot[hipsPair.Source]) * targetRestRot[hipsPair.Target];
         Matrix4x4 alignInv = Transpose(align);
+
+        // Rest-direction correction per target bone: source and target rest poses can differ (for example an MMD
+        // A-pose target against a T-pose source). Without it the source rotation delta turns the target bone
+        // from its own rest direction by the wrong angle (arms end up about 39° off in an A-pose vs T-pose rig).
+        var restCorrection = new Dictionary<int, Matrix4x4>();
+        foreach (var (node, boneId) in targetNodeToBone)
+        {
+            if (boneId == HumanBoneId.Hips || !pairs.TryGetValue(boneId, out var pair)) continue;
+            Vector3 targetDir = RestBoneDirection(target, targetRest, pair.Target, boneId, true, pairs);
+            Vector3 sourceDir = RestBoneDirection(source, sourceRest, pair.Source, boneId, false, pairs);
+            if (targetDir.LengthSquared() < 1e-10f || sourceDir.LengthSquared() < 1e-10f) continue;
+            Vector3 alignedSourceDir = Vector3.TransformNormal(sourceDir, align);
+            Matrix4x4 correction = AlignDirection(targetDir, alignedSourceDir);
+            if (correction != Matrix4x4.Identity) restCorrection[node] = correction;
+        }
 
         // Size ratio from hips-to-foot (or hips-to-head) rest distance.
         float scaleFactor = 1f;
@@ -139,7 +231,9 @@ public static class AnimationRetargeter
                     Matrix4x4 srcRotNow = RotationOf(srcWorld[sNode]);
                     Matrix4x4 delta = Transpose(sourceRestRot[sNode]) * srcRotNow;      // inv(RsRest) * Rs(t)
                     Matrix4x4 mappedDelta = alignInv * delta * align;
-                    Matrix4x4 worldRot = targetRestRot[i] * mappedDelta;
+                    Matrix4x4 worldRot = restCorrection.TryGetValue(i, out var correction)
+                        ? targetRestRot[i] * correction * mappedDelta
+                        : targetRestRot[i] * mappedDelta;
 
                     Matrix4x4 parentWorld = node.Parent >= 0 && node.Parent < targetCount
                         ? tgtWorld[node.Parent]

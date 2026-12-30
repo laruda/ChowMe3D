@@ -1,3 +1,4 @@
+using System.IO;
 using System.Numerics;
 using System.Windows;
 using Chowme.Core;
@@ -9,7 +10,23 @@ namespace Chowme;
 /// window in a minimized transparent state and never write settings, rigs or autosave files.</summary>
 public sealed partial class AnimationEditorWindow
 {
-    internal bool PreviewReady => _preview != null && _preview.IsRendererReady;
+    // The hidden tests need the renderer ready AND the scene attached to it by the first rendered frame;
+    // before that frame the renderer has no animator and node queries fail.
+    internal bool PreviewReady => _preview != null && _preview.IsRendererReady && _previewAttached;
+
+    /// <summary>Saves a PNG snapshot of the editor rendered off-screen, with the 3D preview renderer image
+    /// drawn over the preview host bounds. Used by the hidden --ui-test run. Returns false if it cannot render.</summary>
+    internal bool SaveAutomationSnapshot(string dir, string name)
+    {
+        if (Content is not FrameworkElement root) return false;
+        try { Directory.CreateDirectory(dir); } catch { /* best effort */ }
+        string viewportPath = Path.Combine(dir, name + "-viewport.png");
+        try { _preview?.SaveScreenshot(viewportPath); } catch { /* the chrome snapshot is still useful */ }
+        var overlays = _preview == null
+            ? Array.Empty<(FrameworkElement, string)>()
+            : new[] { ((FrameworkElement)_preview, viewportPath) };
+        return OffscreenCapture.TrySave(root, Background, Path.Combine(dir, name + ".png"), overlays);
+    }
 
     private static int SelfTestKeyCount(AnimationEditSession session)
     {
@@ -481,6 +498,609 @@ public sealed partial class AnimationEditorWindow
         static bool _ikAligned(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < 0.05f;
     }
 
+    /// <summary>Hidden tests with a straight-leg humanoid rig: a pole aligned on the straight knee must not
+    /// flip the knee backwards, a spline limb must follow its target through SolveIkLimbs, and the middle
+    /// spline handles keep their shape on frame sync while stale saved ones rebuild on load.</summary>
+    internal void CheckLegIkPoleAndSplineHandles(Action<string, bool, string> check)
+    {
+        var scene = new ModelScene { FileName = "LegPoleTest", FilePath = "LegPoleTest" };
+        scene.Nodes.Add(new NodeData { Name = "Root" });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:Hips", Parent = 0, BasePosition = new Vector3(0, 100, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:LeftUpLeg", Parent = 1, BasePosition = new Vector3(10, 0, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:LeftLeg", Parent = 2, BasePosition = new Vector3(0, -45, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:LeftFoot", Parent = 3, BasePosition = new Vector3(0, -45, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:LeftToeBase", Parent = 4, BasePosition = new Vector3(0, -2, 10) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:RightUpLeg", Parent = 1, BasePosition = new Vector3(-10, 0, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:RightLeg", Parent = 6, BasePosition = new Vector3(0, -45, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:RightFoot", Parent = 7, BasePosition = new Vector3(0, -45, 0) });
+        scene.Nodes.Add(new NodeData { Name = "mixamorig:RightToeBase", Parent = 8, BasePosition = new Vector3(0, -2, 10) });
+        scene.Nodes[0].Children.Add(1);
+        scene.Nodes[1].Children.Add(2);
+        scene.Nodes[1].Children.Add(6);
+        scene.Nodes[2].Children.Add(3);
+        scene.Nodes[3].Children.Add(4);
+        scene.Nodes[4].Children.Add(5);
+        scene.Nodes[6].Children.Add(7);
+        scene.Nodes[7].Children.Add(8);
+        scene.Nodes[8].Children.Add(9);
+        const int leftKnee = 3, leftFoot = 4, rightKnee = 7, rightFoot = 8;
+        var anim = new AnimationData { Name = "LegPole", Duration = 1.0, TicksPerSecond = 30, Fps = 30 };
+        var rig = new AnimationEditSession(scene, anim) { AutoKey = AutoKeyMode.Off, HumanoidJointLimitsEnabled = true };
+        rig.ResetPose();
+        Vector3 W(int n) { rig.TryGetWorkingWorldPosition(n, out var p); return p; }
+        Vector3 leftRest = W(leftFoot), rightRest = W(rightFoot), leftKneeRest = W(leftKnee);
+
+        // 1. Left leg with a pole aligned on the straight knee: moving the target forward and up must bend
+        // the knee forward and reach the target; the directional limit must not block it.
+        rig.SetIkLimb(leftFoot, leftRest, 1f);
+        rig.TryGetIkLimb(leftFoot, out var leftSetup);
+        leftSetup.HasPole = true;
+        leftSetup.Pole = leftKneeRest;
+        rig.AlignIkHandlesToPose(leftFoot);
+        rig.TryGetIkLimb(leftFoot, out leftSetup);
+        bool poleOnKnee = Vector3.Distance(leftSetup.Pole, W(leftKnee)) < 0.05f;
+        Vector3 target1 = leftRest + new Vector3(0, 15, 12);
+        rig.SetIkLimbTarget(leftFoot, target1);
+        rig.SolveIkLimbs(false);
+        Vector3 f1 = W(leftFoot), k1 = W(leftKnee);
+        float err1 = Vector3.Distance(f1, target1);
+        bool legOk = poleOnKnee && err1 < 0.05f && k1.Z > leftKneeRest.Z + 2f;
+        check("editor-leg-ik-pole-on-straight-knee", legOk,
+            legOk ? "" : $"poleOnKnee={poleOnKnee} err={err1:0.000} kneeZ={k1.Z:0.0}");
+
+        // 2. After the automatic pole moves to the solved knee, a second drag keeps the knee forward.
+        Vector3 target2 = leftRest + new Vector3(0, 22, 22);
+        rig.SetIkLimbTarget(leftFoot, target2);
+        rig.SolveIkLimbs(false);
+        Vector3 f2 = W(leftFoot), k2 = W(leftKnee);
+        float err2 = Vector3.Distance(f2, target2);
+        bool stepOk = err2 < 0.05f && k2.Z > leftKneeRest.Z + 2f;
+        check("editor-leg-ik-auto-pole-keeps-forward", stepOk,
+            stepOk ? "" : $"err={err2:0.000} kneeZ={k2.Z:0.0}");
+
+        // 3. Spline limb: moving the target (SetIkLimbTarget + SolveIkLimbs) moves the foot along the curve
+        // and the knee bends forward.
+        rig.SetIkLimb(rightFoot, rightRest, 1f);
+        rig.CreateIkSplineFromPose(rightFoot);
+        rig.TryGetIkLimb(rightFoot, out var rightSetup);
+        rightSetup.FootRoll = false;
+        rightSetup.FootPlant = false;
+        Vector3 rightTarget = rightRest + new Vector3(0, 18, 12);
+        rig.SetIkLimbTarget(rightFoot, rightTarget);
+        rig.SolveIkLimbs(false);
+        Vector3 fr = W(rightFoot), kr = W(rightKnee);
+        float errR = Vector3.Distance(fr, rightTarget);
+        bool splineSolveOk = errR < 0.05f && kr.Z > 2f;
+        check("editor-spline-target-moves-foot", splineSolveOk,
+            splineSolveOk ? "" : $"err={errR:0.000} kneeZ={kr.Z:0.0}");
+
+        // 4. Frame sync (AlignIkHandlesToPose) keeps the user-shaped middle handles; a load rebuild resets them.
+        rig.ResetPose();
+        rig.AlignIkHandlesToPose(rightFoot, rebuildSpline: true);
+        rig.TryGetIkLimb(rightFoot, out rightSetup);
+        Vector3 baseP1 = rightSetup.SplinePoints[1];
+        rightSetup.SplinePoints[1] += new Vector3(0, 0, 12);
+        rightSetup.SplinePoints[2] += new Vector3(0, 0, 8);
+        Vector3 customP1 = rightSetup.SplinePoints[1], customP2 = rightSetup.SplinePoints[2];
+        rig.AlignIkHandlesToPose(rightFoot);
+        rig.TryGetIkLimb(rightFoot, out rightSetup);
+        bool kept = Vector3.Distance(customP1, rightSetup.SplinePoints[1]) < 0.05f &&
+                    Vector3.Distance(customP2, rightSetup.SplinePoints[2]) < 0.05f &&
+                    Vector3.Distance(rightSetup.SplinePoints[3], W(rightFoot)) < 0.05f;
+        check("editor-spline-shape-kept-on-frame-sync", kept,
+            kept ? "" : $"p1Moved={Vector3.Distance(customP1, rightSetup.SplinePoints[1]):0.00} p2Moved={Vector3.Distance(customP2, rightSetup.SplinePoints[2]):0.00}");
+        rig.AlignIkHandlesToPose(rightFoot, rebuildSpline: true);
+        rig.TryGetIkLimb(rightFoot, out rightSetup);
+        bool rebuiltShape = Vector3.Distance(customP1, rightSetup.SplinePoints[1]) > 1f &&
+                            Vector3.Distance(baseP1, rightSetup.SplinePoints[1]) < 0.05f;
+        check("editor-rig-load-rebuilds-spline-shape", rebuiltShape,
+            rebuiltShape ? "" : "saved spline handles were not rebuilt on load");
+
+        // 5. Human limits on: a tiny drag around a raised pose must not drift or jitter (the limit used to
+        // rotate the solved bones a little on every solve through a wrong swing/twist order).
+        rig.ResetPose();
+        rig.SetIkLimb(leftFoot, leftRest, 1f);
+        rig.TryGetIkLimb(leftFoot, out leftSetup);
+        leftSetup.HasPole = true;
+        leftSetup.Pole = leftKneeRest;
+        leftSetup.FootRoll = false;
+        leftSetup.FootPlant = false;
+        rig.AlignIkHandlesToPose(leftFoot);
+        Vector3 raised = leftRest + new Vector3(0, 30, 20);
+        rig.SetIkLimbTarget(leftFoot, raised + new Vector3(0.5f, 0, 0));
+        rig.IkPoleWorld = leftSetup.Pole;
+        rig.IkBlend = 1f;
+        rig.SolveIk(leftFoot, raised + new Vector3(0.5f, 0, 0));
+        float maxKneeStep = 0f, maxErrStep = 0f;
+        Vector3 prevKnee = W(leftKnee);
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 off = (i % 4) switch { 0 => new Vector3(0, 0.5f, 0), 1 => new Vector3(-0.5f, 0, 0), 2 => new Vector3(0, -0.5f, 0), _ => new Vector3(0.5f, 0, 0) };
+            Vector3 stepTarget = raised + off;
+            if (rig.TryClampIkTarget(leftFoot, stepTarget, out var stepClamped)) stepTarget = stepClamped;
+            rig.SetIkLimbTarget(leftFoot, stepTarget);
+            rig.IkPoleWorld = leftSetup.Pole;
+            rig.IkBlend = 1f;
+            rig.SolveIk(leftFoot, stepTarget);
+            Vector3 k = W(leftKnee);
+            maxKneeStep = MathF.Max(maxKneeStep, Vector3.Distance(k, prevKnee));
+            maxErrStep = MathF.Max(maxErrStep, Vector3.Distance(W(leftFoot), stepTarget));
+            prevKnee = k;
+        }
+        bool dragOk = maxKneeStep < 1.0f && maxErrStep < 0.05f;
+        check("editor-leg-ik-human-limits-drag-stable", dragOk,
+            dragOk ? "" : $"maxKneeStep={maxKneeStep:0.00} maxErr={maxErrStep:0.000}");
+
+        // 6. Raised leg with human limits on: the target is clamped to the reach the knee limit allows and
+        // both legs (spline and two-bone) reach it with the knee forward.
+        rig.ResetPose();
+        rig.SetIkLimb(leftFoot, leftRest, 1f);
+        rig.CreateIkSplineFromPose(leftFoot);
+        rig.TryGetIkLimb(leftFoot, out var lSpline);
+        lSpline.HasPole = true;
+        lSpline.Pole = leftKneeRest;
+        rig.AlignIkHandlesToPose(leftFoot);
+        Vector3 raisedRaw = leftRest + new Vector3(0, 85, 0);
+        Vector3 raisedTarget = raisedRaw;
+        if (rig.TryClampIkTarget(leftFoot, raisedRaw, out var raisedClamped)) raisedTarget = raisedClamped;
+        rig.SetIkLimbTarget(leftFoot, raisedTarget);
+        rig.SolveIkLimbs(false, new[] { leftFoot });
+        Vector3 rF = W(leftFoot), rK = W(leftKnee);
+        bool raisedSplineOk = Vector3.Distance(rF, raisedTarget) < 0.05f && rK.Z > leftKneeRest.Z + 5f;
+        check("editor-spline-raised-leg-reaches", raisedSplineOk,
+            raisedSplineOk ? "" : $"err={Vector3.Distance(rF, raisedTarget):0.000} kneeZ={rK.Z:0.0}");
+        rig.SetIkLimb(rightFoot, rightRest, 1f);
+        rig.TryGetIkLimb(rightFoot, out var rTwo);
+        rTwo.HasPole = true;
+        rTwo.Pole = W(rightKnee);
+        rTwo.FootRoll = false;
+        rTwo.FootPlant = false;
+        rig.AlignIkHandlesToPose(rightFoot);
+        Vector3 raisedRawR = rightRest + new Vector3(0, 85, 0);
+        Vector3 raisedTargetR = raisedRawR;
+        if (rig.TryClampIkTarget(rightFoot, raisedRawR, out var raisedClampedR)) raisedTargetR = raisedClampedR;
+        rig.SetIkLimbTarget(rightFoot, raisedTargetR);
+        rig.SolveIkLimbs(false, new[] { rightFoot });
+        Vector3 rFr = W(rightFoot), rKr = W(rightKnee);
+        bool raisedTwoOk = Vector3.Distance(rFr, raisedTargetR) < 0.05f && rKr.Z > 5f;
+        check("editor-leg-ik-raised-leg-reaches", raisedTwoOk,
+            raisedTwoOk ? "" : $"err={Vector3.Distance(rFr, raisedTargetR):0.000} kneeZ={rKr.Z:0.0}");
+
+        // 7. The spline curve keeps its shape relative to its chord when the target moves, so a shaped curve
+        // keeps its bend and the knee does not flip when the end moves up or forward.
+        rig.ResetPose();
+        rig.SetIkLimb(rightFoot, rightRest, 1f);
+        rig.CreateIkSplineFromPose(rightFoot);
+        rig.AlignIkHandlesToPose(rightFoot, rebuildSpline: true);
+        rig.TryGetIkLimb(rightFoot, out var sp);
+        Vector3 CurveMidRel()
+        {
+            Vector3 p0 = sp.SplinePoints[0], p1 = sp.SplinePoints[1], p2 = sp.SplinePoints[2], p3 = sp.SplinePoints[3];
+            Vector3 mid = (p0 + 3f * p1 + 3f * p2 + p3) / 8f;
+            Vector3 chord = p3 - p0;
+            return chord.LengthSquared() > 1e-8f ? (mid - (p0 + p3) * 0.5f) / chord.Length() : Vector3.Zero;
+        }
+        Vector3 startRel = CurveMidRel();
+        Vector3 splineMoved = rightRest + new Vector3(0, 25, 15);
+        rig.SetIkLimbTarget(rightFoot, splineMoved);
+        rig.SolveIkLimbs(false, new[] { rightFoot });
+        Vector3 straightRel = CurveMidRel();
+        // A straight curve stays straight when the target moves (its bend never lags behind the target).
+        bool straightCarried = startRel.Length() < 0.01f && straightRel.Length() < 0.01f;
+        // A shaped curve keeps its shape relative to the new chord (rotates and scales with the limb).
+        rig.TryGetIkLimb(rightFoot, out sp);
+        sp.SplinePoints[1] += new Vector3(0, 0, 10);
+        sp.SplinePoints[2] += new Vector3(0, 0, 8);
+        Vector3 shapedRel = CurveMidRel();
+        Vector3 splineMoved2 = splineMoved + new Vector3(0, 10, 12);
+        rig.SetIkLimbTarget(rightFoot, splineMoved2);
+        rig.SolveIkLimbs(false, new[] { rightFoot });
+        Vector3 afterRel = CurveMidRel();
+        bool shapeKept = shapedRel.Length() > 0.02f &&
+                         MathF.Abs(afterRel.Length() - shapedRel.Length()) < 0.006f && afterRel.Z > 0.03f;
+        bool curveCarried = straightCarried && shapeKept;
+        check("editor-spline-curve-carried-with-target", curveCarried,
+            curveCarried ? "" : $"start={startRel.Length():0.000} straight={straightRel.Length():0.000} shaped={shapedRel.Length():0.000} after={afterRel.X:0.000},{afterRel.Y:0.000},{afterRel.Z:0.000}");
+
+        // 8. A rotation inside the human limits is applied exactly, so IK solves that clamp the same bones do
+        // not drift on every call.
+        rig.ResetPose();
+        Quaternion baseKnee = Quaternion.Normalize(scene.Nodes[leftKnee].BaseRotation);
+        Quaternion want = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(Vector3.Normalize(new Vector3(1f, 0.15f, 0.06f)), 1.0f));
+        rig.RotateBone(leftKnee, want);
+        rig.TryGetWorkingLocal(leftKnee, out _, out var kneeRot, out _);
+        Quaternion expect = Quaternion.Normalize(baseKnee * want);
+        float exactDot = MathF.Abs(Quaternion.Dot(Quaternion.Normalize(kneeRot), expect));
+        float exactDiff = 2f * MathF.Acos(Math.Clamp(exactDot, -1f, 1f)) * 180f / MathF.PI;
+        bool exactOk = exactDiff < 0.05f;
+        check("editor-human-limits-rotation-exact", exactOk,
+            exactOk ? "" : $"rotated {exactDiff:0.000}deg more than asked");
+    }
+
+    /// <summary>Hidden tests for the spine handles: a spine bone without its own IK limb keeps its FK handles
+    /// (no fake IK target on top), an enabled spine IK limb has a target that stays on its reach when the
+    /// pointer is far away (no runaway to the sky), and a spine spline starts below the hips.</summary>
+    internal void CheckSpineHandles(Action<string, bool, string> check, int spineNode, int spine1Node, int spine2Node)
+    {
+        var renderer = _preview?.Renderer;
+        if (_session == null || _previewScene == null || renderer == null ||
+            spineNode <= 0 || spine1Node <= 0 || spine2Node <= 0)
+        {
+            check("editor-spine-handles-setup", false, "");
+            return;
+        }
+        Visibility savedVisibility = IkPanel.Visibility;
+        AutoKeyMode savedAuto = _session.AutoKey;
+        bool savedLimits = _session.HumanoidJointLimitsEnabled;
+        int savedChain = _session.IkChainLength;
+        _session.AutoKey = AutoKeyMode.Off;
+        _session.HumanoidJointLimitsEnabled = true;
+        _session.IkChainLength = 2;
+        _session.ResetPose();
+        _session.ClearIkLimb(spineNode);
+        _session.ClearIkLimb(spine1Node);
+        _session.ClearIkLimb(spine2Node);
+        _ikDragCursorValid = false;
+        IkPanel.Visibility = Visibility.Visible;
+        try
+        {
+            // 1. Spine without an IK limb: no fake IK target; the handle stays free for FK editing.
+            SelectPreviewBone(spine2Node);
+            UpdatePreviewHandles();
+            ResolveIkTarget(out int endNoLimb, out int midNoLimb);
+            bool gateOk = endNoLimb == spine2Node && !IkHandleAvailable(endNoLimb, midNoLimb) &&
+                          !renderer.IkTargetVisible && !BeginIkTargetDrag(120f, 120f, spine2Node);
+            check("editor-spine-no-fake-ik-handle", gateOk,
+                gateOk ? "" : $"end={endNoLimb} mid={midNoLimb} available={IkHandleAvailable(endNoLimb, midNoLimb)} targetVisible={renderer.IkTargetVisible}");
+
+            // A humanoid foot keeps its IK target handle with the panel open.
+            if (_humanoid.TryGetValue(HumanBoneId.LeftFoot, out int footNode) && footNode >= 0)
+            {
+                SelectPreviewBone(footNode);
+                UpdatePreviewHandles();
+                ResolveIkTarget(out int footEnd, out int footMid);
+                bool footOk = IkHandleAvailable(footEnd, footMid) && renderer.IkTargetVisible && footEnd == footNode;
+                check("editor-foot-ik-handle-still-there", footOk,
+                    footOk ? "" : $"end={footEnd} available={IkHandleAvailable(footEnd, footMid)} targetVisible={renderer.IkTargetVisible}");
+            }
+            else check("editor-foot-ik-handle-still-there", false, "left foot not detected");
+
+            // 2. Enabled spine IK limb: the target stays inside the reach of the spine even when the pointer
+            // is far away and the refine pass runs, so the handle never flies off to the sky.
+            SelectPreviewBone(spine2Node);
+            _session.TryGetWorkingWorldPosition(spine2Node, out var rest);
+            _session.SetIkLimb(spine2Node, rest, 1f);
+            if (_session.TryGetIkLimb(spine2Node, out var spineLimb))
+            {
+                spineLimb.HasPole = false;
+                spineLimb.UsePoleNumeric = false;
+                spineLimb.Blend = 1f;
+            }
+            _session.IkBlend = 1f;
+            UpdatePreviewHandles();
+            ResolveIkTarget(out int limbEnd, out int limbMid);
+            bool handleOn = limbEnd == spine2Node && IkHandleAvailable(limbEnd, limbMid) && renderer.IkTargetVisible;
+            _session.TryGetWorkingWorldPosition(spineNode, out var rootPos);
+            _session.TryGetWorkingWorldPosition(spine1Node, out var midPos);
+            float reach = Vector3.Distance(rootPos, midPos) + Vector3.Distance(midPos, rest);
+            Vector3 farUp = rest + new Vector3(0f, 40f, 0f);
+            bool projected = renderer.TryProjectToScreen(farUp, out float cursorX, out float cursorY);
+            _ikDragCursorValid = projected;
+            _ikDragCursorX = cursorX;
+            _ikDragCursorY = cursorY;
+            float maxHandleDist = 0f;
+            bool finite = true;
+            for (int step = 1; step <= 10; step++)
+            {
+                ApplyIkTargetWorld(spine2Node, rest + new Vector3(0f, 4f * step, 2f * step));
+                _session.TryGetIkLimb(spine2Node, out var dragged);
+                Vector3 handle = dragged.Target;
+                finite &= float.IsFinite(handle.X) && float.IsFinite(handle.Y) && float.IsFinite(handle.Z);
+                maxHandleDist = MathF.Max(maxHandleDist, Vector3.Distance(handle, rootPos));
+            }
+            _ikDragCursorValid = false;
+            bool bounded = handleOn && finite && reach > 1f && maxHandleDist <= reach + 0.5f;
+            check("editor-spine-ik-handle-stays-on-reach", bounded,
+                bounded ? "" : $"handleOn={handleOn} finite={finite} maxDist={maxHandleDist:0.00} reach={reach:0.00}");
+
+            // 3. Spine spline: the curve starts on the spine (not on the hips), bending it does not rotate
+            // the hips, and the dragged end stays inside the reach of the spine.
+            _session.ClearIkLimb(spine2Node);
+            _session.ResetPose();
+            _session.TryGetWorkingWorldPosition(spine2Node, out var splineRest);
+            _session.TryGetWorkingWorldPosition(spineNode, out var spineRest);
+            _session.SetIkLimb(spine2Node, splineRest, 1f);
+            bool created = _session.CreateIkSplineFromPose(spine2Node);
+            _session.TryGetIkLimb(spine2Node, out var splineSetup);
+            int hipsNode = _humanoid.TryGetValue(HumanBoneId.Hips, out int detectedHips) ? detectedHips : -1;
+            bool splineOk = created && splineSetup != null && splineSetup.SplinePoints.Length == 4 &&
+                            Vector3.Distance(splineSetup.SplinePoints[0], spineRest) < 0.05f;
+            float hipsDeg = 0f;
+            if (splineOk && hipsNode >= 0)
+            {
+                _session.TryGetWorkingLocal(hipsNode, out _, out var hipsBefore, out _);
+                splineSetup!.SplinePoints[1] += new Vector3(0f, 0f, 12f);
+                splineSetup.SplinePoints[2] += new Vector3(0f, 0f, 8f);
+                _session.SolveIkLimbs(false, new[] { spine2Node });
+                _session.TryGetWorkingLocal(hipsNode, out _, out var hipsAfter, out _);
+                float dot = Math.Clamp(MathF.Abs(Quaternion.Dot(Quaternion.Normalize(hipsBefore), Quaternion.Normalize(hipsAfter))), 0f, 1f);
+                hipsDeg = 2f * MathF.Acos(dot) * 180f / MathF.PI;
+            }
+            bool splineHipsOk = splineOk && hipsNode >= 0 && hipsDeg < 0.05f;
+            check("editor-spine-spline-keeps-hips", splineHipsOk,
+                splineHipsOk ? "" : $"created={created} hipsDeg={hipsDeg:0.00}");
+
+            _session.ClearIkLimb(spine2Node);
+            _session.ResetPose();
+            _session.TryGetWorkingWorldPosition(spine2Node, out var clampRest);
+            _session.SetIkLimb(spine2Node, clampRest, 1f);
+            _session.CreateIkSplineFromPose(spine2Node);
+            _session.SetIkLimbTarget(spine2Node, clampRest + new Vector3(0f, 60f, 0f));
+            _session.SolveIkLimbs(false, new[] { spine2Node });
+            _session.TryGetIkLimb(spine2Node, out var clampedSpline);
+            _session.TryGetWorkingWorldPosition(spineNode, out var spineRootNow);
+            _session.TryGetWorkingWorldPosition(spine1Node, out var splineMid);
+            float splineHandleDist = clampedSpline != null ? Vector3.Distance(clampedSpline.Target, spineRootNow) : 0f;
+            float splineReach = Vector3.Distance(spineRootNow, splineMid) + Vector3.Distance(splineMid, clampRest);
+            bool clampOk = clampedSpline != null && splineReach > 1f && splineHandleDist <= splineReach + 0.5f;
+            check("editor-spine-spline-target-clamped", clampOk,
+                clampOk ? "" : $"dist={splineHandleDist:0.00} reach={splineReach:0.00}");
+        }
+        finally
+        {
+            IkPanel.Visibility = savedVisibility;
+            _session.AutoKey = savedAuto;
+            _session.HumanoidJointLimitsEnabled = savedLimits;
+            _session.IkChainLength = savedChain;
+            _session.ClearIkLimb(spineNode);
+            _session.ClearIkLimb(spine1Node);
+            _session.ClearIkLimb(spine2Node);
+            _session.ResetPose();
+            _ikDragCursorValid = false;
+            UpdatePreviewHandles();
+        }
+    }
+
+    /// <summary>Regression matrix run on every automated UI test: rotates and restores every editable bone of
+    /// the loaded scene and checks the humanoid IK handle mapping of every detected humanoid bone. Keeps a
+    /// change in one bone or system from silently breaking another one (spine, knees, elbows, fingers).</summary>
+    internal void CheckAllBonesFk(Action<string, bool, string> check)
+    {
+        if (_session == null || _previewScene == null) return;
+        AutoKeyMode savedAuto = _session.AutoKey;
+        bool savedLimits = _session.HumanoidJointLimitsEnabled;
+        _session.AutoKey = AutoKeyMode.Off;
+        _session.HumanoidJointLimitsEnabled = true;
+        var bones = new List<int>();
+        if (_poseHandleNodes.Count > 0) bones.AddRange(_poseHandleNodes);
+        else for (int i = 1; i < _previewScene.Nodes.Count; i++) if (_previewScene.Nodes[i].Parent >= 0) bones.Add(i);
+        Quaternion small = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(Vector3.Normalize(new Vector3(1f, 0.2f, 0.1f)), 0.06f));
+        bool allOk = true;
+        string firstFail = "";
+        int tested = 0;
+        foreach (int n in bones)
+        {
+            if (n < 0 || n >= _previewScene.Nodes.Count) continue;
+            if (!_session.TryGetWorkingLocal(n, out var pos0, out var rot0, out var scale0)) continue;
+            SelectPreviewBone(n);
+            // Try one direction and the opposite: a hinge joint blocks hyperextension but must bend the other way.
+            bool moved = _session.RotateBone(n, small);
+            if (!moved) moved = _session.RotateBone(n, Quaternion.Inverse(small));
+            _session.TryGetWorkingLocal(n, out var pos1, out var rot1, out var scale1);
+            bool finite = float.IsFinite(rot1.X + rot1.Y + rot1.Z + rot1.W) &&
+                          float.IsFinite(pos1.X + pos1.Y + pos1.Z) && float.IsFinite(scale1.X + scale1.Y + scale1.Z);
+            // Reset the pose instead of rotating back: a limit clamp can cut an out-of-plane rotation and the
+            // inverse alone would then not return to the exact starting rotation.
+            _session.ResetPose();
+            _session.TryGetWorkingLocal(n, out var pos2, out var rot2, out var scale2);
+            bool restored = Vector3.Distance(pos2, pos0) < 1e-4f && Vector3.Distance(scale2, scale0) < 1e-4f &&
+                            Quaternion.Dot(Quaternion.Normalize(rot2), Quaternion.Normalize(rot0)) > 0.99999f;
+            if (!moved || !finite || !restored)
+            {
+                allOk = false;
+                if (firstFail.Length == 0) firstFail = $"bone={n} '{_previewScene.Nodes[n].Name}' moved={moved} finite={finite} restored={restored}";
+            }
+            tested++;
+        }
+        _session.ResetPose();
+        check("editor-all-bones-fk", allOk && tested > 0, allOk ? $"bones={tested}" : $"{firstFail} bones={tested}");
+
+        var rig = _humanoid.Count > 0 ? _humanoid : HumanoidRigDetector.Detect(_previewScene);
+        int Find(HumanBoneId id) => rig.TryGetValue(id, out int n) ? n : -1;
+        if (rig.Count > 0)
+        {
+            bool mapOk = true;
+            string mapFail = "";
+            int mapped = 0;
+            void CheckLimbBone(HumanBoneId bone, HumanBoneId expectedEnd, HumanBoneId expectedMid)
+            {
+                int node = Find(bone);
+                if (node < 0) return;
+                if (Find(expectedEnd) < 0 || Find(expectedMid) < 0) return;
+                SelectPreviewBone(node);
+                ResolveIkTarget(out int end, out int mid);
+                bool ok = end == Find(expectedEnd) && mid == Find(expectedMid) && IkHandleAvailable(end, mid);
+                if (!ok)
+                {
+                    mapOk = false;
+                    if (mapFail.Length == 0) mapFail = $"{bone}->end={end} mid={mid} want={Find(expectedEnd)}/{Find(expectedMid)}";
+                }
+                mapped++;
+            }
+            CheckLimbBone(HumanBoneId.LeftUpperLeg, HumanBoneId.LeftFoot, HumanBoneId.LeftLowerLeg);
+            CheckLimbBone(HumanBoneId.LeftLowerLeg, HumanBoneId.LeftFoot, HumanBoneId.LeftLowerLeg);
+            CheckLimbBone(HumanBoneId.LeftFoot, HumanBoneId.LeftFoot, HumanBoneId.LeftLowerLeg);
+            CheckLimbBone(HumanBoneId.LeftToes, HumanBoneId.LeftFoot, HumanBoneId.LeftLowerLeg);
+            CheckLimbBone(HumanBoneId.RightUpperLeg, HumanBoneId.RightFoot, HumanBoneId.RightLowerLeg);
+            CheckLimbBone(HumanBoneId.RightLowerLeg, HumanBoneId.RightFoot, HumanBoneId.RightLowerLeg);
+            CheckLimbBone(HumanBoneId.RightFoot, HumanBoneId.RightFoot, HumanBoneId.RightLowerLeg);
+            CheckLimbBone(HumanBoneId.RightToes, HumanBoneId.RightFoot, HumanBoneId.RightLowerLeg);
+            CheckLimbBone(HumanBoneId.LeftUpperArm, HumanBoneId.LeftHand, HumanBoneId.LeftLowerArm);
+            CheckLimbBone(HumanBoneId.LeftLowerArm, HumanBoneId.LeftHand, HumanBoneId.LeftLowerArm);
+            CheckLimbBone(HumanBoneId.LeftHand, HumanBoneId.LeftHand, HumanBoneId.LeftLowerArm);
+            CheckLimbBone(HumanBoneId.RightUpperArm, HumanBoneId.RightHand, HumanBoneId.RightLowerArm);
+            CheckLimbBone(HumanBoneId.RightLowerArm, HumanBoneId.RightHand, HumanBoneId.RightLowerArm);
+            CheckLimbBone(HumanBoneId.RightHand, HumanBoneId.RightHand, HumanBoneId.RightLowerArm);
+            // Bones without a real IK handle (spine, neck, head, hips, shoulders, fingers) must keep their FK handles.
+            foreach (var pair in rig)
+            {
+                bool limbBone = pair.Key is HumanBoneId.LeftUpperLeg or HumanBoneId.LeftLowerLeg or HumanBoneId.LeftFoot or HumanBoneId.LeftToes
+                    or HumanBoneId.RightUpperLeg or HumanBoneId.RightLowerLeg or HumanBoneId.RightFoot or HumanBoneId.RightToes
+                    or HumanBoneId.LeftUpperArm or HumanBoneId.LeftLowerArm or HumanBoneId.LeftHand
+                    or HumanBoneId.RightUpperArm or HumanBoneId.RightLowerArm or HumanBoneId.RightHand;
+                if (limbBone) continue;
+                int node = pair.Value;
+                if (node < 0 || node >= _previewScene.Nodes.Count) continue;
+                if (_session.TryGetActiveIkLimbForBone(node, _session.CurrentFrame, out _)) continue;
+                SelectPreviewBone(node);
+                ResolveIkTarget(out int end, out int mid);
+                bool ok = !IkHandleAvailable(end, mid);
+                if (!ok)
+                {
+                    mapOk = false;
+                    if (mapFail.Length == 0) mapFail = $"{pair.Key} shows a fake IK handle (end={end} mid={mid})";
+                }
+                mapped++;
+            }
+            check("editor-humanoid-handle-map", mapOk, mapOk ? $"bones={mapped}" : mapFail);
+        }
+        _session.ResetPose();
+        _session.AutoKey = savedAuto;
+        _session.HumanoidJointLimitsEnabled = savedLimits;
+    }
+
+    /// <summary>Regression matrix for every humanoid limb (feet and hands) of the loaded scene: the IK target
+    /// reaches the clamped target in all directions with human limits on and off (2-bone and spline), and
+    /// rotating the pole moves the knee or elbow while the foot or hand stays on the target. Added after a
+    /// knee/elbow regression: a change in the spine or limits must keep all four limbs working.</summary>
+    internal void CheckHumanoidLimbsReachAndPole(Action<string, bool, string> check)
+    {
+        if (_previewScene == null) return;
+        var rig = _humanoid.Count > 0 ? _humanoid : HumanoidRigDetector.Detect(_previewScene);
+        int Find(HumanBoneId id) => rig.TryGetValue(id, out int n) ? n : -1;
+        var limbs = new (HumanBoneId end, HumanBoneId mid, HumanBoneId top, string name)[]
+        {
+            (HumanBoneId.LeftFoot, HumanBoneId.LeftLowerLeg, HumanBoneId.LeftUpperLeg, "left-foot"),
+            (HumanBoneId.RightFoot, HumanBoneId.RightLowerLeg, HumanBoneId.RightUpperLeg, "right-foot"),
+            (HumanBoneId.LeftHand, HumanBoneId.LeftLowerArm, HumanBoneId.LeftUpperArm, "left-hand"),
+            (HumanBoneId.RightHand, HumanBoneId.RightLowerArm, HumanBoneId.RightUpperArm, "right-hand")
+        };
+        foreach (var limb in limbs)
+        {
+            int end = Find(limb.end), mid = Find(limb.mid), top = Find(limb.top);
+            if (end < 0 || mid < 0 || top < 0) continue;
+            var s = new AnimationEditSession(_previewScene, new AnimationData { Name = "LimbMatrix", Duration = 1.0, TicksPerSecond = 30, Fps = 30 })
+            {
+                AutoKey = AutoKeyMode.Off,
+                HumanoidJointLimitsEnabled = true
+            };
+            s.ResetPose();
+            Vector3 W(int n) { s.TryGetWorkingWorldPosition(n, out var p); return p; }
+            Vector3 endRest0 = W(end), midRest0 = W(mid), topRest0 = W(top);
+            float reach = Vector3.Distance(topRest0, midRest0) + Vector3.Distance(midRest0, endRest0);
+            if (reach < 1e-3f) continue;
+            var deltas = new List<Vector3>
+            {
+                new(0f, 0.28f * reach, 0f),
+                new(0f, 0f, 0.35f * reach),
+                new(0f, 0f, -0.35f * reach),
+                new(0.35f * reach, 0f, 0f),
+                new(-0.35f * reach, 0f, 0f),
+                new(0f, 0.42f * reach, 0.33f * reach),
+                new(0.15f * reach, -0.14f * reach, 0.10f * reach),
+                topRest0 + (endRest0 - topRest0) * 0.72f - endRest0
+            };
+            bool reachOk = true;
+            string reachFail = "";
+            foreach (bool limits in new[] { true, false })
+            {
+                s.HumanoidJointLimitsEnabled = limits;
+                foreach (var d in deltas)
+                {
+                    s.ResetPose();
+                    s.ClearIkLimb(end);
+                    Vector3 restNow = W(end), midNow = W(mid);
+                    s.SetIkLimb(end, restNow, 1f);
+                    s.TryGetIkLimb(end, out var setup);
+                    setup!.HasPole = true;
+                    setup.Pole = midNow;
+                    setup.FootRoll = false;
+                    setup.FootPlant = false;
+                    Vector3 raw = restNow + d;
+                    Vector3 want = raw;
+                    if (s.TryClampIkTarget(end, raw, out var clamped)) want = clamped;
+                    s.SetIkLimbTarget(end, want);
+                    s.IkBlend = 1f;
+                    s.IkPoleWorld = setup.Pole;
+                    s.SolveIk(end, want);
+                    Vector3 got = W(end);
+                    float err = Vector3.Distance(got, want);
+                    if (!float.IsFinite(got.X + got.Y + got.Z) || err > 0.5f)
+                    {
+                        reachOk = false;
+                        reachFail = $"limits={limits} d=({d.X:0.0},{d.Y:0.0},{d.Z:0.0}) err={err:0.00}";
+                        break;
+                    }
+                }
+                if (!reachOk) break;
+            }
+            check($"editor-limb-{limb.name}-reaches", reachOk, reachOk ? $"reach={reach:0.0}" : reachFail);
+
+            // Pole orbit with human limits on, to both sides: the knee or elbow must respond to the pole on
+            // at least one side (the human hinge allows a small sideways range) and the foot or hand must stay
+            // on its target for every pole angle.
+            s.HumanoidJointLimitsEnabled = true;
+            float maxMidMoved = 0f;
+            bool poleOk = true;
+            string poleFail = "";
+            foreach (float orbitSign in new[] { 0.55f, -0.55f })
+            {
+                s.ResetPose();
+                s.ClearIkLimb(end);
+                Vector3 eRest = W(end), mRest = W(mid), tRest = W(top);
+                s.SetIkLimb(end, eRest, 1f);
+                s.TryGetIkLimb(end, out var poleSetup);
+                poleSetup!.HasPole = true;
+                poleSetup.Pole = mRest;
+                poleSetup.FootRoll = false;
+                poleSetup.FootPlant = false;
+                Vector3 poleTarget = tRest + Vector3.Normalize(eRest - tRest) * (reach * 0.72f);
+                if (s.TryClampIkTarget(end, poleTarget, out var poleClamped)) poleTarget = poleClamped;
+                s.SetIkLimbTarget(end, poleTarget);
+                s.IkBlend = 1f;
+                s.IkPoleWorld = mRest;
+                s.SolveIk(end, poleTarget);
+                Vector3 midBefore = W(mid);
+                Vector3 axis = Vector3.Normalize(poleTarget - W(top));
+                Vector3 refv = midBefore - W(top);
+                refv -= axis * Vector3.Dot(refv, axis);
+                if (refv.LengthSquared() < 1e-6f) refv = Vector3.UnitZ - axis * Vector3.Dot(Vector3.UnitZ, axis);
+                if (refv.LengthSquared() < 1e-6f) refv = Vector3.UnitX - axis * Vector3.Dot(Vector3.UnitX, axis);
+                refv = Vector3.Normalize(refv);
+                Vector3 newPole = W(top) + Vector3.Transform(refv, Quaternion.CreateFromAxisAngle(axis, orbitSign)) * (reach * 0.45f);
+                s.SetIkLimbPole(end, newPole);
+                s.IkPoleWorld = newPole;
+                s.SolveIk(end, poleTarget);
+                Vector3 midAfter = W(mid);
+                float midMoved = Vector3.Distance(midBefore, midAfter);
+                float poleErr = Vector3.Distance(W(end), poleTarget);
+                maxMidMoved = MathF.Max(maxMidMoved, midMoved);
+                if (!float.IsFinite(poleErr) || !float.IsFinite(midMoved) || poleErr > 0.5f)
+                {
+                    poleOk = false;
+                    poleFail = $"sign={orbitSign} moved={midMoved:0.00} err={poleErr:0.00} reach={reach:0.0}";
+                    break;
+                }
+            }
+            if (poleOk && maxMidMoved <= 0.5f)
+            {
+                poleOk = false;
+                poleFail = $"moved={maxMidMoved:0.00} reach={reach:0.0}";
+            }
+            check($"editor-limb-{limb.name}-pole-orbit", poleOk, poleOk ? $"moved={maxMidMoved:0.0}" : poleFail);
+        }
+    }
+
     internal void RunAutomatedSelfTests(Action<string, bool, string> check)
     {
         if (_session == null || _previewScene == null || _previewScene.Nodes.Count == 0)
@@ -594,5 +1214,10 @@ public sealed partial class AnimationEditorWindow
                 SelfTestKeyCount(_session) == keysIk && _session.UndoHistoryKinds.Count == undoIk,
                 $"keys {keysIk}->{SelfTestKeyCount(_session)} undo {undoIk}->{_session.UndoHistoryKinds.Count}");
         }
+
+        // Full bone and limb regression matrix: every editable bone keeps working and every humanoid limb
+        // (feet and hands) reaches its target and follows its pole.
+        CheckAllBonesFk(check);
+        CheckHumanoidLimbsReachAndPole(check);
     }
 }

@@ -4653,6 +4653,294 @@ if (args.Length >= 1 && args[0] == "--retarget-test")
     Check("presentation-video", videoOk, videoOk ? "mp4 turntable" : "no turntable mp4");
     Check("presentation-anim-video", animVideoOk, animVideoOk ? "mp4 animation" : "no animation mp4");
 
+    // PMX regression (Rossweisse_MMD_Character.pmx): skin weights, deform bones follow their main bones and the mesh moves without tearing.
+    // Optional model path: --retarget-test <target> <source> <pmx>, or environment variable CHOWME_PMX_MODEL.
+    {
+        string? pmxEnv = Environment.GetEnvironmentVariable("CHOWME_PMX_MODEL");
+        var pmxCandidates = new List<string>();
+        if (args.Length > 3) pmxCandidates.Add(args[3]);
+        if (!string.IsNullOrWhiteSpace(pmxEnv)) pmxCandidates.Add(pmxEnv);
+        pmxCandidates.Add(Path.Combine(assetsDir, "Rossweisse_MMD_Character.pmx"));
+        pmxCandidates.Add(@"E:\3dModels\ross\Rossweisse_MMD_Character.pmx");
+        string? foundPmx = pmxCandidates.FirstOrDefault(File.Exists);
+        if (foundPmx == null)
+        {
+            Console.WriteLine("[SKIP] pmx-rossweisse (Rossweisse_MMD_Character.pmx not found; set CHOWME_PMX_MODEL or pass it as the third argument)");
+        }
+        else
+        {
+            var pmxScene = ModelLoader.Load(foundPmx);
+            var pmxMap = HumanoidRigDetector.Detect(pmxScene);
+            bool pmxAllSkinned = pmxScene.Meshes.Count > 0
+                && pmxScene.Meshes.All(m => m.IsSkinned && m.Skin != null && m.Skin.BoneNodes.Length > 0);
+            Check("pmx-rossweisse-skinned", pmxAllSkinned && pmxMap.Count >= 40 && pmxMap.ContainsKey(HumanBoneId.Hips),
+                $"skinned={pmxScene.Meshes.Count(m => m.IsSkinned)}/{pmxScene.Meshes.Count} humanoid={pmxMap.Count}");
+
+            int PmxNode(string name) => pmxScene.Nodes.FindIndex(n => n.Name == name);
+            var pmxDeformPairs = new (string Main, string Deform)[]
+            {
+                ("左足", "左足D"), ("左ひざ", "左ひざD"), ("左足首", "左足首D"),
+                ("右足", "右足D"), ("右ひざ", "右ひざD"), ("右足首", "右足首D")
+            };
+            bool pmxDeformParented = true;
+            foreach (var pair in pmxDeformPairs)
+            {
+                int mainNode = PmxNode(pair.Main);
+                int deformNode = PmxNode(pair.Deform);
+                if (mainNode < 0 || deformNode < 0 || pmxScene.Nodes[deformNode].Parent != mainNode
+                    || pmxScene.Nodes[deformNode].BasePosition.LengthSquared() > 1e-8f)
+                    pmxDeformParented = false;
+            }
+            Check("pmx-rossweisse-deform-parented", pmxDeformParented, "D bones are children of their main bones with zero offset");
+
+            var pmxRest = pmxScene.Meshes.Select(m => m.WorldVertices.Select(v => v.Position).ToArray()).ToArray();
+            var pmxAnim = new AnimationData { Name = "PMX regression", TicksPerSecond = 30, Duration = 1 };
+            var pmxPose = new (HumanBoneId Id, Vector3 Axis, float Angle)[]
+            {
+                (HumanBoneId.LeftUpperLeg, Vector3.UnitX, 0.8f), (HumanBoneId.LeftLowerLeg, Vector3.UnitX, -0.9f),
+                (HumanBoneId.RightUpperLeg, Vector3.UnitX, -0.5f), (HumanBoneId.RightLowerLeg, Vector3.UnitX, 0.7f),
+                (HumanBoneId.LeftUpperArm, Vector3.UnitZ, 0.7f), (HumanBoneId.RightUpperArm, Vector3.UnitZ, -0.7f),
+                (HumanBoneId.Spine, Vector3.UnitX, 0.3f), (HumanBoneId.Head, Vector3.UnitY, 0.4f)
+            };
+            foreach (var bone in pmxPose)
+            {
+                if (!pmxMap.TryGetValue(bone.Id, out int node)) continue;
+                var q = Quaternion.CreateFromAxisAngle(bone.Axis, bone.Angle);
+                pmxAnim.Channels.Add(new AnimationChannelData
+                {
+                    NodeIndex = node,
+                    RotationKeys = new[]
+                    {
+                        new QuaternionKeyData { Time = 0, Value = Quaternion.Identity },
+                        new QuaternionKeyData { Time = 30, Value = q }
+                    }
+                });
+            }
+            pmxScene.Animations.Add(pmxAnim);
+            var pmxAnimator = new SceneAnimator(pmxScene);
+            pmxAnimator.Apply(pmxScene.Animations.Count - 1, 0.5);
+
+            bool pmxFollow = true;
+            foreach (var pair in pmxDeformPairs)
+            {
+                int mainNode = PmxNode(pair.Main);
+                int deformNode = PmxNode(pair.Deform);
+                if (!pmxAnimator.TryGetNodeWorldPosition(mainNode, out var pm) || !pmxAnimator.TryGetNodeWorldPosition(deformNode, out var pd)
+                    || !pmxAnimator.TryGetNodeWorldRotation(mainNode, out var qm) || !pmxAnimator.TryGetNodeWorldRotation(deformNode, out var qd)
+                    || Vector3.Distance(pm, pd) > 1e-3f
+                    || 2f * MathF.Acos(Math.Clamp(MathF.Abs(Quaternion.Dot(qm, qd)), 0f, 1f)) > 0.01f)
+                    pmxFollow = false;
+            }
+            Check("pmx-rossweisse-deform-follows-main", pmxFollow, "world pose of every D bone matches its main bone");
+
+            int pmxMoved = 0, pmxNonFinite = 0;
+            float pmxMaxMove = 0f;
+            double pmxMaxStretch = 0;
+            for (int mi = 0; mi < pmxScene.Meshes.Count; mi++)
+            {
+                var mesh = pmxScene.Meshes[mi];
+                var pmxRestPos = pmxRest[mi];
+                var posed = mesh.WorldVertices;
+                for (int vi = 0; vi < posed.Length && vi < pmxRestPos.Length; vi++)
+                {
+                    var p = posed[vi].Position;
+                    if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z)) { pmxNonFinite++; continue; }
+                    float d = Vector3.Distance(p, pmxRestPos[vi]);
+                    if (d > pmxMaxMove) pmxMaxMove = d;
+                    if (d > 0.05f) pmxMoved++;
+                }
+                var indices = mesh.Indices;
+                for (int i = 0; i + 2 < indices.Length; i += 3)
+                {
+                    for (int e = 0; e < 3; e++)
+                    {
+                        int va = (int)indices[i + e];
+                        int vb = (int)indices[i + (e + 1) % 3];
+                        if ((uint)va >= (uint)pmxRestPos.Length || (uint)vb >= (uint)pmxRestPos.Length || va >= posed.Length || vb >= posed.Length) continue;
+                        float restLen = Vector3.Distance(pmxRestPos[va], pmxRestPos[vb]);
+                        if (restLen < 1e-4f) continue;
+                        double ratio = Vector3.Distance(posed[va].Position, posed[vb].Position) / restLen;
+                        if (ratio > pmxMaxStretch) pmxMaxStretch = ratio;
+                    }
+                }
+            }
+            float pmxHeight = MathF.Max(1e-3f, pmxScene.Bounds.Size.Y);
+            Check("pmx-rossweisse-mesh-moves", pmxNonFinite == 0 && pmxMoved > 5000 && pmxMaxMove > 1f && pmxMaxMove < pmxHeight,
+                $"moved={pmxMoved} maxMove={pmxMaxMove:F2} height={pmxHeight:F2} nonFinite={pmxNonFinite}");
+            Check("pmx-rossweisse-mesh-no-break", pmxNonFinite == 0 && pmxMaxStretch < 4.0,
+                $"maxEdgeStretch={pmxMaxStretch:F2}x (need < 4)");
+
+            // Hips translation must move the whole body: in this MMD rig 上半身 (Spine) and 下半身 are siblings
+            // under 腰, so Hips must map to 腰 (the common ancestor), not to 下半身.
+            var pmxSrc = new ModelScene { FileName = "pmx-src", FilePath = "pmx-src" };
+            pmxSrc.Nodes.Add(new NodeData { Name = "Root" });
+            void AddPmxSrc(string name, int parent, Vector3 pos)
+            {
+                pmxSrc.Nodes.Add(new NodeData
+                {
+                    Name = name, Parent = parent, BasePosition = pos, BaseLocal = Matrix4x4.CreateTranslation(pos)
+                });
+            }
+            AddPmxSrc("Hips", 0, new Vector3(0, 1, 0));
+            AddPmxSrc("Spine", 1, new Vector3(0, 0.2f, 0));
+            AddPmxSrc("Chest", 2, new Vector3(0, 0.2f, 0));
+            AddPmxSrc("Head", 3, new Vector3(0, 0.3f, 0));
+            var pmxSrcAnim = new AnimationData { Name = "hips move", TicksPerSecond = 30, Duration = 1 };
+            pmxSrcAnim.Channels.Add(new AnimationChannelData
+            {
+                NodeIndex = 1,
+                PositionKeys = new[]
+                {
+                    new VectorKeyData { Time = 0, Value = new Vector3(0, 1, 0) },
+                    new VectorKeyData { Time = 30, Value = new Vector3(2, 1, 0.5f) }
+                }
+            });
+            pmxSrc.Animations.Add(pmxSrcAnim);
+            var pmxSrcMap = HumanoidRigDetector.Detect(pmxSrc);
+            int pmxHipsNode = pmxMap.TryGetValue(HumanBoneId.Hips, out int pmxHips) ? pmxHips : -1;
+            int pmxSpineNode = pmxMap.TryGetValue(HumanBoneId.Spine, out int pmxSpine) ? pmxSpine : -1;
+            int pmxHeadNode = pmxMap.TryGetValue(HumanBoneId.Head, out int pmxHead) ? pmxHead : -1;
+            var pmxFollowAnim = pmxSrcMap.Count >= 4 && pmxHipsNode >= 0 && pmxSpineNode >= 0
+                ? AnimationRetargeter.Retarget(pmxScene, pmxSrc, pmxSrcAnim, pmxMap, pmxSrcMap, 30)
+                : null;
+            bool pmxSpineFollows = false;
+            string pmxSpineDetail = "no retarget";
+            if (pmxFollowAnim != null)
+            {
+                pmxScene.Animations.Add(pmxFollowAnim);
+                int followIndex = pmxScene.Animations.Count - 1;
+                var pmxFollowAnimator = new SceneAnimator(pmxScene);
+                Vector3 WorldAt(int node, double time)
+                {
+                    pmxFollowAnimator.Apply(followIndex, time);
+                    return pmxFollowAnimator.TryGetNodeWorldPosition(node, out var wp) ? wp : Vector3.Zero;
+                }
+                Vector3 hips0 = WorldAt(pmxHipsNode, 0), hips1 = WorldAt(pmxHipsNode, 0.5);
+                Vector3 spine0 = WorldAt(pmxSpineNode, 0), spine1 = WorldAt(pmxSpineNode, 0.5);
+                Vector3 head0 = WorldAt(pmxHeadNode, 0), head1 = WorldAt(pmxHeadNode, 0.5);
+                Vector3 hipsDelta = hips1 - hips0, spineDelta = spine1 - spine0, headDelta = head1 - head0;
+                pmxSpineFollows = hipsDelta.Length() > 0.3f
+                    && Vector3.Distance(spineDelta, hipsDelta) < 0.05f
+                    && Vector3.Distance(headDelta, hipsDelta) < 0.05f;
+                pmxSpineDetail = $"hips={hipsDelta.Length():F2} spineDiff={Vector3.Distance(spineDelta, hipsDelta):F3} headDiff={Vector3.Distance(headDelta, hipsDelta):F3} hipsBone={pmxScene.Nodes[pmxHipsNode].Name}";
+            }
+            Check("pmx-rossweisse-spine-follows-hips", pmxSpineFollows, pmxSpineDetail);
+
+            // Arms, hands and fingers: T-pose synthetic source against the PMX A-pose rest pose.
+            // After retargeting, target arm/hand/finger directions must match the source directions.
+            {
+                var armSrc = new ModelScene { FileName = "pmx-arm-src", FilePath = "pmx-arm-src" };
+                armSrc.Nodes.Add(new NodeData { Name = "Root" });
+                int AddArmNode(string name, int parent, Vector3 localPos)
+                {
+                    armSrc.Nodes.Add(new NodeData
+                    {
+                        Name = name, Parent = parent, BasePosition = localPos, BaseLocal = Matrix4x4.CreateTranslation(localPos)
+                    });
+                    return armSrc.Nodes.Count - 1;
+                }
+                int aHips = AddArmNode("Hips", 0, new Vector3(0, 1, 0));
+                int aSpine = AddArmNode("Spine", aHips, new Vector3(0, 0.2f, 0));
+                int aChest = AddArmNode("Chest", aSpine, new Vector3(0, 0.2f, 0));
+                int aNeck = AddArmNode("Neck", aChest, new Vector3(0, 0.3f, 0));
+                AddArmNode("Head", aNeck, new Vector3(0, 0.2f, 0));
+                int aRShoulder = AddArmNode("RightShoulder", aChest, new Vector3(-0.2f, 0.15f, 0));
+                int aRUpper = AddArmNode("RightUpperArm", aRShoulder, new Vector3(-0.1f, 0, 0));
+                int aRLower = AddArmNode("RightLowerArm", aRUpper, new Vector3(-0.5f, 0, 0));
+                int aRHand = AddArmNode("RightHand", aRLower, new Vector3(-0.5f, 0, 0));
+                int aRMiddle1 = AddArmNode("RightMiddleProximal", aRHand, new Vector3(-0.1f, 0, 0));
+                int aRMiddle2 = AddArmNode("RightMiddleIntermediate", aRMiddle1, new Vector3(-0.1f, 0, 0));
+                AddArmNode("RightMiddleDistal", aRMiddle2, new Vector3(-0.1f, 0, 0));
+                int aLShoulder = AddArmNode("LeftShoulder", aChest, new Vector3(0.2f, 0.15f, 0));
+                int aLUpper = AddArmNode("LeftUpperArm", aLShoulder, new Vector3(0.1f, 0, 0));
+                int aLLower = AddArmNode("LeftLowerArm", aLUpper, new Vector3(0.5f, 0, 0));
+                int aLHand = AddArmNode("LeftHand", aLLower, new Vector3(0.5f, 0, 0));
+                int aLMiddle1 = AddArmNode("LeftMiddleProximal", aLHand, new Vector3(0.1f, 0, 0));
+                int aLMiddle2 = AddArmNode("LeftMiddleIntermediate", aLMiddle1, new Vector3(0.1f, 0, 0));
+                AddArmNode("LeftMiddleDistal", aLMiddle2, new Vector3(0.1f, 0, 0));
+                var armSrcAnim = new AnimationData { Name = "arm pose", TicksPerSecond = 30, Duration = 1 };
+                void AddArmRotation(int node, Vector3 axis, float angle)
+                {
+                    var q = Quaternion.CreateFromAxisAngle(axis, angle);
+                    armSrcAnim.Channels.Add(new AnimationChannelData
+                    {
+                        NodeIndex = node,
+                        RotationKeys = new[]
+                        {
+                            new QuaternionKeyData { Time = 0, Value = Quaternion.Identity },
+                            new QuaternionKeyData { Time = 15, Value = q }
+                        }
+                    });
+                }
+                AddArmRotation(aRUpper, Vector3.UnitZ, 0.9f);
+                AddArmRotation(aLUpper, Vector3.UnitZ, -0.9f);
+                AddArmRotation(aRLower, Vector3.UnitZ, 0.7f);
+                AddArmRotation(aLLower, Vector3.UnitZ, -0.7f);
+                AddArmRotation(aRHand, Vector3.UnitX, 0.5f);
+                AddArmRotation(aLHand, Vector3.UnitX, 0.5f);
+                AddArmRotation(aRMiddle1, Vector3.UnitY, 0.4f);
+                AddArmRotation(aRMiddle2, Vector3.UnitY, 0.4f);
+                AddArmRotation(aLMiddle1, Vector3.UnitY, 0.4f);
+                AddArmRotation(aLMiddle2, Vector3.UnitY, 0.4f);
+                armSrc.Animations.Add(armSrcAnim);
+                var armSrcMap = HumanoidRigDetector.Detect(armSrc);
+                var armRet = armSrcMap.Count >= 19
+                    ? AnimationRetargeter.Retarget(pmxScene, armSrc, armSrcAnim, pmxMap, armSrcMap, 30)
+                    : null;
+                bool armOk = false;
+                string armDetail = "no retarget";
+                if (armRet != null)
+                {
+                    pmxScene.Animations.Add(armRet);
+                    int armIndex = pmxScene.Animations.Count - 1;
+                    var armAnimator = new SceneAnimator(pmxScene);
+                    armAnimator.Apply(armIndex, 0.5);
+                    var armPosition = new Vector3[armSrc.Nodes.Count];
+                    var armRotation = new Quaternion[armSrc.Nodes.Count];
+                    var armScale = new Vector3[armSrc.Nodes.Count];
+                    AnimationStudio.SampleLocals(armSrc, armSrcAnim, 0.5, armPosition, armRotation, armScale);
+                    var armWorld = new Matrix4x4[armSrc.Nodes.Count];
+                    foreach (int i in AnimationRetargeter.TopologicalOrder(armSrc))
+                    {
+                        var local = Matrix4x4.CreateScale(armScale[i]) * Matrix4x4.CreateFromQuaternion(armRotation[i])
+                            * Matrix4x4.CreateTranslation(armPosition[i]);
+                        int parent = armSrc.Nodes[i].Parent;
+                        armWorld[i] = parent >= 0 && parent < armSrc.Nodes.Count ? local * armWorld[parent] : local;
+                    }
+                    Vector3 ArmTargetPos(int node) => armAnimator.TryGetNodeWorldPosition(node, out var wp) ? wp : Vector3.Zero;
+                    double maxArmAngle = 0;
+                    void CompareArmDirection(HumanBoneId from, HumanBoneId to)
+                    {
+                        if (!pmxMap.TryGetValue(from, out int tf) || !pmxMap.TryGetValue(to, out int tt)
+                            || !armSrcMap.TryGetValue(from, out int sf) || !armSrcMap.TryGetValue(to, out int st))
+                        {
+                            maxArmAngle = 180;
+                            return;
+                        }
+                        Vector3 td = ArmTargetPos(tt) - ArmTargetPos(tf);
+                        Vector3 sd = armWorld[st].Translation - armWorld[sf].Translation;
+                        if (td.LengthSquared() < 1e-10f || sd.LengthSquared() < 1e-10f) { maxArmAngle = 180; return; }
+                        double ang = Math.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(td), Vector3.Normalize(sd)), -1.0, 1.0)) * 180.0 / Math.PI;
+                        if (ang > maxArmAngle) maxArmAngle = ang;
+                    }
+                    CompareArmDirection(HumanBoneId.RightUpperArm, HumanBoneId.RightLowerArm);
+                    CompareArmDirection(HumanBoneId.RightLowerArm, HumanBoneId.RightHand);
+                    CompareArmDirection(HumanBoneId.RightHand, HumanBoneId.RightMiddleProximal);
+                    CompareArmDirection(HumanBoneId.RightMiddleProximal, HumanBoneId.RightMiddleIntermediate);
+                    CompareArmDirection(HumanBoneId.RightMiddleIntermediate, HumanBoneId.RightMiddleDistal);
+                    CompareArmDirection(HumanBoneId.LeftUpperArm, HumanBoneId.LeftLowerArm);
+                    CompareArmDirection(HumanBoneId.LeftLowerArm, HumanBoneId.LeftHand);
+                    CompareArmDirection(HumanBoneId.LeftHand, HumanBoneId.LeftMiddleProximal);
+                    CompareArmDirection(HumanBoneId.LeftMiddleProximal, HumanBoneId.LeftMiddleIntermediate);
+                    CompareArmDirection(HumanBoneId.LeftMiddleIntermediate, HumanBoneId.LeftMiddleDistal);
+                    armOk = armSrcMap.Count >= 19 && maxArmAngle < 2.0;
+                    armDetail = $"srcBones={armSrcMap.Count} maxAngle={maxArmAngle:F2}deg";
+                }
+                Check("pmx-rossweisse-arms-hands-fingers-follow-source", armOk, armDetail);
+            }
+        }
+    }
+
     Console.WriteLine(retargetFailures == 0 ? "retarget-test: all passed" : $"retarget-test: {retargetFailures} failed");
     return retargetFailures == 0 ? 0 : 1;
 }

@@ -67,6 +67,16 @@ public static class PmxLoader
         public int FaceIndexCount;
     }
 
+    private sealed class PmxBone
+    {
+        public string Name = "";
+        public int Parent = -1;
+        public Vector3 Position;
+        public int AppendParent = -1;
+        public float AppendWeight;
+        public bool AppendRotation;
+    }
+
     public static ModelScene Load(string path, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
@@ -122,6 +132,10 @@ public static class PmxLoader
         var positions = new Vector3[vertexCount];
         var normals = new Vector3[vertexCount];
         var uvs = new Vector2[vertexCount];
+        // Up to 4 weighted bones per vertex (PMX bone indices, resolved to node indices below).
+        var vertexBones = new int[vertexCount * 4];
+        var vertexWeights = new float[vertexCount * 4];
+        Array.Fill(vertexBones, -1);
         for (int i = 0; i < vertexCount; i++)
         {
             if ((i & 0x3FF) == 0) ct.ThrowIfCancellationRequested();
@@ -133,21 +147,46 @@ public static class PmxLoader
             uvs[i] = uv;
             if (additionalUv > 0) r.Skip(additionalUv * 16);
             byte weightType = r.U8();
+            int b4 = i * 4;
             switch (weightType)
             {
                 case 0: // BDEF1
-                    r.Skip(boneIndexSize);
+                {
+                    int b0 = r.SignedIndex(boneIndexSize);
+                    if (b0 >= 0) { vertexBones[b4] = b0; vertexWeights[b4] = 1f; }
                     break;
+                }
                 case 1: // BDEF2
-                    r.Skip(boneIndexSize * 2 + 4);
+                {
+                    int b0 = r.SignedIndex(boneIndexSize);
+                    int b1 = r.SignedIndex(boneIndexSize);
+                    float w0 = r.F32();
+                    if (b0 >= 0 && w0 > 0f) { vertexBones[b4] = b0; vertexWeights[b4] = w0; }
+                    if (b1 >= 0 && 1f - w0 > 0f) { vertexBones[b4 + 1] = b1; vertexWeights[b4 + 1] = 1f - w0; }
                     break;
+                }
                 case 2: // BDEF4
                 case 4: // QDEF
-                    r.Skip(boneIndexSize * 4 + 16);
+                {
+                    Span<int> bs = stackalloc int[4];
+                    for (int k = 0; k < 4; k++) bs[k] = r.SignedIndex(boneIndexSize);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float w = r.F32();
+                        if (bs[k] >= 0 && w > 0f && float.IsFinite(w)) { vertexBones[b4 + k] = bs[k]; vertexWeights[b4 + k] = w; }
+                    }
                     break;
+                }
                 case 3: // SDEF
-                    r.Skip(boneIndexSize * 2 + 4 + 36);
+                {
+                    int b0 = r.SignedIndex(boneIndexSize);
+                    int b1 = r.SignedIndex(boneIndexSize);
+                    float w0 = r.F32();
+                    r.Skip(36); // C, R0, R1
+                    if (b0 >= 0 && w0 > 0f) { vertexBones[b4] = b0; vertexWeights[b4] = w0; }
+                    if (b1 >= 0 && 1f - w0 > 0f) { vertexBones[b4 + 1] = b1; vertexWeights[b4 + 1] = 1f - w0; }
                     break;
+                }
                 default:
                     throw new ModelLoadException($"Unsupported PMX vertex weight type {weightType}.");
             }
@@ -194,7 +233,7 @@ public static class PmxLoader
         }
 
         // ---- Bones (optional: parsed defensively, rendering only needs the header/geometry/materials) ----
-        var bones = new List<(string Name, int Parent, Vector3 Position)>();
+        var bones = new List<PmxBone>();
         try
         {
             int boneCount = r.I32();
@@ -210,7 +249,14 @@ public static class PmxLoader
                     ushort flags = r.U16();
                     if ((flags & 0x0001) != 0) r.Skip(boneIndexSize);
                     else r.Skip(12);
-                    if ((flags & 0x0300) != 0) r.Skip(boneIndexSize + 4); // append rotation / translation: parent index + weight
+                    int appendParent = -1;
+                    float appendWeight = 0f;
+                    bool appendRotation = (flags & 0x0100) != 0;
+                    if ((flags & 0x0300) != 0)
+                    {
+                        appendParent = r.SignedIndex(boneIndexSize);
+                        appendWeight = r.F32();
+                    }
                     if ((flags & 0x0400) != 0) r.Skip(12);                 // fixed axis
                     if ((flags & 0x0800) != 0) r.Skip(24);                 // local axis (X and Z)
                     if ((flags & 0x2000) != 0) r.Skip(4);                  // external parent deform
@@ -227,7 +273,15 @@ public static class PmxLoader
                             if (hasLimit != 0) r.Skip(24);
                         }
                     }
-                    bones.Add((string.IsNullOrWhiteSpace(name) ? $"Bone {i + 1}" : name, parent, new Vector3(pos.X, pos.Y, -pos.Z)));
+                    bones.Add(new PmxBone
+                    {
+                        Name = string.IsNullOrWhiteSpace(name) ? $"Bone {i + 1}" : name,
+                        Parent = parent,
+                        Position = new Vector3(pos.X, pos.Y, -pos.Z),
+                        AppendParent = appendParent,
+                        AppendWeight = appendWeight,
+                        AppendRotation = appendRotation
+                    });
                 }
             }
         }
@@ -258,11 +312,30 @@ public static class PmxLoader
 
         static float SrgbToLinear(float v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
 
+        // MMD "付与回転" (append rotation) with weight 1: deform bones such as 左足D copy the local rotation
+        // of their source bone (左足). When both bones share the same rest position (the usual MMD rig), making
+        // the deform bone a child of the source reproduces that rotation exactly in preview and exports.
+        var deformParent = new int[bones.Count];
+        for (int i = 0; i < bones.Count; i++) deformParent[i] = bones[i].Parent;
+        for (int i = 0; i < bones.Count; i++)
+        {
+            var bone = bones[i];
+            int src = bone.AppendParent;
+            if (!bone.AppendRotation || MathF.Abs(bone.AppendWeight - 1f) > 1e-4f) continue;
+            if (src < 0 || src >= bones.Count || src == i) continue;
+            if (Vector3.DistanceSquared(bone.Position, bones[src].Position) > 1e-8f) continue;
+            int guard = 0;
+            for (int p = src; p >= 0 && p < bones.Count && guard < 64; p = bones[p].AppendParent, guard++)
+                if (p == i) { src = -1; break; }
+            if (src >= 0) deformParent[i] = src;
+        }
+
         // Root node 0 + bone nodes 1..N. PMX stores absolute bone positions, so each node gets its local offset.
         scene.Nodes.Add(new NodeData { Name = modelName, Parent = -1, BaseLocal = Matrix4x4.Identity });
         for (int i = 0; i < bones.Count; i++)
         {
-            int parentNode = bones[i].Parent >= 0 && bones[i].Parent < bones.Count ? bones[i].Parent + 1 : 0;
+            int boneParent = deformParent[i];
+            int parentNode = boneParent >= 0 && boneParent < bones.Count ? boneParent + 1 : 0;
             if (parentNode == i + 1) parentNode = 0;
             Vector3 parentPos = parentNode > 0 && parentNode - 1 < bones.Count ? bones[parentNode - 1].Position : Vector3.Zero;
             Vector3 localPos = bones[i].Position - parentPos;
@@ -322,6 +395,7 @@ public static class PmxLoader
             // Remap the material's faces to a compact vertex buffer.
             var remap = new Dictionary<int, uint>();
             var localVerts = new List<VertexData>();
+            var localOriginal = new List<int>();
             var localIndices = new List<uint>(count);
             for (int i = 0; i + 2 < count; i += 3)
             {
@@ -340,6 +414,7 @@ public static class PmxLoader
                     if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y)) uv = Vector2.Zero;
                     uint ni = (uint)localVerts.Count;
                     localVerts.Add(new VertexData(positions[vi], n, uv));
+                    localOriginal.Add(vi);
                     remap[vi] = ni;
                     return ni;
                 }
@@ -364,6 +439,52 @@ public static class PmxLoader
                 WorldVertices = localVerts.ToArray(),
                 Animated = false
             };
+
+            // Skin weights: PMX vertices are stored in model space, so each bone offset is the inverse
+            // of its rest translation. With the animator, vertices then follow the bone pose.
+            if (bones.Count > 0 && localOriginal.Count > 0)
+            {
+                int localCount = localOriginal.Count;
+                var slots = new int[localCount * 4];
+                var weights = new float[localCount * 4];
+                Array.Fill(slots, -1);
+                bool anyWeight = false;
+                for (int li = 0; li < localCount; li++)
+                {
+                    int vi = localOriginal[li];
+                    int srcBase = vi * 4;
+                    int dstBase = li * 4;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int bone = vertexBones[srcBase + k];
+                        float w = vertexWeights[srcBase + k];
+                        if (bone < 0 || bone >= bones.Count || !(w > 0f) || !float.IsFinite(w)) continue;
+                        slots[dstBase + k] = bone;
+                        weights[dstBase + k] = w;
+                        anyWeight = true;
+                    }
+                }
+                if (anyWeight)
+                {
+                    var boneNodes = new int[bones.Count];
+                    var boneOffsets = new Matrix4x4[bones.Count];
+                    for (int bi = 0; bi < bones.Count; bi++)
+                    {
+                        boneNodes[bi] = bi + 1;
+                        boneOffsets[bi] = Matrix4x4.CreateTranslation(-bones[bi].Position);
+                    }
+                    mesh.IsSkinned = true;
+                    mesh.Animated = true;
+                    mesh.Skin = new SkinData
+                    {
+                        BoneNodes = boneNodes,
+                        BoneOffsets = boneOffsets,
+                        VertexBoneSlots = slots,
+                        VertexBoneWeights = weights
+                    };
+                }
+            }
+
             scene.Meshes.Add(mesh);
             uiMeshes.Children.Add(new SceneTreeNode
             {
@@ -388,7 +509,7 @@ public static class PmxLoader
             var roots = new List<int>();
             for (int i = 0; i < bones.Count; i++)
             {
-                int p = bones[i].Parent;
+                int p = deformParent[i];
                 if (p >= 0 && p < bones.Count && p != i) boneChildren[p].Add(i);
                 else roots.Add(i);
             }

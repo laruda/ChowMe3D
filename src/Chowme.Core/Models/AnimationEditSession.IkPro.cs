@@ -232,7 +232,9 @@ public sealed partial class AnimationEditSession
             float scale = MathF.Sin(swingMax * MathF.PI / 360f) / swingLen;
             swing = Quaternion.Normalize(new Quaternion(swingVec * scale, MathF.Cos(swingMax * MathF.PI / 360f)));
         }
-        return QuatSafe(twist * swing);
+        // Same order as the decomposition above (q = swing * twist) so a rotation inside the limits is
+        // returned unchanged and repeated solves do not drift.
+        return QuatSafe(swing * twist);
     }
 
     // ------------------------------------------------------------------ Blend and stretch curves
@@ -404,6 +406,7 @@ public sealed partial class AnimationEditSession
         }
         if (!IsFinite(p0) || !IsFinite(p1) || !IsFinite(p2) || !IsFinite(p3)) return false;
         setup.SplinePoints = new[] { p0, p1, p2, p3 };
+        setup.Target = p3;
         setup.UseSpline = true;
         return true;
     }
@@ -422,6 +425,7 @@ public sealed partial class AnimationEditSession
         if (!_ikLimbs.TryGetValue(endNode, out var setup) || points == null || points.Length != 4) return false;
         for (int i = 0; i < 4; i++) if (!IsFinite(points[i])) return false;
         setup.SplinePoints = new[] { points[0], points[1], points[2], points[3] };
+        setup.Target = points[3];
         return true;
     }
 
@@ -455,6 +459,9 @@ public sealed partial class AnimationEditSession
         int guard = 0;
         while (cur >= 0 && cur < _scene.Nodes.Count && up.Count < limit - 1 && guard++ < _scene.Nodes.Count)
         {
+            // A branching joint (hips, chest) splits the body: a spine or tail spline must stop below it
+            // instead of rotating the hips or the whole torso when its curve moves.
+            if (IsBranchingJoint(cur)) break;
             var node = _scene.Nodes[cur];
             if (!IsTransformHelperNode(node) && node.Parent >= 0) up.Add(cur);
             cur = node.Parent;
@@ -632,23 +639,12 @@ public sealed partial class AnimationEditSession
         if (!curveBent && chord.LengthSquared() > 1e-10f)
         {
             // Straight curve: bend the knee or the elbow in its natural direction so the limb can reach the
-            // curve end without fighting the joint limits.
+            // curve end without fighting the joint limits. The forward direction always comes from one
+            // foot and its own toes, so left and right limbs bend to the same side.
             bool isHand = false;
-            Vector3 forward = Vector3.UnitZ;
             foreach (var pair in HumanoidRigDetector.Detect(_scene))
-                if (pair.Value == endNode) isHand = pair.Key is HumanBoneId.LeftHand or HumanBoneId.RightHand;
-            int footNode = -1, toeNode = -1;
-            foreach (var pair in HumanoidRigDetector.Detect(_scene))
-            {
-                if (pair.Key is HumanBoneId.LeftFoot or HumanBoneId.RightFoot) footNode = pair.Value;
-                if (pair.Key is HumanBoneId.LeftToes or HumanBoneId.RightToes) toeNode = pair.Value;
-            }
-            if (footNode >= 0 && toeNode >= 0 && footNode != toeNode && TryGetRestWorldPosition(footNode, out var fp) && TryGetRestWorldPosition(toeNode, out var tp))
-            {
-                Vector3 f = tp - fp;
-                f.Y = 0f;
-                if (f.LengthSquared() > 1e-8f) forward = Vector3.Normalize(f);
-            }
+                if (pair.Value == endNode && (pair.Key is HumanBoneId.LeftHand or HumanBoneId.RightHand)) isHand = true;
+            Vector3 forward = TryGetHumanoidForward(out var fwdFlat) ? fwdFlat : Vector3.UnitZ;
             Vector3 chordDir = Vector3.Normalize(chord);
             Vector3 wanted = isHand ? -forward : forward;
             Vector3 bend = wanted - chordDir * Vector3.Dot(wanted, chordDir);
@@ -1271,7 +1267,7 @@ public sealed partial class AnimationEditSession
     /// <summary>Places the saved IK handles of a limb on the current pose without moving any bone: target at the
     /// limb end, pole at the current bend and spline control points rebuilt from the limb. Used when a rig is
     /// loaded so handles match the animation instead of keeping world positions from another pose or frame.</summary>
-    public bool AlignIkHandlesToPose(int endNode)
+    public bool AlignIkHandlesToPose(int endNode, bool rebuildSpline = false)
     {
         if (!_hasPose || _scene == null || endNode < 0 || endNode >= _scene.Nodes.Count ||
             !_ikLimbs.TryGetValue(endNode, out var setup) || !setup.Enabled) return false;
@@ -1285,7 +1281,25 @@ public sealed partial class AnimationEditSession
         Vector3 handleTarget = hasTargetKey ? keyedTarget : endPos;
         if (Vector3.DistanceSquared(setup.Target, handleTarget) > 1e-12f) any = true;
         SetIkLimbTarget(endNode, handleTarget);
-        if (setup.UseSpline && CreateIkSplineFromPose(endNode)) any = true;
+        if (setup.UseSpline && setup.SplinePoints.Length == 4)
+        {
+            if (rebuildSpline || setup.SplinePoints.Any(p => !IsFinite(p)))
+            {
+                // Stale saved handles from another pose: rebuild the curve on the current limb.
+                if (CreateIkSplineFromPose(endNode)) any = true;
+            }
+            else
+            {
+                // Keep the curve shape the user gave the middle handles; only carry the curve with the limb.
+                if (MoveIkSplineWithLimb(endNode, setup, handleTarget)) any = true;
+            }
+            if (hasTargetKey) SetIkLimbTarget(endNode, handleTarget);
+        }
+        else if (setup.UseSpline && CreateIkSplineFromPose(endNode))
+        {
+            any = true;
+            if (hasTargetKey) SetIkLimbTarget(endNode, handleTarget);
+        }
         if (setup.HasPole && !setup.UsePoleNumeric && setup.PoleNode < 0)
         {
             int savedChain = _ikChainLength;
@@ -1305,6 +1319,43 @@ public sealed partial class AnimationEditSession
             }
         }
         return any;
+    }
+
+    /// <summary>Moves a user-shaped spline curve with its limb: the curve start sits on the top bone of the
+    /// chain, the end on <paramref name="newEnd"/>, and the middle control points keep their place relative
+    /// to the curve chord (same shape, rotated and scaled with the limb).</summary>
+    private bool MoveIkSplineWithLimb(int endNode, IkLimbSetup setup, Vector3 newEnd)
+    {
+        if (!_hasPose || _scene == null || setup.SplinePoints.Length != 4) return false;
+        int count = Math.Clamp(setup.SplineBones >= 2 ? setup.SplineBones : 4, 2, 8);
+        var chain = CollectSplineBones(endNode, count);
+        if (chain.Count < 2) return false;
+        var world = ComputeWorkingWorld();
+        if (chain[0] < 0 || chain[0] >= world.Length) return false;
+        Vector3 newStart = world[chain[0]].Translation;
+        if (!IsFinite(newStart) || !IsFinite(newEnd)) return false;
+        Vector3 o0 = setup.SplinePoints[0], o3 = setup.SplinePoints[3];
+        Vector3 oldChord = o3 - o0, newChord = newEnd - newStart;
+        if (oldChord.LengthSquared() < 1e-10f || newChord.LengthSquared() < 1e-10f) return false;
+        if (Vector3.DistanceSquared(o0, newStart) < 1e-12f && Vector3.DistanceSquared(o3, newEnd) < 1e-12f) return false;
+        Matrix4x4 rot = RotationBetween(Vector3.Normalize(oldChord), Vector3.Normalize(newChord));
+        float scale = newChord.Length() / oldChord.Length();
+        Vector3 p1 = newStart + Vector3.Transform(setup.SplinePoints[1] - o0, rot) * scale;
+        Vector3 p2 = newStart + Vector3.Transform(setup.SplinePoints[2] - o0, rot) * scale;
+        if (!IsFinite(p1) || !IsFinite(p2)) return false;
+        setup.SplinePoints = new[] { newStart, p1, p2, newEnd };
+        return true;
+    }
+
+    /// <summary>Moves the end of a spline to <paramref name="newEnd"/> and carries the middle handles with the
+    /// curve start and end, so a shaped curve keeps its shape when the target or the limb moves and a straight
+    /// curve stays straight (its bend direction never lags behind the moving target).</summary>
+    private void SyncIkSplineEnd(int endNode, IkLimbSetup setup, Vector3 newEnd)
+    {
+        if (setup.SplinePoints.Length != 4 || !IsFinite(newEnd)) return;
+        MoveIkSplineWithLimb(endNode, setup, newEnd);
+        setup.SplinePoints[3] = newEnd;
+        setup.Target = newEnd;
     }
 
     public bool SnapFkToIk(int endNode)

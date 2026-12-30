@@ -198,6 +198,8 @@ public partial class YoinkWindow : Window
     private bool _exporting;
     private bool _skipClosePrompt;
     private bool _editingMode;
+    /// <summary>Animation editing UI (mode switch, blend/join/loop/pose tools, adjust panel, Animation Editor button) is hidden for now. Set to true to show it again.</summary>
+    private const bool AnimationEditingUiEnabled = false;
     private EngineExportWindow? _exportWindow;
     private int _exportStartFrame;
     private int _exportEndFrame;
@@ -484,16 +486,18 @@ public partial class YoinkWindow : Window
         _exportWindow?.SetStatus(text);
     }
 
-    /// <summary>Switches the left column between setup (models, mapping, animations) and Animation Editing tools.</summary>
+    /// <summary>Switches the left column between setup (models, mapping, animations) and Animation Editing tools.
+    /// Animation editing is hidden for now, so this always keeps the transfer setup visible.</summary>
     private void OnModeToggleClick(object sender, RoutedEventArgs e)
     {
-        bool editing = ReferenceEquals(sender, ModeEditingToggle) ? ModeEditingToggle.IsChecked == true : ModeSetupToggle.IsChecked != true;
-        SetEditingMode(editing);
+        SetEditingMode(false);
     }
 
     private void SetEditingMode(bool editing)
     {
+        editing = AnimationEditingUiEnabled && editing;
         _editingMode = editing;
+        ModeSwitchGrid.Visibility = AnimationEditingUiEnabled ? Visibility.Visible : Visibility.Collapsed;
         if (ModeSetupToggle.IsChecked != !editing) ModeSetupToggle.IsChecked = !editing;
         if (ModeEditingToggle.IsChecked != editing) ModeEditingToggle.IsChecked = editing;
         SetupPanel.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;

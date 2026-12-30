@@ -3684,6 +3684,9 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>True when the IK target handle is drawn in the preview.</summary>
+    public bool IkTargetVisible => _ikTargetVisible;
+
     /// <summary>Shows or hides the IK target handle in the preview at a world position.</summary>
     public void SetIkTarget(bool visible, Vector3 worldPosition)
     {

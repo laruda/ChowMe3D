@@ -100,6 +100,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _perfTimer;
     private readonly ModelHistory _modelHistory = new();
     private readonly bool _uiTestMode = Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--ui-test", StringComparison.OrdinalIgnoreCase));
+    private readonly string _uiTestShotsDir = ResolveUiTestShotsDir();
     private bool _shaderTweaksExpanded;
     private readonly Dictionary<string, bool> _collapsedShaderGroups = new();
     private CollapsibleSection? _activeShaderGroup;
@@ -216,8 +217,13 @@ public partial class MainWindow : Window
         UpdatePerformanceOverlay();
         if (_uiTestMode)
         {
+            // Hidden test run: the window stays invisible and far off-screen, without activation, so the
+            // tests never touch the desktop, while the WPF tree is still laid out for off-screen snapshots.
             ShowInTaskbar = false;
-            WindowState = WindowState.Minimized;
+            ShowActivated = false;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = -32000;
+            Top = -32000;
             Opacity = 0;
             var uiTestTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
             uiTestTimer.Tick += async (_, _) => { uiTestTimer.Stop(); await RunUiAutomationTestsAsync(); };
@@ -4318,16 +4324,76 @@ public partial class MainWindow : Window
         MarkDirtyAll();
     }
 
+    /// <summary>Folder for the off-screen snapshots of --ui-test: --ui-test-shots &lt;dir&gt;, or a temp folder.</summary>
+    private static string ResolveUiTestShotsDir()
+    {
+        var args = Environment.GetCommandLineArgs();
+        bool uiTest = false;
+        string? dir = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--ui-test", StringComparison.OrdinalIgnoreCase)) uiTest = true;
+            else if (string.Equals(args[i], "--ui-test-shots", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) dir = args[++i];
+        }
+        if (!string.IsNullOrWhiteSpace(dir)) return dir!;
+        return uiTest ? Path.Combine(Path.GetTempPath(), "chowme-ui-shots") : "";
+    }
+
+    /// <summary>Optional model path for the hidden UI tests: --ui-test-model &lt;path&gt;. Lets the same tests run on
+    /// a real rig (ModeloFinal.fbx, T-Pose.fbx) to check every bone and limb after a change.</summary>
+    private static string? ResolveUiTestModelArg()
+    {
+        var args = Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+            if (string.Equals(args[i], "--ui-test-model", StringComparison.OrdinalIgnoreCase) && File.Exists(args[i + 1]))
+                return args[i + 1];
+        return null;
+    }
+
     /// <summary>Automated UI smoke tests started with --ui-test: drives toolbar toggles and shortcuts, then exits with a result code.</summary>
     private async System.Threading.Tasks.Task RunUiAutomationTestsAsync()
     {
         var results = new List<string>();
         string testFile = Path.Combine(Path.GetTempPath(), "chowme-ui-test.txt");
+        string shotsDir = _uiTestShotsDir;
+        if (!string.IsNullOrEmpty(shotsDir))
+        {
+            try
+            {
+                if (Directory.Exists(shotsDir)) Directory.Delete(shotsDir, true);
+                Directory.CreateDirectory(shotsDir);
+            }
+            catch { /* the snapshot folder is best effort */ }
+        }
         void Check(string name, bool ok, string detail = "")
         {
             string line = (ok ? "PASS " : "FAIL ") + name + (string.IsNullOrEmpty(detail) ? "" : " " + detail);
             results.Add(line);
             try { File.AppendAllText(testFile, line + Environment.NewLine); } catch { /* best effort */ }
+        }
+        void SaveMainShot(string fileName, bool withB = false)
+        {
+            if (string.IsNullOrEmpty(shotsDir)) return;
+            string baseName = Path.GetFileNameWithoutExtension(fileName);
+            try
+            {
+                var overlays = new List<(FrameworkElement, string)>();
+                string shotA = Path.Combine(shotsDir, baseName + "-viewport-a.png");
+                _viewportA.SaveScreenshot(shotA);
+                overlays.Add((_viewportA, shotA));
+                if (withB && _compareMode)
+                {
+                    string shotB = Path.Combine(shotsDir, baseName + "-viewport-b.png");
+                    _viewportB.SaveScreenshot(shotB);
+                    overlays.Add((_viewportB, shotB));
+                }
+                bool ok = OffscreenCapture.TrySave(RootGrid, Background, Path.Combine(shotsDir, fileName), overlays.ToArray());
+                Check("shot-" + baseName, ok, ok ? "" : "off-screen snapshot failed");
+            }
+            catch (Exception ex)
+            {
+                Check("shot-" + baseName, false, ex.GetType().Name + ": " + ex.Message);
+            }
         }
         try
         {
@@ -4463,11 +4529,15 @@ public partial class MainWindow : Window
             _settings.CompressTexturesBc7 = tc0 != "rgba";
             ApplySettingsLive(false);
 
-            // Model loading, stats window, timeline and per-model onion profile.
-            string modelPath = @"E:\Chowme\tests\assets\Fox.glb";
-            if (!File.Exists(modelPath)) modelPath = @"E:\Chowme\tests\assets\RobotExpressive.glb";
+            // Model loading, stats window, timeline and per-model onion profile. --ui-test-model <path> runs
+            // the same hidden tests on a real model (for example a user rig) without changing the default.
+            string? uiTestModel = ResolveUiTestModelArg();
+            string modelPath = uiTestModel ?? @"E:\Chowme\tests\assets\Fox.glb";
+            if (!File.Exists(modelPath)) modelPath = uiTestModel ?? @"E:\Chowme\tests\assets\RobotExpressive.glb";
             bool loaded = await LoadModelIntoSlotAsync(0, modelPath);
             Check("load-model", loaded && _viewportA.HasScene);
+            await System.Threading.Tasks.Task.Delay(250);
+            SaveMainShot("main-loaded.png");
             var loadedScene = _viewportA.Scene;
             if (loadedScene != null)
             {
@@ -4483,7 +4553,6 @@ public partial class MainWindow : Window
                     {
                         ShowInTaskbar = false,
                         ShowActivated = false,
-                        WindowState = WindowState.Minimized,
                         Opacity = 0,
                         WindowStartupLocation = WindowStartupLocation.Manual,
                         Left = -10000,
@@ -4493,6 +4562,11 @@ public partial class MainWindow : Window
                     for (int wait = 0; wait < 60 && !testEditor.PreviewReady; wait++) await System.Threading.Tasks.Task.Delay(100);
                     Check("editor-preview-ready", testEditor.PreviewReady);
                     if (testEditor.PreviewReady) testEditor.RunAutomatedSelfTests((name, ok, detail) => Check(name, ok, detail));
+                    if (!string.IsNullOrEmpty(shotsDir) && testEditor.PreviewReady)
+                    {
+                        bool shotOk = testEditor.SaveAutomationSnapshot(shotsDir, "editor");
+                        Check("shot-editor", shotOk, shotOk ? "" : "off-screen snapshot failed");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -4530,6 +4604,34 @@ public partial class MainWindow : Window
                     rigScene.Nodes[6].Children.Add(7);
                     rigScene.Nodes[4].Children.Add(8);
                     rigScene.Nodes[7].Children.Add(9);
+                    // Spine chain for the spine handle tests (indices 10..14).
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:Spine", Parent = 1, BasePosition = new Vector3(0, 10, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:Spine1", Parent = 10, BasePosition = new Vector3(0, 10, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:Spine2", Parent = 11, BasePosition = new Vector3(0, 10, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:Neck", Parent = 12, BasePosition = new Vector3(0, 8, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:Head", Parent = 13, BasePosition = new Vector3(0, 6, 0) });
+                    rigScene.Nodes[1].Children.Add(10);
+                    rigScene.Nodes[10].Children.Add(11);
+                    rigScene.Nodes[11].Children.Add(12);
+                    rigScene.Nodes[12].Children.Add(13);
+                    rigScene.Nodes[13].Children.Add(14);
+                    // Arms (indices 15..22) so the limb regression matrix covers hands and elbows too.
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftShoulder", Parent = 12, BasePosition = new Vector3(4, 8, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftArm", Parent = 15, BasePosition = new Vector3(3, -2, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftForeArm", Parent = 16, BasePosition = new Vector3(0, -15, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftHand", Parent = 17, BasePosition = new Vector3(0, -15, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightShoulder", Parent = 12, BasePosition = new Vector3(-4, 8, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightArm", Parent = 19, BasePosition = new Vector3(-3, -2, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightForeArm", Parent = 20, BasePosition = new Vector3(0, -15, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightHand", Parent = 21, BasePosition = new Vector3(0, -15, 0) });
+                    rigScene.Nodes[12].Children.Add(15);
+                    rigScene.Nodes[15].Children.Add(16);
+                    rigScene.Nodes[16].Children.Add(17);
+                    rigScene.Nodes[17].Children.Add(18);
+                    rigScene.Nodes[12].Children.Add(19);
+                    rigScene.Nodes[19].Children.Add(20);
+                    rigScene.Nodes[20].Children.Add(21);
+                    rigScene.Nodes[21].Children.Add(22);
                     var rigAnim = new AnimationData { Name = "RightSplineTest", Duration = 1.0, TicksPerSecond = 30, Fps = 30 };
                     // Frame 10 swings the right upper leg so the foot moves and frame sync can be checked.
                     rigAnim.Channels.Add(new AnimationChannelData
@@ -4583,6 +4685,10 @@ public partial class MainWindow : Window
                     splineEditor.CheckRightFootSplineOnOpen((name, ok, detail) => Check(name, ok, detail), new Vector3(-10, 10, 0), new Vector3(10, 10, 0));
                     splineEditor.CheckFootRollPlantAndPlayback((name, ok, detail) => Check(name, ok, detail), 7);
                     splineEditor.CheckBoneDisplayStylesAndHide((name, ok, detail) => Check(name, ok, detail));
+                    splineEditor.CheckLegIkPoleAndSplineHandles((name, ok, detail) => Check(name, ok, detail));
+                    splineEditor.CheckSpineHandles((name, ok, detail) => Check(name, ok, detail), 10, 11, 12);
+                    splineEditor.CheckAllBonesFk((name, ok, detail) => Check(name, ok, detail));
+                    splineEditor.CheckHumanoidLimbsReachAndPole((name, ok, detail) => Check(name, ok, detail));
                 }
                 catch (Exception ex)
                 {
@@ -4615,6 +4721,8 @@ public partial class MainWindow : Window
                 // Compare export: load the model in B too and save a side-by-side PNG.
                 SetCompareMode(true);
                 bool loadedB = await LoadModelIntoSlotAsync(1, modelPath);
+                await System.Threading.Tasks.Task.Delay(250);
+                SaveMainShot("main-compare.png", withB: true);
                 string png = Path.Combine(Path.GetTempPath(), "chowme-ab-test.png");
                 try
                 {

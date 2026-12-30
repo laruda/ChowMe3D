@@ -125,7 +125,7 @@ public static class HumanoidRigDetector
     // Aliases are checked in order. Sided bones accept left/right in several languages and L/R suffixes.
     private static readonly (HumanBoneId Id, bool Sided, string[] Aliases)[] BaseRules =
     {
-        (HumanBoneId.Hips, false, new[] { "hips", "hip", "pelvis", "waist", "caderas", "cadera", "cintura", "pelvico", "下半身", "腰", "骨盤", "こし" }),
+        (HumanBoneId.Hips, false, new[] { "hips", "hip", "pelvis", "waist", "腰", "caderas", "cadera", "cintura", "pelvico", "下半身", "骨盤", "こし" }),
         (HumanBoneId.Spine, false, new[] { "spine", "torso", "columna", "columnavertebral", "espina", "espalda", "上半身", "背骨", "せぼね", "脊椎", "背中" }),
         (HumanBoneId.Chest, false, new[] { "spine1", "chest", "pecho", "torax", "上半身2", "胸", "むね" }),
         (HumanBoneId.UpperChest, false, new[] { "spine2", "spine3", "upperchest", "chest2", "chestupper", "pechoalto", "pechosuperior", "上半身3", "上胸", "胸上" }),
