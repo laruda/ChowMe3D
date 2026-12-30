@@ -42,10 +42,10 @@ Many tools either did not guarantee how my models would look, buried everything 
 ## What's new in 1.2
 
 - **Animation transfer (Yoink)**: copy humanoid animations from one model to another. Map bones by name or by skeleton shape, save and reuse mapping profiles, and compare source and target side by side with synchronized playback.
-- **Preview and edits**: adjust speed, trim the start and end, loop, delay, offset the hips, blend two animations, join them with a crossfade, close a loop or hold a fixed pose before exporting.
+- **Preview**: play, pause and test each source animation on the target before adding it. Show source and target side by side, or hide the source, with both previews playing at the same time. Rename, remove, duplicate and reorder the added animations.
 - **Export**: FBX, GLB and VRM with shape keys kept, frame range and 30/60 fps resampling, one file per animation, root motion split, LODs, colliders, packed textures and engine profiles for Unity, Unreal and Godot.
 - **PMX models deform and move**: PMX skin weights (BDEF, SDEF and QDEF) are applied, so MikuMikuDance models follow retargeted humanoid animations, including A-pose arms, hands and fingers.
-- **Presentation**: transparent PNG screenshots, 360° GIF, 360° sprite sheet and MP4 video (turntable or current animation).
+- **Presentation (Windows)**: transparent PNG screenshots, 360° GIF, 360° sprite sheet and MP4 video (turntable or current animation).
 - **Model QA**: the Stats window checks bones, weights, normals, degenerate triangles and texture sizes, previews LOD1/LOD2 and exports a QA report as text or JSON.
 
 ## What Chowme 3D offers
