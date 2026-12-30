@@ -154,6 +154,7 @@ public sealed class ViewportHost : HwndHost
     private bool _hasPendingAnimation;
     private DispatcherTimer? _renderTimer;
     private bool _failed;
+    private bool _suspended;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _lastTickTicks;
     private long _fpsStartTicks;
@@ -186,6 +187,8 @@ public sealed class ViewportHost : HwndHost
     public Action? PoseEditEnd { get; set; }
     /// <summary>Called while the mouse moves over the viewport in Transform mode.</summary>
     public Action<float, float>? PoseHover { get; set; }
+    /// <summary>Raised on a left click without drag in pose edit mode (clicked empty space or mesh, not a handle).</summary>
+    public Action? PoseEditClick { get; set; }
     public bool IsRendererReady => _renderer != null;
     public string? InitializationError { get; private set; }
     public Renderer? Renderer => _renderer;
@@ -348,7 +351,7 @@ public sealed class ViewportHost : HwndHost
             // (CompositionTarget.Rendering stops firing once the UI has nothing left to redraw).
             _renderTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
             _renderTimer.Tick += OnCompositionRendering;
-            _renderTimer.Start();
+            if (!_suspended) _renderTimer.Start();
             _lastTickTicks = _clock.ElapsedTicks;
         }
         ResizeFromClientRect();
@@ -659,6 +662,13 @@ public sealed class ViewportHost : HwndHost
         if (_leftDown && Math.Abs(x - _downX) + Math.Abs(y - _downY) > 4)
             _leftMoved = true;
 
+        if (_orbiting && !_leftMoved)
+        {
+            // Wait for a small drag threshold: a click with mouse jitter must not orbit or deselect.
+            if (!IsKeyDown(VK_LBUTTON)) { CancelStaleLeftDrag(); return; }
+            return;
+        }
+
         if (_lightDrag)
         {
             if (!IsKeyDown(VK_LBUTTON)) { CancelStaleLeftDrag(); return; }
@@ -773,6 +783,7 @@ public sealed class ViewportHost : HwndHost
         {
             _renderer.AddMeasurePoint(world);
         }
+        if (wasClick && PoseEditMode && !MeasureMode) PoseEditClick?.Invoke();
         if (!_panning) ReleaseCapture();
         ApplyCursor(force: true);
         LogInput("left-up");
@@ -843,7 +854,7 @@ public sealed class ViewportHost : HwndHost
 
     private void OnCompositionRendering(object? sender, EventArgs e)
     {
-        if (_renderer == null || _failed) return;
+        if (_renderer == null || _failed || _suspended) return;
         long now = _clock.ElapsedTicks;
         double dt = (now - _lastTickTicks) / (double)Stopwatch.Frequency;
         _lastTickTicks = now;
@@ -1086,11 +1097,40 @@ public sealed class ViewportHost : HwndHost
         }
     }
 
+    /// <summary>True while the viewport keeps its last frame without rendering (another window is active).</summary>
+    public bool IsRenderingSuspended => _suspended;
+
+    /// <summary>Stops rendering and keeps only the last presented frame. The render timer stops, so the
+    /// viewport spends no CPU or GPU while another window is in front.</summary>
+    public void SuspendRendering()
+    {
+        if (_suspended) return;
+        _suspended = true;
+        _renderTimer?.Stop();
+        ResetInputState();
+        LogInput("render suspended");
+    }
+
+    /// <summary>Resumes rendering after <see cref="SuspendRendering"/> and redraws the current state.</summary>
+    public void ResumeRendering()
+    {
+        if (!_suspended) return;
+        _suspended = false;
+        ResizeFromClientRect();
+        _lastTickTicks = _clock.ElapsedTicks;
+        if (_renderer != null && _renderTimer != null && _hwnd != IntPtr.Zero)
+        {
+            if (!_renderTimer.IsEnabled) _renderTimer.Start();
+            _renderer.MarkDirty();
+        }
+        LogInput("render resumed");
+    }
+
     /// <summary>Called when the main window becomes active again: refresh size, restart the render timer and redraw.</summary>
     public void OnWindowActivated()
     {
         ResizeFromClientRect();
-        if (_renderTimer is { IsEnabled: false }) _renderTimer.Start();
+        if (!_suspended && _renderTimer is { IsEnabled: false }) _renderTimer.Start();
         _lastTickTicks = _clock.ElapsedTicks;
         _cursorSet = false;
         ApplyCursor(force: true);

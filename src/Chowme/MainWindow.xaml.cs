@@ -272,6 +272,8 @@ public partial class MainWindow : Window
         PreviewMouseWheel += OnWindowPreviewMouseWheel;
         Activated += (_, _) =>
         {
+            _viewportA.ResumeRendering();
+            _viewportB.ResumeRendering();
             _viewportA.OnWindowActivated();
             _viewportB.OnWindowActivated();
             if (CompareCurtainActive) UpdateCurtainLayout();
@@ -280,6 +282,9 @@ public partial class MainWindow : Window
         {
             _viewportA.ResetInputState();
             _viewportB.ResetInputState();
+            // Keep only the last frame while another window is active (Yoink, the Animation Editor or another app).
+            _viewportA.SuspendRendering();
+            _viewportB.SuspendRendering();
             // The popup divider is a topmost window: hide it while Chowme is in the background.
             CloseCurtainPopup();
         };
@@ -4318,9 +4323,9 @@ public partial class MainWindow : Window
     {
         var results = new List<string>();
         string testFile = Path.Combine(Path.GetTempPath(), "chowme-ui-test.txt");
-        void Check(string name, bool ok)
+        void Check(string name, bool ok, string detail = "")
         {
-            string line = (ok ? "PASS " : "FAIL ") + name;
+            string line = (ok ? "PASS " : "FAIL ") + name + (string.IsNullOrEmpty(detail) ? "" : " " + detail);
             results.Add(line);
             try { File.AppendAllText(testFile, line + Environment.NewLine); } catch { /* best effort */ }
         }
@@ -4464,6 +4469,130 @@ public partial class MainWindow : Window
             bool loaded = await LoadModelIntoSlotAsync(0, modelPath);
             Check("load-model", loaded && _viewportA.HasScene);
             var loadedScene = _viewportA.Scene;
+            if (loadedScene != null)
+            {
+                // Hidden editor self-tests: drive a minimized transparent AnimationEditorWindow.
+                AnimationEditorWindow? testEditor = null;
+                try
+                {
+                    var editorScene = SceneCloner.Clone(loadedScene);
+                    if (editorScene.Animations.Count == 0)
+                        editorScene.Animations.Add(new AnimationData { Name = "Test", Duration = 1.0, TicksPerSecond = 30, Fps = 30 });
+                    var editorSession = new AnimationEditSession(editorScene, editorScene.Animations[0]) { AutoKey = AutoKeyMode.Generate };
+                    testEditor = new AnimationEditorWindow(editorSession, editorScene, _renderBackend, new AppSettings(), automation: true)
+                    {
+                        ShowInTaskbar = false,
+                        ShowActivated = false,
+                        WindowState = WindowState.Minimized,
+                        Opacity = 0,
+                        WindowStartupLocation = WindowStartupLocation.Manual,
+                        Left = -10000,
+                        Top = -10000
+                    };
+                    testEditor.Show();
+                    for (int wait = 0; wait < 60 && !testEditor.PreviewReady; wait++) await System.Threading.Tasks.Task.Delay(100);
+                    Check("editor-preview-ready", testEditor.PreviewReady);
+                    if (testEditor.PreviewReady) testEditor.RunAutomatedSelfTests((name, ok, detail) => Check(name, ok, detail));
+                }
+                catch (Exception ex)
+                {
+                    Check("editor-self-test-exception", false);
+                    results.Add("FAIL editor-exception " + ex.GetType().Name + ": " + ex.Message);
+                }
+                finally
+                {
+                    try { testEditor?.Close(); } catch { /* test window cleanup is best effort */ }
+                }
+            }
+            // Hidden test: right-foot Spline IK saved from an old chain that included the hip. Opening the editor
+            // must keep the hip still and the right leg in its original pose.
+            {
+                AnimationEditorWindow? splineEditor = null;
+                try
+                {
+                    var rigScene = new ModelScene { FileName = "RightSplineHipTest", FilePath = "RightSplineHipTest" };
+                    rigScene.Nodes.Add(new NodeData { Name = "Root" });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:Hips", Parent = 0, BasePosition = new Vector3(0, 100, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightUpLeg", Parent = 1, BasePosition = new Vector3(-10, 0, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightLeg", Parent = 2, BasePosition = new Vector3(0, -45, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightFoot", Parent = 3, BasePosition = new Vector3(0, -45, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftUpLeg", Parent = 1, BasePosition = new Vector3(10, 0, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftLeg", Parent = 5, BasePosition = new Vector3(0, -45, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftFoot", Parent = 6, BasePosition = new Vector3(0, -45, 0) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:RightToeBase", Parent = 4, BasePosition = new Vector3(0, -2, 10) });
+                    rigScene.Nodes.Add(new NodeData { Name = "mixamorig:LeftToeBase", Parent = 7, BasePosition = new Vector3(0, -2, 10) });
+                    rigScene.Nodes[0].Children.Add(1);
+                    rigScene.Nodes[1].Children.Add(2);
+                    rigScene.Nodes[1].Children.Add(5);
+                    rigScene.Nodes[2].Children.Add(3);
+                    rigScene.Nodes[3].Children.Add(4);
+                    rigScene.Nodes[5].Children.Add(6);
+                    rigScene.Nodes[6].Children.Add(7);
+                    rigScene.Nodes[4].Children.Add(8);
+                    rigScene.Nodes[7].Children.Add(9);
+                    var rigAnim = new AnimationData { Name = "RightSplineTest", Duration = 1.0, TicksPerSecond = 30, Fps = 30 };
+                    // Frame 10 swings the right upper leg so the foot moves and frame sync can be checked.
+                    rigAnim.Channels.Add(new AnimationChannelData
+                    {
+                        NodeIndex = 2,
+                        RotationKeys = new[]
+                        {
+                            new QuaternionKeyData { Time = 0, Value = Quaternion.Identity },
+                            new QuaternionKeyData { Time = 10, Value = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.5f)) }
+                        }
+                    });
+                    var rigSession = new AnimationEditSession(rigScene, rigAnim) { AutoKey = AutoKeyMode.Generate };
+                    var staleRecord = new IkRigRecord();
+                    staleRecord.Limbs.Add(new IkRigLimbRecord
+                    {
+                        Bone = "mixamorig:LeftFoot",
+                        Target = new[] { 40f, 10f, 30f },
+                        HasPole = true,
+                        Pole = new[] { 50f, 60f, 40f },
+                        Blend = 1f
+                    });
+                    staleRecord.Limbs.Add(new IkRigLimbRecord
+                    {
+                        Bone = "mixamorig:RightFoot",
+                        Target = new[] { -40f, 10f, 30f },
+                        Blend = 1f,
+                        UseSpline = true,
+                        SplineBones = 4,
+                        SplinePoints = new[]
+                        {
+                            new[] { -30f, 120f, 10f },
+                            new[] { -35f, 80f, 15f },
+                            new[] { -25f, 40f, 20f },
+                            new[] { -5f, 10f, 35f }
+                        }
+                    });
+                    splineEditor = new AnimationEditorWindow(rigSession, rigScene, _renderBackend, new AppSettings(), automation: true, automationRig: staleRecord)
+                    {
+                        ShowInTaskbar = false,
+                        ShowActivated = false,
+                        WindowState = WindowState.Minimized,
+                        Opacity = 0,
+                        WindowStartupLocation = WindowStartupLocation.Manual,
+                        Left = -10000,
+                        Top = -10000
+                    };
+                    splineEditor.Show();
+                    for (int wait = 0; wait < 60 && !splineEditor.PreviewReady; wait++) await System.Threading.Tasks.Task.Delay(100);
+                    splineEditor.CheckIkBoneVisibilityAndHumanLimits((name, ok, detail) => Check(name, ok, detail), 1, 6, 7);
+                    splineEditor.CheckIkTargetKeysAndFrameSync((name, ok, detail) => Check(name, ok, detail), 4, 7);
+                    splineEditor.CheckRightFootSplineOnOpen((name, ok, detail) => Check(name, ok, detail), new Vector3(-10, 10, 0), new Vector3(10, 10, 0));
+                    splineEditor.CheckFootRollPlantAndPlayback((name, ok, detail) => Check(name, ok, detail), 7);
+                    splineEditor.CheckBoneDisplayStylesAndHide((name, ok, detail) => Check(name, ok, detail));
+                }
+                catch (Exception ex)
+                {
+                    Check("editor-right-spline-exception", false, ex.GetType().Name + ": " + ex.Message);
+                }
+                finally
+                {
+                    try { splineEditor?.Close(); } catch { /* test window cleanup is best effort */ }
+                }
+            }
             Check("stats-window-build", loadedScene != null && new StatsWindow(loadedScene) != null);
             if (loadedScene != null)
             {

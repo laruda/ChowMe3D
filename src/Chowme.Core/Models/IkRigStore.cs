@@ -17,8 +17,13 @@ public sealed class IkRigLimbRecord
     public float[] PoleLocal { get; set; } = new float[3];
     public float Blend { get; set; } = 1f;
     public Dictionary<int, float> BlendKeys { get; set; } = new();
+    /// <summary>Keyed world targets per frame (frame to target position). Outside the first and last key the
+    /// limb is free and its handle follows the animation.</summary>
+    public Dictionary<int, float[]> TargetKeys { get; set; } = new();
     /// <summary>Maximum IK stretch of the limb bones (0 = no stretch, 1 = up to double length).</summary>
     public float StretchMax { get; set; }
+    /// <summary>Maximum compression of the limb bones with volume preservation (0 = no compression, 0.6 = 60 %).</summary>
+    public float CompressMax { get; set; }
     /// <summary>Part of the limb roll that is spread along the bones (twist share, 0 to 0.5).</summary>
     public float TwistShare { get; set; }
     /// <summary>Roll the foot from heel to toe when the IK target rises or sinks.</summary>

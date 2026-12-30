@@ -271,6 +271,14 @@ public sealed partial class AnimationEditSession
         setup.StretchMax = Math.Clamp(maxFraction, 0f, 1f);
     }
 
+    /// <summary>Sets the maximum compression fraction (0 to 0.6) of a limb IK chain. 0 disables compression.
+    /// While compressing, the bones get wider to keep their volume.</summary>
+    public void SetIkLimbCompressMax(int endNode, float maxFraction)
+    {
+        if (!_ikLimbs.TryGetValue(endNode, out var setup) || !float.IsFinite(maxFraction)) return;
+        setup.CompressMax = Math.Clamp(maxFraction, 0f, 0.6f);
+    }
+
     /// <summary>Sets the twist share (0 to 0.5) of a limb: part of the lower bone roll moves to the upper bone.</summary>
     public void SetIkLimbTwistShare(int endNode, float share)
     {
@@ -324,6 +332,7 @@ public sealed partial class AnimationEditSession
 
     private readonly Dictionary<int, int> _jointHinge = new();
     private float _ikStretchMax;
+    private float _ikCompressMax;
     private float _ikTwistShare;
 
     /// <summary>Applies the hinge projection (zero the other axes) and then the joint limits.</summary>
@@ -355,22 +364,192 @@ public sealed partial class AnimationEditSession
         Vector3 min = default, max = default;
         bool hasLimit = _jointMinDeg.TryGetValue(nodeIndex, out min) && _jointMaxDeg.TryGetValue(nodeIndex, out max);
         bool hasSwingTwist = _jointSwingDeg.ContainsKey(nodeIndex);
-        if (!hasHinge && !hasLimit && !hasSwingTwist) return rot;
-        Vector3 raw = AnimationSampler.ToEuler(rot);
-        Vector3 e = hasHinge
-            ? new Vector3(hinge == 0 ? raw.X : 0f, hinge == 1 ? raw.Y : 0f, hinge == 2 ? raw.Z : 0f)
-            : raw;
-        if (hasLimit)
+        float humanSwing = 0f, humanTwistMin = 0f, humanTwistMax = 0f;
+        bool hasHuman = HumanoidJointLimitsEnabled && TryGetHumanoidJointLimits(nodeIndex, out humanSwing, out humanTwistMin, out humanTwistMax);
+        if (!hasHinge && !hasLimit && !hasSwingTwist && !hasHuman) return rot;
+        Quaternion limited = rot;
+        if (hasHinge || hasLimit)
         {
-            const float deg = MathF.PI / 180f;
-            float soft = Math.Clamp(_ikSoftLimitDeg, 0f, 30f) * deg;
-            e = new Vector3(
-                SoftClampDegrees(e.X, min.X * deg, max.X * deg, soft),
-                SoftClampDegrees(e.Y, min.Y * deg, max.Y * deg, soft),
-                SoftClampDegrees(e.Z, min.Z * deg, max.Z * deg, soft));
+            Vector3 raw = AnimationSampler.ToEuler(rot);
+            Vector3 e = hasHinge
+                ? new Vector3(hinge == 0 ? raw.X : 0f, hinge == 1 ? raw.Y : 0f, hinge == 2 ? raw.Z : 0f)
+                : raw;
+            if (hasLimit)
+            {
+                const float deg = MathF.PI / 180f;
+                float soft = Math.Clamp(_ikSoftLimitDeg, 0f, 30f) * deg;
+                e = new Vector3(
+                    SoftClampDegrees(e.X, min.X * deg, max.X * deg, soft),
+                    SoftClampDegrees(e.Y, min.Y * deg, max.Y * deg, soft),
+                    SoftClampDegrees(e.Z, min.Z * deg, max.Z * deg, soft));
+            }
+            bool unchanged = hasLimit && !hasHinge && Vector3.DistanceSquared(e, AnimationSampler.ToEuler(rot)) < 1e-12f;
+            limited = unchanged ? ApplySwingTwistLimit(nodeIndex, rot) : ApplySwingTwistLimit(nodeIndex, QuatSafe(AnimationSampler.FromEuler(e)));
         }
-        if (hasLimit && !hasHinge && Vector3.DistanceSquared(e, AnimationSampler.ToEuler(rot)) < 1e-12f) return ApplySwingTwistLimit(nodeIndex, rot);
-        return ApplySwingTwistLimit(nodeIndex, QuatSafe(AnimationSampler.FromEuler(e)));
+        else if (hasSwingTwist)
+        {
+            limited = ApplySwingTwistLimit(nodeIndex, rot);
+        }
+        if (hasHuman) limited = ApplyHumanoidJointLimit(nodeIndex, limited, humanSwing, humanTwistMin, humanTwistMax);
+        return limited;
+    }
+
+    /// <summary>Default anatomical limits of humanoid joints (swing and twist around the bone axis, relative to
+    /// the bind pose). They are on by default and can be turned off to animate a broken bone.</summary>
+    public bool HumanoidJointLimitsEnabled { get; set; } = true;
+
+    private ModelScene? _humanoidLimitScene;
+    private Dictionary<int, HumanBoneId>? _humanoidLimitNodes;
+
+    private bool TryGetHumanoidJointLimits(int nodeIndex, out float swing, out float twistMin, out float twistMax)
+    {
+        swing = 0f; twistMin = 0f; twistMax = 0f;
+        if (_scene == null || nodeIndex < 0 || nodeIndex >= _scene.Nodes.Count) return false;
+        if (!ReferenceEquals(_humanoidLimitScene, _scene) || _humanoidLimitNodes == null)
+        {
+            _humanoidLimitScene = _scene;
+            _humanoidLimitNodes = new Dictionary<int, HumanBoneId>();
+            foreach (var pair in HumanoidRigDetector.Detect(_scene))
+                if (pair.Value >= 0 && pair.Value < _scene.Nodes.Count) _humanoidLimitNodes[pair.Value] = pair.Key;
+        }
+        if (!_humanoidLimitNodes.TryGetValue(nodeIndex, out var id)) return false;
+        switch (id)
+        {
+            case HumanBoneId.Hips: swing = 100f; twistMin = -90f; twistMax = 90f; break;
+            case HumanBoneId.Spine: swing = 60f; twistMin = -45f; twistMax = 45f; break;
+            case HumanBoneId.Chest: swing = 60f; twistMin = -45f; twistMax = 45f; break;
+            case HumanBoneId.UpperChest: swing = 50f; twistMin = -40f; twistMax = 40f; break;
+            case HumanBoneId.Neck: swing = 60f; twistMin = -70f; twistMax = 70f; break;
+            case HumanBoneId.Head: swing = 50f; twistMin = -70f; twistMax = 70f; break;
+            case HumanBoneId.LeftShoulder:
+            case HumanBoneId.RightShoulder: swing = 80f; twistMin = -45f; twistMax = 45f; break;
+            case HumanBoneId.LeftUpperArm:
+            case HumanBoneId.RightUpperArm: swing = 160f; twistMin = -100f; twistMax = 100f; break;
+            case HumanBoneId.LeftLowerArm:
+            case HumanBoneId.RightLowerArm: swing = 150f; twistMin = -90f; twistMax = 90f; break;
+            case HumanBoneId.LeftHand:
+            case HumanBoneId.RightHand: swing = 80f; twistMin = -90f; twistMax = 90f; break;
+            case HumanBoneId.LeftUpperLeg:
+            case HumanBoneId.RightUpperLeg: swing = 120f; twistMin = -90f; twistMax = 90f; break;
+            case HumanBoneId.LeftLowerLeg:
+            case HumanBoneId.RightLowerLeg: swing = 150f; twistMin = -25f; twistMax = 25f; break;
+            case HumanBoneId.LeftFoot:
+            case HumanBoneId.RightFoot: swing = 70f; twistMin = -40f; twistMax = 40f; break;
+            case HumanBoneId.LeftToes:
+            case HumanBoneId.RightToes: swing = 50f; twistMin = -15f; twistMax = 15f; break;
+            default: swing = 110f; twistMin = -30f; twistMax = 30f; break;
+        }
+        return true;
+    }
+
+    private Quaternion ApplyHumanoidJointLimit(int nodeIndex, Quaternion rot, float swingMax, float twistMin, float twistMax)
+    {
+        if (_scene == null || nodeIndex < 0 || nodeIndex >= _scene.Nodes.Count) return rot;
+        Quaternion baseRot = Quaternion.Normalize(_scene.Nodes[nodeIndex].BaseRotation);
+        if (!IsFiniteQuat(baseRot)) baseRot = Quaternion.Identity;
+        Quaternion delta = Quaternion.Normalize(Quaternion.Inverse(baseRot) * QuatSafe(rot));
+        // Twist around the local Y bone axis and swing as the remaining rotation (same convention as the
+        // per-bone swing-twist limits).
+        Quaternion twistRaw = new(0f, delta.Y, 0f, delta.W);
+        float len = twistRaw.Length();
+        Quaternion twist = len > 1e-8f ? Quaternion.Normalize(twistRaw) : Quaternion.Identity;
+        Quaternion swing = Quaternion.Normalize(delta * Quaternion.Inverse(twist));
+        if (swing.W < 0f) swing = Quaternion.Negate(swing);
+        float twistDeg = 2f * MathF.Atan2(twist.Y, twist.W) * 180f / MathF.PI;
+        twistDeg = Math.Clamp(twistDeg, twistMin, twistMax);
+        twist = Quaternion.CreateFromAxisAngle(Vector3.UnitY, twistDeg * MathF.PI / 180f);
+        Vector3 swingVec = new(swing.X, swing.Y, swing.Z);
+        float swingLen = swingVec.Length();
+        float swingDeg = 2f * MathF.Atan2(swingLen, Math.Clamp(swing.W, -1f, 1f)) * 180f / MathF.PI;
+        if (swingDeg > swingMax && swingLen > 1e-8f)
+        {
+            float scale = MathF.Sin(swingMax * MathF.PI / 360f) / swingLen;
+            swing = Quaternion.Normalize(new Quaternion(swingVec * scale, MathF.Cos(swingMax * MathF.PI / 360f)));
+        }
+        if (_humanoidLimitNodes != null && _humanoidLimitNodes.TryGetValue(nodeIndex, out var humanId))
+            swing = ConstrainHumanoidHingeSwing(nodeIndex, humanId, swing);
+        return Quaternion.Normalize(baseRot * Quaternion.Normalize(twist * swing));
+    }
+
+    /// <summary>Knees and elbows bend only one way: blocks hyperextension and keeps the bend near the natural
+    /// hinge axis (legs toward the back, arms toward the front), with a small sideways allowance.</summary>
+    private Quaternion ConstrainHumanoidHingeSwing(int nodeIndex, HumanBoneId id, Quaternion swing)
+    {
+        bool knee = id is HumanBoneId.LeftLowerLeg or HumanBoneId.RightLowerLeg;
+        bool elbow = id is HumanBoneId.LeftLowerArm or HumanBoneId.RightLowerArm;
+        if (!knee && !elbow) return swing;
+        if (_scene == null || nodeIndex < 0 || nodeIndex >= _scene.Nodes.Count) return swing;
+        HumanBoneId childId;
+        if (knee) childId = id == HumanBoneId.LeftLowerLeg ? HumanBoneId.LeftFoot : HumanBoneId.RightFoot;
+        else childId = id == HumanBoneId.LeftLowerArm ? HumanBoneId.LeftHand : HumanBoneId.RightHand;
+        int childNode = HumanoidNodeForLimit(childId);
+        if (childNode < 0 || childNode == nodeIndex)
+        {
+            // Fallback: use the direct child bone of the joint.
+            childNode = -1;
+            for (int i = 0; i < _scene.Nodes.Count; i++)
+                if (_scene.Nodes[i].Parent == nodeIndex && i != nodeIndex) { childNode = i; break; }
+        }
+        if (childNode < 0 || childNode == nodeIndex) return swing;
+        if (!TryGetRestWorldPosition(nodeIndex, out var jointPos) || !TryGetRestWorldPosition(childNode, out var childPos)) return swing;
+        Vector3 childDir = childPos - jointPos;
+        if (childDir.LengthSquared() < 1e-10f) return swing;
+        childDir = Vector3.Normalize(childDir);
+        Vector3 forward = Vector3.UnitZ;
+        if (knee)
+        {
+            HumanBoneId footId = id == HumanBoneId.LeftLowerLeg ? HumanBoneId.LeftFoot : HumanBoneId.RightFoot;
+            HumanBoneId toeId = id == HumanBoneId.LeftLowerLeg ? HumanBoneId.LeftToes : HumanBoneId.RightToes;
+            int footNode = HumanoidNodeForLimit(footId);
+            int toeNode = HumanoidNodeForLimit(toeId);
+            if (footNode >= 0 && toeNode >= 0 && TryGetRestWorldPosition(footNode, out var footPos) && TryGetRestWorldPosition(toeNode, out var toePos))
+            {
+                Vector3 f = toePos - footPos;
+                f.Y = 0f;
+                if (f.LengthSquared() > 1e-8f) forward = Vector3.Normalize(f);
+            }
+        }
+        Vector3 desired = knee ? -forward : forward;
+        Vector3 worldAxis = Vector3.Cross(childDir, desired);
+        if (worldAxis.LengthSquared() < 1e-8f) worldAxis = Vector3.Cross(childDir, Vector3.UnitY);
+        if (worldAxis.LengthSquared() < 1e-8f) worldAxis = Vector3.Cross(childDir, Vector3.UnitX);
+        if (worldAxis.LengthSquared() < 1e-8f) return swing;
+        worldAxis = Vector3.Normalize(worldAxis);
+        if (!TryGetRestWorldMatrix(nodeIndex, out var restM)) return swing;
+        Quaternion restWorld = Quaternion.Normalize(QuatFromMatrix(RotationPart(restM)));
+        if (swing.W < 0f) swing = Quaternion.Negate(swing);
+        // Bending the wrong way (hyperextension) goes back to the straight pose. Check the actual direction the
+        // child bone moves in world space so the result does not depend on the rig orientation.
+        Quaternion worldSwing = Quaternion.Normalize(restWorld * swing * Quaternion.Inverse(restWorld));
+        Vector3 moved = Vector3.Transform(childDir, worldSwing);
+        if (Vector3.Dot(moved - childDir, desired) <= 1e-6f) return Quaternion.Identity;
+        Vector3 axisLocal = Vector3.Normalize(Vector3.Transform(worldAxis, Quaternion.Inverse(restWorld)));
+        // Flip the hinge axis if a positive rotation around it moves the child the wrong way.
+        Quaternion testWorld = Quaternion.Normalize(restWorld * Quaternion.CreateFromAxisAngle(axisLocal, 0.01f) * Quaternion.Inverse(restWorld));
+        if (Vector3.Dot(Vector3.Transform(childDir, testWorld) - childDir, desired) < 0f) axisLocal = -axisLocal;
+        Vector3 v = new(swing.X, swing.Y, swing.Z);
+        float along = Vector3.Dot(v, axisLocal);
+        if (along <= 1e-6f) return Quaternion.Identity;
+        Quaternion bend = Quaternion.Normalize(new Quaternion(axisLocal * along, swing.W));
+        Quaternion side = Quaternion.Normalize(Quaternion.Inverse(bend) * swing);
+        Vector3 sideVec = new(side.X, side.Y, side.Z);
+        float sideLen = sideVec.Length();
+        const float maxSideDeg = 18f;
+        float sideDeg = 2f * MathF.Atan2(sideLen, MathF.Abs(side.W)) * 180f / MathF.PI;
+        if (sideDeg > maxSideDeg && sideLen > 1e-8f)
+        {
+            float scale = MathF.Sin(maxSideDeg * MathF.PI / 360f) / sideLen;
+            side = Quaternion.Normalize(new Quaternion(sideVec * scale, MathF.Cos(maxSideDeg * MathF.PI / 360f)));
+        }
+        return Quaternion.Normalize(bend * side);
+    }
+
+    private int HumanoidNodeForLimit(HumanBoneId id)
+    {
+        if (_humanoidLimitNodes == null) return -1;
+        foreach (var pair in _humanoidLimitNodes)
+            if (pair.Value == id) return pair.Key;
+        return -1;
     }
 
     /// <summary>Root (top ancestor) motion offset at the current frame relative to frame 0. Used to keep an IK
@@ -440,27 +619,34 @@ public sealed partial class AnimationEditSession
         var world = ComputeWorkingWorld();
         Vector3 t = world[endNode].Translation;
         const float eps = 1e-4f;
-        Vector3 pivot;
-        if (t.Y < a0.Y - eps)
+        Vector2 flatRest = new(b0.X - a0.X, b0.Z - a0.Z);
+        float flatLen = flatRest.Length();
+        if (flatLen < 1e-5f) return false;
+        Vector3 forward = new(flatRest.X / flatLen, 0f, flatRest.Y / flatLen);
+        // Heel, ball and toe zones: the foot pivots on the ball (between ankle and toe) in both directions.
+        // With the ankle below rest the heel rests and the toes lift (heel support); with the ankle above rest
+        // the heel lifts and the toes point down (toe support). The two zones tilt the foot opposite ways.
+        Vector3 ball = Vector3.Lerp(a0, b0, 0.7f);
+        Matrix4x4 delta = Matrix4x4.Identity;
+        if (t.Y < a0.Y - eps || t.Y > a0.Y + eps)
         {
-            pivot = b0;
+            Vector3 from = a0 - ball, to = t - ball;
+            if (from.LengthSquared() > 1e-10f && to.LengthSquared() > 1e-10f) delta = RotationBetween(from, to);
         }
-        else if (t.Y > a0.Y + eps)
+        // Auto tilt: turning the foot left or right banks it slightly around its forward axis.
+        Vector3 toeNow = world[toe].Translation;
+        Vector3 curFlat = toeNow - t;
+        curFlat.Y = 0f;
+        float bank = 0f;
+        if (curFlat.LengthSquared() > 1e-8f)
         {
-            Vector2 flat = new(b0.X - a0.X, b0.Z - a0.Z);
-            float len = flat.Length();
-            if (len < 1e-5f) return false;
-            Vector3 forward = new(flat.X / len, 0f, flat.Y / len);
-            pivot = new Vector3(a0.X, b0.Y, a0.Z) - forward * (len * 0.6f);
+            curFlat = Vector3.Normalize(curFlat);
+            float yaw = MathF.Atan2(Vector3.Cross(forward, curFlat).Y, Math.Clamp(Vector3.Dot(forward, curFlat), -1f, 1f));
+            if (MathF.Abs(yaw) > 0.02f) bank = Math.Clamp(yaw * 0.35f, -12f * MathF.PI / 180f, 12f * MathF.PI / 180f);
         }
-        else
-        {
-            return false;
-        }
-        Vector3 from = a0 - pivot, to = t - pivot;
-        if (from.LengthSquared() < 1e-10f || to.LengthSquared() < 1e-10f) return false;
+        if (delta == Matrix4x4.Identity && MathF.Abs(bank) < 1e-5f) return false;
         if (!TryGetRestWorldMatrix(endNode, out var restM)) return false;
-        Matrix4x4 delta = RotationBetween(from, to);
+        if (MathF.Abs(bank) > 1e-5f) delta = Matrix4x4.CreateFromAxisAngle(forward, bank) * delta;
         Quaternion wantedWorld = QuatFromMatrix(RotationPart(delta * restM));
         int parent = _scene.Nodes[endNode].Parent;
         Quaternion parentRot = parent >= 0 && parent < world.Length ? QuatFromMatrix(RotationPart(world[parent])) : Quaternion.Identity;

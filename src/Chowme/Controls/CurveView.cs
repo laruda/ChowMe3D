@@ -512,7 +512,25 @@ public sealed class CurveView : FrameworkElement
         ComputeHandles();
         var p = e.GetPosition(this);
         var keys = _session.GetCurveKeys(_nodeIndex, _kind);
-        if (keys == null || keys.Length == 0) return;
+        if (keys == null || keys.Length == 0)
+        {
+            // Empty or quaternion curve: only an explicit double click creates/converts the editable curve.
+            if (e.ClickCount == 2 && IsInsidePlot(p))
+            {
+                int clickedFrame = FrameFromX(p.X);
+                if (_session.EnsureEditableCurve(_nodeIndex, _kind) && _session.AddKey(_nodeIndex, _kind, clickedFrame))
+                {
+                    var added = new AnimationKeyRef(_nodeIndex, _kind, clickedFrame);
+                    _session.SetSelection(new[] { added });
+                    _anchorKey = added;
+                    SelectionChanged?.Invoke(this, EventArgs.Empty);
+                    Changed?.Invoke(this, EventArgs.Empty);
+                    InvalidateVisual();
+                }
+                e.Handled = true;
+            }
+            return;
+        }
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         // Alt (or the fixed box mode) starts a selection box even on top of a key.

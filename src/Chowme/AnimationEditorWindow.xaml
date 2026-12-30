@@ -237,6 +237,11 @@
                     <ToggleButton x:Name="MotionPathToggle" Style="{StaticResource ToolToggle}" IsChecked="True" Checked="OnMotionPathToggle" Unchecked="OnMotionPathToggle" Margin="6,0,0,0" Padding="8,3">
                         <TextBlock x:Name="MotionPathToggleText" FontSize="11"/>
                     </ToggleButton>
+                    <ToggleButton x:Name="ShowBonesToggle" Style="{StaticResource ToolToggle}" IsChecked="True" Checked="OnShowBonesToggle" Unchecked="OnShowBonesToggle" Margin="6,0,0,0" Padding="8,3">
+                        <TextBlock x:Name="ShowBonesText" FontSize="11"/>
+                    </ToggleButton>
+                    <TextBlock x:Name="BoneStyleLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="10,0,4,0"/>
+                    <ComboBox x:Name="BoneStyleCombo" Style="{StaticResource DarkCombo}" Width="112" SelectionChanged="OnBoneStyleChanged"/>
                 </WrapPanel>
                 <Border Height="1" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,6"/>
                 <WrapPanel x:Name="TransformPanel" Visibility="Collapsed">
@@ -307,8 +312,8 @@
                         <TextBlock x:Name="AnimSettingsToggleText" FontSize="11"/>
                     </ToggleButton>
                 </WrapPanel>
-                <Border x:Name="IkPanel" Margin="0,6,0,0" Visibility="Collapsed">
-                    <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border x:Name="IkPanel" Margin="0" Visibility="Collapsed">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="4,2,6,2">
                         <StackPanel>
                             <Expander x:Name="IkGroupTarget" Style="{StaticResource EditorExpander}" IsExpanded="True">
                                 <WrapPanel>
@@ -337,11 +342,20 @@
                     <Button x:Name="IkLimbKeyButton" Style="{StaticResource ActionButton}" Click="OnIkLimbKeyClick" Padding="8,3" Margin="6,0,0,0">
                         <TextBlock x:Name="IkLimbKeyText" FontSize="11"/>
                     </Button>
+                    <Button x:Name="IkTargetKeyButton" Style="{StaticResource ActionButton}" Click="OnIkTargetKeyClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkTargetKeyText" FontSize="11"/>
+                    </Button>
+                    <Button x:Name="IkTargetKeyDeleteButton" Style="{StaticResource ActionButton}" Click="OnIkTargetKeyDeleteClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkTargetKeyDeleteText" FontSize="11"/>
+                    </Button>
                     <Button x:Name="IkFeetButton" Style="{StaticResource ActionButton}" Click="OnIkFeetClick" Padding="8,3" Margin="6,0,0,0">
                         <TextBlock x:Name="IkFeetText" FontSize="11"/>
                     </Button>
                     <ToggleButton x:Name="IkPoleBodyToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="6,0,0,0">
                         <TextBlock x:Name="IkPoleBodyText" FontSize="11"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="IkHideBonesToggle" Style="{StaticResource ToolToggle}" IsChecked="True" Checked="OnIkHideIkBonesToggle" Unchecked="OnIkHideIkBonesToggle" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkHideBonesText" FontSize="11"/>
                     </ToggleButton>
                     <Button x:Name="IkCopyRigButton" Style="{StaticResource ActionButton}" Click="OnIkCopyRigClick" Padding="8,3" Margin="6,0,0,0">
                         <TextBlock x:Name="IkCopyRigText" FontSize="11"/>
@@ -358,9 +372,14 @@
                     <Button x:Name="IkBakeButton" Style="{StaticResource ActionButton}" Click="OnIkBakeClick" Padding="8,3" Margin="4,0,0,0">
                         <TextBlock x:Name="IkBakeText" FontSize="11"/>
                     </Button>
+                    <Button x:Name="IkConvertFkButton" Style="{StaticResource ActionButton}" Click="OnIkConvertToFkClick" Padding="8,3" Margin="4,0,0,0">
+                        <TextBlock x:Name="IkConvertFkText" FontSize="11"/>
+                    </Button>
                     <WrapPanel Margin="6,0,0,0" VerticalAlignment="Center">
                         <TextBlock x:Name="IkStretchLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <TextBox x:Name="IkStretchBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="IkCompressLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="IkCompressBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
                         <TextBlock x:Name="IkTwistLabel" FontSize="11" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <TextBox x:Name="IkTwistBox" Style="{StaticResource YoinkField}" Width="34" Height="24" Text="0" LostFocus="OnIkFeatureLostFocus" KeyDown="OnIkFeatureKeyDown" GotFocus="OnVectorBoxGotFocus" Margin="0,0,6,0"/>
                         <ToggleButton x:Name="IkFootRollToggle" Style="{StaticResource ToolToggle}" Checked="OnIkConfigChanged" Unchecked="OnIkConfigChanged" Padding="8,3" Margin="0,0,4,0">
@@ -394,6 +413,9 @@
                         <Button x:Name="IkLimitClearButton" Style="{StaticResource ActionButton}" Click="OnIkLimitClearClick" Padding="8,3" Margin="0,0,6,0">
                             <TextBlock x:Name="IkLimitClearText" FontSize="11"/>
                         </Button>
+                        <ToggleButton x:Name="IkHumanLimitsToggle" Style="{StaticResource ToolToggle}" IsChecked="True" Checked="OnIkHumanLimitsToggle" Unchecked="OnIkHumanLimitsToggle" Padding="8,3" Margin="0,0,6,0">
+                            <TextBlock x:Name="IkHumanLimitsText" FontSize="11"/>
+                        </ToggleButton>
                         <TextBlock x:Name="IkStatusText" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center"/>
                     </WrapPanel>
                     <WrapPanel Margin="0,4,0,0">
@@ -669,6 +691,25 @@
                             </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,1,0" ClipToBounds="True">
                                 <Grid x:Name="PropertyPane" Background="Transparent" PreviewMouseLeftButtonDown="OnPropertyPaneMouseDown" PreviewMouseMove="OnPropertyPaneMouseMove" PreviewMouseLeftButtonUp="OnPropertyPaneMouseUp">
+                                    <StackPanel Margin="5,3,5,0" VerticalAlignment="Top" HorizontalAlignment="Stretch">
+                                        <WrapPanel>
+                                            <ToggleButton x:Name="HideToesToggle" Style="{StaticResource ToolToggle}" Click="OnPropertyHideToggle" Padding="5,1" Margin="0,0,3,2">
+                                                <TextBlock x:Name="HideToesText" FontSize="10"/>
+                                            </ToggleButton>
+                                            <ToggleButton x:Name="HideHandsToggle" Style="{StaticResource ToolToggle}" Click="OnPropertyHideToggle" Padding="5,1" Margin="0,0,3,2">
+                                                <TextBlock x:Name="HideHandsText" FontSize="10"/>
+                                            </ToggleButton>
+                                            <ToggleButton x:Name="HideRotToggle" Style="{StaticResource ToolToggle}" Click="OnPropertyHideToggle" Padding="5,1" Margin="0,0,3,2">
+                                                <TextBlock x:Name="HideRotText" FontSize="10"/>
+                                            </ToggleButton>
+                                            <ToggleButton x:Name="HidePosToggle" Style="{StaticResource ToolToggle}" Click="OnPropertyHideToggle" Padding="5,1" Margin="0,0,3,2">
+                                                <TextBlock x:Name="HidePosText" FontSize="10"/>
+                                            </ToggleButton>
+                                            <ToggleButton x:Name="HideScaleToggle" Style="{StaticResource ToolToggle}" Click="OnPropertyHideToggle" Padding="5,1" Margin="0,0,3,2">
+                                                <TextBlock x:Name="HideScaleText" FontSize="10"/>
+                                            </ToggleButton>
+                                        </WrapPanel>
+                                    </StackPanel>
                                     <ItemsControl x:Name="PropertyList" Margin="0,48,0,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -686,18 +727,25 @@
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <TextBlock Text="{Binding Label}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding Modified}" Value="True">
-                                                                        <Setter Property="Foreground" Value="#FFFF5A5A"/>
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Modified}" Value="True">
+                                                                            <Setter Property="Foreground" Value="#FFFF5A5A"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="10" Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"/>
+                                                    </Grid>
                                                 </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -969,6 +1017,8 @@
                                             <Button x:Name="SimplifyButton" Style="{StaticResource ActionButton}" Click="OnSimplifyClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="SimplifyText" FontSize="10.5"/></Button>
                                             <Button x:Name="ResampleButton" Style="{StaticResource ActionButton}" Click="OnResampleClick" Padding="6,2"><TextBlock x:Name="ResampleText" FontSize="10.5"/></Button>
                                         </WrapPanel>
+                                        <CheckBox x:Name="SimplifyProtectFeetCheck" Style="{StaticResource DarkCheckBox}" VerticalAlignment="Center" Click="OnSimplifyProtectFeetClick" IsChecked="True" Margin="0,0,0,3"><TextBlock x:Name="SimplifyProtectFeetText" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}"/></CheckBox>
+                                        <TextBlock x:Name="SimplifyIkNote" FontSize="10" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,0,0,3" Visibility="Collapsed"/>
                                         <WrapPanel Margin="0,0,0,3">
                                             <TextBlock x:Name="AudioLabel" FontSize="10.5" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                             <Button x:Name="AudioLoadButton" Style="{StaticResource ActionButton}" Click="OnAudioLoadClick" Padding="6,2" Margin="0,0,3,0"><TextBlock x:Name="AudioLoadText" FontSize="10.5"/></Button>

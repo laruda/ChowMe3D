@@ -52,6 +52,81 @@ public sealed partial class AnimationEditSession
         if (poleNode >= 0) setup.HasPole = true;
     }
 
+    /// <summary>Moves the target of a limb IK rig. When the target follows the body (or a grab node), its local
+    /// offset is updated too, so the next automatic solve keeps the dragged position instead of snapping back.</summary>
+    /// <summary>True when the limb has at least one keyed IK target.</summary>
+    public bool HasIkTargetKeys(int endNode) => _ikLimbs.TryGetValue(endNode, out var setup) && setup.TargetKeys.Count > 0;
+
+    /// <summary>Keys the world IK target of a limb at a frame.</summary>
+    public bool SetIkTargetKey(int endNode, int frame, Vector3 target)
+    {
+        if (!_ikLimbs.TryGetValue(endNode, out var setup) || !IsFinite(target)) return false;
+        int clamped = Math.Clamp(frame, 0, Math.Max(0, LastFrame));
+        setup.TargetKeys[clamped] = target;
+        setup.Target = target;
+        return true;
+    }
+
+    /// <summary>Removes the IK target key of a limb at a frame.</summary>
+    public bool RemoveIkTargetKey(int endNode, int frame)
+    {
+        if (!_ikLimbs.TryGetValue(endNode, out var setup)) return false;
+        return setup.TargetKeys.Remove(Math.Clamp(frame, 0, Math.Max(0, LastFrame)));
+    }
+
+    public void ClearIkTargetKeys(int endNode)
+    {
+        if (_ikLimbs.TryGetValue(endNode, out var setup)) setup.TargetKeys.Clear();
+    }
+
+    /// <summary>World target of a limb at a frame from its target keys. Returns false outside the keyed span
+    /// (before the first key or after the last key) and when the limb has no target keys. Between keys the
+    /// target is interpolated linearly.</summary>
+    public bool TryGetIkTargetKeyAtFrame(int endNode, int frame, out Vector3 target)
+    {
+        target = default;
+        if (!_ikLimbs.TryGetValue(endNode, out var setup) || setup.TargetKeys.Count == 0) return false;
+        int first = int.MaxValue, last = int.MinValue;
+        foreach (var pair in setup.TargetKeys)
+        {
+            if (pair.Key < first) first = pair.Key;
+            if (pair.Key > last) last = pair.Key;
+        }
+        if (frame < first || frame > last) return false;
+        int prevFrame = int.MinValue, nextFrame = int.MaxValue;
+        Vector3 prev = default, next = default;
+        foreach (var pair in setup.TargetKeys)
+        {
+            if (pair.Key == frame) { target = pair.Value; return true; }
+            if (pair.Key < frame && pair.Key > prevFrame) { prevFrame = pair.Key; prev = pair.Value; }
+            if (pair.Key > frame && pair.Key < nextFrame) { nextFrame = pair.Key; next = pair.Value; }
+        }
+        if (prevFrame == int.MinValue || nextFrame == int.MaxValue) return false;
+        float t = (frame - prevFrame) / (float)(nextFrame - prevFrame);
+        target = Vector3.Lerp(prev, next, Math.Clamp(t, 0f, 1f));
+        return IsFinite(target);
+    }
+
+    public void SetIkLimbTarget(int endNode, Vector3 target)
+    {
+        if (!_hasPose || _scene == null || !IsFinite(target)) return;
+        if (!_ikLimbs.TryGetValue(endNode, out var setup)) return;
+        setup.Target = target;
+        var world = ComputeWorkingWorld();
+        if (setup.TargetFollowsBody && setup.TargetAnchorNode >= 0 && setup.TargetAnchorNode < world.Length &&
+            Matrix4x4.Invert(world[setup.TargetAnchorNode], out var targetInv))
+        {
+            Vector3 local = Vector3.Transform(target, targetInv);
+            if (IsFinite(local)) setup.TargetLocal = local;
+        }
+        if (setup.HasGrab && setup.GrabNode >= 0 && setup.GrabNode < world.Length &&
+            Matrix4x4.Invert(world[setup.GrabNode], out var grabInv))
+        {
+            Vector3 grabLocal = Vector3.Transform(target, grabInv);
+            if (IsFinite(grabLocal)) setup.GrabLocal = grabLocal;
+        }
+    }
+
     public void SetIkLimbTargetFollowsBody(int endNode, bool follow)
     {
         if (!_hasPose || _scene == null || !_ikLimbs.TryGetValue(endNode, out var setup)) return;
@@ -149,7 +224,10 @@ public sealed partial class AnimationEditSession
                 if (IsFinite(anchored)) baseTarget = anchored;
             }
         }
+        if (TryGetIkTargetKeyAtFrame(end, CurrentFrame, out var keyedTarget) && IsFinite(keyedTarget)) baseTarget = keyedTarget;
         Vector3 target = baseTarget - rootOffset;
+        // Foot Plant and the ground plane only stop the foot going below the ground. A foot that is already
+        // in the air keeps its height; Foot Plant never pulls it down to the ground.
         if (ResolveIkLimbGroundHeight(setup, target, out float groundY, out _) && target.Y < groundY) target.Y = groundY;
         return target;
     }

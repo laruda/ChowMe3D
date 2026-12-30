@@ -55,6 +55,7 @@ public partial class AnimationEditorWindow
         _previewMaximized = false;
         UpdatePreviewMaxButton();
         SaveDockLayout();
+        SyncIkPanelWithLayout();
         if (IsLoaded)
         {
             Dispatcher.BeginInvoke(new Action(UpdateFrameWidth));
@@ -67,6 +68,7 @@ public partial class AnimationEditorWindow
         Dock.ResetToDefault();
         _previewMaximized = false;
         UpdatePreviewMaxButton();
+        SyncIkPanelWithLayout();
         if (IsLoaded)
         {
             Dispatcher.BeginInvoke(new Action(UpdateFrameWidth));

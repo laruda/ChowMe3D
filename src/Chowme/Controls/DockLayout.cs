@@ -47,11 +47,15 @@ public sealed class DockLayout
     public const string Curves = "curves";
     public const string Preview = "preview";
     public const string Assistant = "assistant";
+    public const string Ik = "ik";
     public const double MinRatio = 0.15;
     public const double MaxRatio = 0.85;
     public const double MinFloatWidth = 260;
     public const double MinFloatHeight = 180;
+    /// <summary>Panels that are always part of the editor layout.</summary>
     public static readonly string[] PanelIds = { Sheet, Curves, Preview, Assistant };
+    /// <summary>Every panel the dock can host: the core panels plus optional ones such as the IK window.</summary>
+    public static readonly string[] AllPanelIds = { Sheet, Curves, Preview, Assistant, Ik };
 
     public DockNode Root { get; set; } = new DockTabs();
 
@@ -99,7 +103,7 @@ public sealed class DockLayout
     /// <summary>Marks a panel as floating and stores its window rectangle. Values are clamped to safe limits.</summary>
     public void SetFloating(string panelId, double left, double top, double width, double height)
     {
-        if (Array.IndexOf(PanelIds, panelId) < 0) return;
+        if (Array.IndexOf(AllPanelIds, panelId) < 0) return;
         if (!double.IsFinite(left) || !double.IsFinite(top)) return;
         Floating[panelId] = new DockFloating
         {
@@ -115,6 +119,26 @@ public sealed class DockLayout
     {
         foreach (var bucket in FloatingByDisplay.Values) bucket.Remove(panelId);
         return Floating.Remove(panelId);
+    }
+
+    /// <summary>Adds an optional panel as a new pane on the right of the layout when it is not in the tree yet.</summary>
+    public bool AddPanel(string panelId)
+    {
+        if (Array.IndexOf(AllPanelIds, panelId) < 0 || FindTabs(panelId) != null) return false;
+        Root = Split(false, 0.72, Root, Leaf(panelId));
+        return true;
+    }
+
+    /// <summary>Removes an optional panel from the layout tree and clears its floating geometry.</summary>
+    public bool RemovePanel(string panelId)
+    {
+        if (FindTabs(panelId) == null) return false;
+        if (Array.IndexOf(PanelIds, panelId) >= 0) return false;
+        RemoveFloating(panelId);
+        var root = RemovePanelNode(Root, panelId);
+        if (root == null) return false;
+        Root = root;
+        return true;
     }
 
     public static DockLayout CreateDefault() => new()
@@ -163,7 +187,7 @@ public sealed class DockLayout
         if (source == null || FindTabs(Root, targetPanelId) == null) return false;
         bool wasFloating = Floating.ContainsKey(panelId);
         if (zone == DockZone.Center && source.Panels.Contains(targetPanelId) && !wasFloating) return false;
-        var root = RemovePanel(Root, panelId);
+        var root = RemovePanelNode(Root, panelId);
         if (root == null) return false;
         Root = root;
         var target = FindTabs(Root, targetPanelId);
@@ -190,7 +214,7 @@ public sealed class DockLayout
         return true;
     }
 
-    private static DockNode? RemovePanel(DockNode? node, string panelId)
+    private static DockNode? RemovePanelNode(DockNode? node, string panelId)
     {
         switch (node)
         {
@@ -201,10 +225,10 @@ public sealed class DockLayout
                 return tabs.Panels.Count == 0 ? null : tabs;
             case DockSplit split:
             {
-                var first = RemovePanel(split.First, panelId);
+                var first = RemovePanelNode(split.First, panelId);
                 if (first == null) return split.Second;
                 split.First = first;
-                var second = RemovePanel(split.Second, panelId);
+                var second = RemovePanelNode(split.Second, panelId);
                 if (second == null) return split.First;
                 split.Second = second;
                 return split;
@@ -222,22 +246,22 @@ public sealed class DockLayout
         return ReplaceNode(split.First, old, replacement) || ReplaceNode(split.Second, old, replacement);
     }
 
-    /// <summary>Tree must hold every panel exactly once, with finite ratios in range.</summary>
+    /// <summary>Tree must hold every core panel exactly once (optional panels at most once), with finite ratios in range.</summary>
     public static bool Validate(DockLayout? layout)
     {
         if (layout?.Root == null) return false;
         var seen = new List<string>();
         if (!Collect(layout.Root, seen, 0)) return false;
-        if (seen.Count != PanelIds.Length) return false;
+        if (seen.Count != seen.Distinct().Count()) return false;
         foreach (var id in PanelIds)
             if (seen.FindAll(x => x == id).Count != 1) return false;
         foreach (var id in seen)
-            if (Array.IndexOf(PanelIds, id) < 0) return false;
+            if (Array.IndexOf(AllPanelIds, id) < 0) return false;
         if (layout.Floating == null) layout.Floating = new Dictionary<string, DockFloating>();
         foreach (var id in layout.Floating.Keys.ToList())
         {
             var rect = layout.Floating[id];
-            if (Array.IndexOf(PanelIds, id) < 0 || rect == null || !double.IsFinite(rect.Left) || !double.IsFinite(rect.Top))
+            if (Array.IndexOf(AllPanelIds, id) < 0 || rect == null || !double.IsFinite(rect.Left) || !double.IsFinite(rect.Top))
             {
                 layout.Floating.Remove(id);
                 continue;

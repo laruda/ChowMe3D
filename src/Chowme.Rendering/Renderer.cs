@@ -20,6 +20,17 @@ public enum RenderBackend
     Vulkan = 1
 }
 
+/// <summary>Shape used to draw the bones of the pose overlay in the animation preview.</summary>
+public enum BoneDisplayStyle
+{
+    Octahedral = 0,
+    Stick = 1,
+    Pyramid = 2,
+    Box = 3,
+    BBone = 4,
+    Envelope = 5
+}
+
 public static class RenderBackendExtensions
 {
     public static RenderBackend Parse(string? value)
@@ -310,6 +321,7 @@ public sealed class Renderer : IDisposable
     private int _poseSelectedNode = -1;
     private int _poseHoverNode = -1;
     private int _boneGizmoNode = -1;
+    private BoneDisplayStyle _poseBoneStyle = BoneDisplayStyle.Octahedral;
     private int _boneGizmoMode;
     private int _boneGizmoHoverAxis = -1;
     private bool _boneGizmoWorldSpace;
@@ -319,9 +331,14 @@ public sealed class Renderer : IDisposable
     private bool _ikTargetVisible;
     private Vector3 _ikTargetPosition;
     private bool _ikTargetHover;
+    private readonly List<Vector3> _ikMultiTargets = new();
+    private bool _ikMultiPivotVisible;
+    private Vector3 _ikMultiPivot;
     private bool _ikPoleVisible;
     private Vector3 _ikPolePosition;
     private bool _ikPoleHover;
+    private readonly List<Vector3> _ikSplineHandles = new();
+    private int _ikSplineHoverIndex = -1;
     private readonly List<(Vector3[] Positions, Vector4 Color)> _ghostSkeletons = new();
     private readonly List<Vector3> _motionPathPoints = new();
     private readonly List<Vector3> _motionPathKeys = new();
@@ -3571,6 +3588,17 @@ public sealed class Renderer : IDisposable
 
     public bool HasPoseHandles => _poseHandles.Count > 0;
 
+    /// <summary>Current visual shape of the bones in the pose overlay.</summary>
+    public BoneDisplayStyle PoseBoneStyle => _poseBoneStyle;
+
+    /// <summary>Sets the visual shape of the bones in the pose overlay.</summary>
+    public void SetPoseBoneStyle(BoneDisplayStyle style)
+    {
+        if (_poseBoneStyle == style) return;
+        _poseBoneStyle = style;
+        _dirty = true;
+    }
+
     /// <summary>Highlights the handle under the mouse in Transform mode (-1 clears it).</summary>
     public void SetPoseHover(int nodeIndex)
     {
@@ -3674,6 +3702,54 @@ public sealed class Renderer : IDisposable
         _dirty = true;
     }
 
+    /// <summary>Extra selected IK targets and the pivot used by multi-target editing.</summary>
+    public void SetIkMultiTargets(IReadOnlyList<Vector3>? targets, bool pivotVisible, Vector3 pivot)
+    {
+        _ikMultiTargets.Clear();
+        if (targets != null)
+            foreach (var p in targets)
+                if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikMultiTargets.Add(p);
+        _ikMultiPivotVisible = pivotVisible && float.IsFinite(pivot.X) && float.IsFinite(pivot.Y) && float.IsFinite(pivot.Z);
+        _ikMultiPivot = pivot;
+        _dirty = true;
+    }
+
+    /// <summary>Returns the axis whose trackball ring around the IK target gizmo is under a pixel.</summary>
+    public bool TryPickIkGizmoRing(float pixelX, float pixelY, out int axisIndex, float radiusPx = 9f)
+    {
+        axisIndex = -1;
+        if (!_ikGizmoVisible || _width < 4 || _height < 4) return false;
+        if (!TryGetBoneGizmoFrame(out var origin, out var axes, out float length)) return false;
+        float ring = RingGizmoRadius(length);
+        float best = radiusPx;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            Vector3 dir = axes[axis];
+            Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+            Vector3 v = Vector3.Cross(dir, u);
+            const int segments = 48;
+            bool prevOk = false;
+            float prevX = 0f, prevY = 0f;
+            for (int s = 0; s <= segments; s++)
+            {
+                float a = MathF.PI * 2f * s / segments;
+                Vector3 p = origin + (u * MathF.Cos(a) + v * MathF.Sin(a)) * ring;
+                bool ok = TryProjectToScreen(p, out float px, out float py);
+                if (ok && prevOk)
+                {
+                    float d = DistancePointSegment(pixelX, pixelY, prevX, prevY, px, py);
+                    if (d < best) { best = d; axisIndex = axis; }
+                }
+                prevOk = ok;
+                prevX = px;
+                prevY = py;
+            }
+        }
+        return axisIndex >= 0;
+    }
+
+    private static float RingGizmoRadius(float length) => length * 0.8f;
+
     /// <summary>Highlights the IK target handle when the mouse is over it.</summary>
     public void SetIkTargetHover(bool hover)
     {
@@ -3706,6 +3782,34 @@ public sealed class Renderer : IDisposable
         if (_ikPoleHover == hover) return;
         _ikPoleHover = hover;
         _dirty = true;
+    }
+
+    /// <summary>Shows or hides the Spline IK Bezier control handles (four world points; the first is the fixed
+    /// root and the last is the curve end). Pass null or an empty list to hide them.</summary>
+    public void SetIkSplineHandles(IReadOnlyList<Vector3>? points, int hoverIndex)
+    {
+        _ikSplineHandles.Clear();
+        if (points != null)
+            foreach (var p in points)
+                if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)) _ikSplineHandles.Add(p);
+        _ikSplineHoverIndex = hoverIndex;
+        _dirty = true;
+    }
+
+    /// <summary>Returns the editable Spline IK handle (control points 1 and 2) under a viewport pixel.</summary>
+    public bool TryPickIkSplineHandle(float pixelX, float pixelY, out int handleIndex, float radiusPx = 14f)
+    {
+        handleIndex = -1;
+        if (_ikSplineHandles.Count != 4) return false;
+        float best = radiusPx * radiusPx;
+        for (int i = 1; i <= 2; i++)
+        {
+            if (!TryProjectToScreen(_ikSplineHandles[i], out float px, out float py)) continue;
+            float dx = px - pixelX, dy = py - pixelY;
+            float d = dx * dx + dy * dy;
+            if (d <= best) { best = d; handleIndex = i; }
+        }
+        return handleIndex >= 1;
     }
 
     /// <summary>Highlights the active IK chain, its reach ring, the pole link and the 3D limit arcs.</summary>
@@ -4005,7 +4109,7 @@ public sealed class Renderer : IDisposable
         var overlayTimer = System.Diagnostics.Stopwatch.StartNew();
         _overlayLineCount = 0;
         _overlayTriCount = 0;
-        if ((_poseHandles.Count == 0 && !_ikTargetVisible && !_ikPoleVisible && !_ikGizmoVisible && _ghostSkeletons.Count == 0 && _motionPathPoints.Count == 0 && _motionPathKeys.Count == 0
+        if ((_poseHandles.Count == 0 && !_ikTargetVisible && !_ikPoleVisible && !_ikGizmoVisible && _ikMultiTargets.Count == 0 && !_ikMultiPivotVisible && _ghostSkeletons.Count == 0 && _motionPathPoints.Count == 0 && _motionPathKeys.Count == 0 && _ikSplineHandles.Count == 0
                 && _ikChainPoints.Count == 0 && _ikLimitArcs.Count == 0 && _ikTrailPoints.Count == 0 && _ikOnionPoints.Count == 0
                 && _ikMirrorPoints.Count == 0 && _ikMarkers.Count == 0 && !_ikGroundMarkerVisible && !_ikChainTargetVisible && !_ikChainPoleVisible && !_ikMirrorTargetVisible)
             || _scene == null || _scene.Bounds.IsEmpty || _animator == null) return false;
@@ -4016,7 +4120,7 @@ public sealed class Renderer : IDisposable
         var hoverColor = new Vector4(1f, 1f, 1f, 1f);
         var selectedColor = new Vector4(1f, 0.80f, 0.20f, 1f);
         _overlayScratch.Clear();
-        // Bone lines between a handle and its parent handle.
+        // Bones drawn between a handle and its parent handle using the selected display style.
         foreach (int node in _poseHandles)
         {
             if (node < 0 || node >= _scene.Nodes.Count) continue;
@@ -4024,21 +4128,33 @@ public sealed class Renderer : IDisposable
             if (parent < 0 || !_poseHandles.Contains(parent)) continue;
             if (!_animator.TryGetNodeWorldPosition(node, out var a) || !_animator.TryGetNodeWorldPosition(parent, out var b)) continue;
             bool modified = _poseModified.Contains(node) || _poseModified.Contains(parent);
-            AddOverlayLine(a, b, modified ? modifiedLineColor : lineColor);
+            bool selected = node == _poseSelectedNode || parent == _poseSelectedNode;
+            bool hover = node == _poseHoverNode || parent == _poseHoverNode;
+            var color = selected ? selectedColor : hover ? hoverColor : modified ? modifiedColor : lineColor;
+            AddPoseBoneLines(b, a, color, _poseBoneStyle);
         }
         AddGhostSkeletonLines();
         AddMotionPathLines();
         AddBoneGizmoLines();
         AddIkTargetLines();
+        AddIkSplineHandleLines();
         AddIkPoleLines();
         AddIkProLines();
         _overlayLineCount = (uint)_overlayScratch.Count;
         foreach (int node in _poseHandles)
         {
             if (!_animator.TryGetNodeWorldPosition(node, out var pos)) continue;
+            int parent = node >= 0 && node < _scene.Nodes.Count ? _scene.Nodes[node].Parent : -1;
             bool selected = node == _poseSelectedNode;
             bool hover = node == _poseHoverNode;
             bool modified = _poseModified.Contains(node);
+            if (parent >= 0 && _poseHandles.Contains(parent) && _animator.TryGetNodeWorldPosition(parent, out var parentPos))
+            {
+                bool parentModified = _poseModified.Contains(parent);
+                bool parentSelected = parent == _poseSelectedNode;
+                var shapeColor = selected || parentSelected ? selectedColor : hover ? hoverColor : modified || parentModified ? modifiedColor : normalColor;
+                AddPoseBoneSolids(parentPos, pos, shapeColor, _poseBoneStyle);
+            }
             // Keep bone handles a small, fixed size on screen so zooming in never covers the model.
             float r = OverlayPixelRadius(pos, selected ? 6.2f : hover ? 5.4f : 4.0f);
             var color = selected ? selectedColor : hover ? hoverColor : modified ? modifiedColor : normalColor;
@@ -4047,6 +4163,7 @@ public sealed class Renderer : IDisposable
         }
         AddBoneGizmoSolids();
         AddIkTargetSolids();
+        AddIkSplineHandleSolids();
         AddIkPoleSolids();
         AddMotionPathSolids();
         AddIkProSolids();
@@ -4146,6 +4263,23 @@ public sealed class Renderer : IDisposable
                     for (int e = 0; e < edges.Length; e += 2)
                         AddOverlayLine(corners[edges[e]], corners[edges[e + 1]], color);
                 }
+                if (_ikGizmoVisible)
+                {
+                    // Trackball ring for each target axis: pick it to move along that axis by turning around it.
+                    Vector3 u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+                    Vector3 v = Vector3.Cross(dir, u);
+                    float trackRing = RingGizmoRadius(length);
+                    var ringColor = new Vector4(color.X, color.Y, color.Z, axis == _boneGizmoHoverAxis ? 1f : 0.60f);
+                    const int ringSegments = 48;
+                    Vector3 prevRing = origin + u * trackRing;
+                    for (int s = 1; s <= ringSegments; s++)
+                    {
+                        float a = MathF.PI * 2f * s / ringSegments;
+                        Vector3 p = origin + (u * MathF.Cos(a) + v * MathF.Sin(a)) * trackRing;
+                        AddOverlayLine(prevRing, p, ringColor);
+                        prevRing = p;
+                    }
+                }
             }
         }
     }
@@ -4208,6 +4342,57 @@ public sealed class Renderer : IDisposable
         var color = _ikTargetHover ? new Vector4(1f, 1f, 1f, 1f) : new Vector4(1f, 0.42f, 0.82f, 1f);
         if (_ikTargetHover) AddOverlaySphere(_ikTargetPosition, radius * 1.8f, new Vector4(color.X, color.Y, color.Z, 0.30f));
         AddOverlaySphere(_ikTargetPosition, radius, color);
+        var multiColor = new Vector4(0.20f, 0.95f, 1f, 1f);
+        foreach (var extra in _ikMultiTargets)
+        {
+            AddOverlaySphere(extra, radius * 0.72f, multiColor);
+            AddOverlaySphere(extra, radius * 1.35f, new Vector4(0.20f, 0.95f, 1f, 0.18f));
+        }
+        if (_ikMultiPivotVisible)
+        {
+            var pivotColor = new Vector4(1f, 0.90f, 0.25f, 1f);
+            AddOverlaySphere(_ikMultiPivot, radius * 0.85f, pivotColor);
+            AddOverlaySphere(_ikMultiPivot, radius * 1.7f, new Vector4(1f, 0.90f, 0.25f, 0.22f));
+            float arm = radius * 1.5f;
+            AddOverlayLine(_ikMultiPivot - Vector3.UnitX * arm, _ikMultiPivot + Vector3.UnitX * arm, pivotColor);
+            AddOverlayLine(_ikMultiPivot - Vector3.UnitY * arm, _ikMultiPivot + Vector3.UnitY * arm, pivotColor);
+            AddOverlayLine(_ikMultiPivot - Vector3.UnitZ * arm, _ikMultiPivot + Vector3.UnitZ * arm, pivotColor);
+        }
+    }
+
+    private void AddIkSplineHandleLines()
+    {
+        if (_ikSplineHandles.Count != 4) return;
+        var curveColor = new Vector4(0.25f, 0.95f, 0.95f, 0.95f);
+        var cageColor = new Vector4(0.95f, 0.65f, 0.20f, 0.55f);
+        Vector3 p0 = _ikSplineHandles[0], p1 = _ikSplineHandles[1], p2 = _ikSplineHandles[2], p3 = _ikSplineHandles[3];
+        Vector3 prev = p0;
+        const int segments = 32;
+        for (int i = 1; i <= segments; i++)
+        {
+            float t = i / (float)segments;
+            float u = 1f - t;
+            Vector3 p = p0 * (u * u * u) + p1 * (3f * u * u * t) + p2 * (3f * u * t * t) + p3 * (t * t * t);
+            AddOverlayLine(prev, p, curveColor);
+            prev = p;
+        }
+        AddOverlayLine(p0, p1, cageColor);
+        AddOverlayLine(p1, p2, cageColor);
+        AddOverlayLine(p2, p3, cageColor);
+    }
+
+    private void AddIkSplineHandleSolids()
+    {
+        if (_ikSplineHandles.Count != 4) return;
+        float radius = IkTargetRadius() * 0.72f;
+        for (int i = 0; i < 4; i++)
+        {
+            bool editable = i >= 1 && i <= 2;
+            bool hover = i == _ikSplineHoverIndex;
+            var color = hover ? new Vector4(1f, 1f, 1f, 1f) : editable ? new Vector4(1f, 0.72f, 0.18f, 1f) : new Vector4(0.55f, 0.70f, 0.80f, 0.85f);
+            if (hover) AddOverlaySphere(_ikSplineHandles[i], radius * 1.8f, new Vector4(color.X, color.Y, color.Z, 0.30f));
+            AddOverlaySphere(_ikSplineHandles[i], editable ? radius : radius * 0.65f, color);
+        }
     }
 
     private void AddIkPoleLines()
@@ -4567,6 +4752,169 @@ public sealed class Renderer : IDisposable
             Vector3 p0 = center + (right * MathF.Cos(a0) + up * MathF.Sin(a0)) * radius;
             Vector3 p1 = center + (right * MathF.Cos(a1) + up * MathF.Sin(a1)) * radius;
             AddTri(center, p1, p0, color);
+        }
+    }
+
+    private static void BoneBasis(Vector3 dir, out Vector3 u, out Vector3 v)
+    {
+        u = MathF.Abs(dir.Y) < 0.9f ? Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitY)) : Vector3.Normalize(Vector3.Cross(dir, Vector3.UnitX));
+        v = Vector3.Cross(dir, u);
+    }
+
+    /// <summary>Draws the wire or outline part of one bone with the selected display style.</summary>
+    private void AddPoseBoneLines(Vector3 head, Vector3 tail, Vector4 color, BoneDisplayStyle style)
+    {
+        Vector3 d = tail - head;
+        float length = d.Length();
+        if (length < 1e-6f) return;
+        Vector3 dir = d / length;
+        BoneBasis(dir, out var u, out var v);
+        switch (style)
+        {
+            case BoneDisplayStyle.Stick:
+                AddOverlayLine(head, tail, color);
+                break;
+            case BoneDisplayStyle.Octahedral:
+            {
+                float w = MathF.Max(length * 0.09f, OverlayPixelRadius(tail, 3f));
+                Vector3 ring = head + dir * (length * 0.16f);
+                Vector3[] p = { ring + u * w, ring + v * w, ring - u * w, ring - v * w };
+                for (int i = 0; i < 4; i++)
+                {
+                    AddOverlayLine(head, p[i], color);
+                    AddOverlayLine(p[i], p[(i + 1) & 3], color);
+                    AddOverlayLine(p[i], tail, color);
+                }
+                break;
+            }
+            case BoneDisplayStyle.Pyramid:
+            {
+                float w = MathF.Max(length * 0.14f, OverlayPixelRadius(tail, 3f));
+                Vector3 ring = head + dir * (length * 0.88f);
+                Vector3[] p = { ring + u * w, ring + v * w, ring - u * w, ring - v * w };
+                for (int i = 0; i < 4; i++)
+                {
+                    AddOverlayLine(head, p[i], color);
+                    AddOverlayLine(p[i], p[(i + 1) & 3], color);
+                }
+                AddOverlayLine(ring, tail, color);
+                break;
+            }
+            case BoneDisplayStyle.Box:
+            {
+                float w = MathF.Max(length * 0.055f, OverlayPixelRadius(tail, 2.5f));
+                Vector3 y = tail - dir * (length * 0.08f);
+                Vector3[] ph = { head + u * w + v * w, head + u * w - v * w, head - u * w - v * w, head - u * w + v * w };
+                Vector3[] pt = { y + u * w + v * w, y + u * w - v * w, y - u * w - v * w, y - u * w + v * w };
+                for (int i = 0; i < 4; i++)
+                {
+                    AddOverlayLine(ph[i], ph[(i + 1) & 3], color);
+                    AddOverlayLine(pt[i], pt[(i + 1) & 3], color);
+                    AddOverlayLine(ph[i], pt[i], color);
+                }
+                AddOverlayLine(y, tail, color);
+                break;
+            }
+            case BoneDisplayStyle.BBone:
+            {
+                float w = MathF.Max(length * 0.085f, OverlayPixelRadius(tail, 5f));
+                Vector3 side = Vector3.Cross(dir, _camera.Forward);
+                if (side.LengthSquared() < 1e-8f) side = u;
+                side = Vector3.Normalize(side);
+                AddOverlayLine(head + side * w, tail + side * w, color);
+                AddOverlayLine(head - side * w, tail - side * w, color);
+                AddOverlayLine(head, tail, new Vector4(color.X, color.Y, color.Z, color.W * 0.5f));
+                break;
+            }
+            case BoneDisplayStyle.Envelope:
+            {
+                float w = MathF.Max(length * 0.17f, OverlayPixelRadius(tail, 4f));
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3 center = head + dir * (length * (0.2f + k * 0.3f));
+                    const int seg = 12;
+                    Vector3 prev = center + u * w;
+                    for (int s = 1; s <= seg; s++)
+                    {
+                        float ang = MathF.PI * 2f * s / seg;
+                        Vector3 p = center + (u * MathF.Cos(ang) + v * MathF.Sin(ang)) * w;
+                        AddOverlayLine(prev, p, color);
+                        prev = p;
+                    }
+                }
+                AddOverlayLine(head, tail, new Vector4(color.X, color.Y, color.Z, color.W * 0.35f));
+                break;
+            }
+        }
+    }
+
+    /// <summary>Draws the filled part of one bone with the selected display style.</summary>
+    private void AddPoseBoneSolids(Vector3 head, Vector3 tail, Vector4 color, BoneDisplayStyle style)
+    {
+        Vector3 d = tail - head;
+        float length = d.Length();
+        if (length < 1e-6f) return;
+        Vector3 dir = d / length;
+        BoneBasis(dir, out var u, out var v);
+        var fill = new Vector4(color.X, color.Y, color.Z, 0.30f);
+        switch (style)
+        {
+            case BoneDisplayStyle.Octahedral:
+            {
+                float w = MathF.Max(length * 0.075f, OverlayPixelRadius(tail, 2.5f));
+                Vector3 ring = head + dir * (length * 0.16f);
+                Vector3[] p = { ring + u * w, ring + v * w, ring - u * w, ring - v * w };
+                for (int i = 0; i < 4; i++)
+                {
+                    AddTri(head, p[i], p[(i + 1) & 3], fill);
+                    AddTri(tail, p[(i + 1) & 3], p[i], fill);
+                }
+                break;
+            }
+            case BoneDisplayStyle.Pyramid:
+            {
+                float w = MathF.Max(length * 0.12f, OverlayPixelRadius(tail, 2.5f));
+                Vector3 ring = head + dir * (length * 0.88f);
+                Vector3[] p = { ring + u * w, ring + v * w, ring - u * w, ring - v * w };
+                for (int i = 0; i < 4; i++) AddTri(head, p[i], p[(i + 1) & 3], fill);
+                AddTri(p[0], p[1], p[2], fill);
+                AddTri(p[0], p[2], p[3], fill);
+                break;
+            }
+            case BoneDisplayStyle.Box:
+            {
+                float w = MathF.Max(length * 0.045f, OverlayPixelRadius(tail, 2.2f));
+                Vector3 y = tail - dir * (length * 0.08f);
+                Vector3[] ph = { head + u * w + v * w, head + u * w - v * w, head - u * w - v * w, head - u * w + v * w };
+                Vector3[] pt = { y + u * w + v * w, y + u * w - v * w, y - u * w - v * w, y - u * w + v * w };
+                for (int i = 0; i < 4; i++)
+                {
+                    int j = (i + 1) & 3;
+                    AddTri(ph[i], ph[j], pt[j], fill);
+                    AddTri(ph[i], pt[j], pt[i], fill);
+                }
+                AddTri(ph[0], ph[1], ph[2], fill);
+                AddTri(ph[0], ph[2], ph[3], fill);
+                AddTri(pt[0], pt[1], pt[2], fill);
+                AddTri(pt[0], pt[2], pt[3], fill);
+                break;
+            }
+            case BoneDisplayStyle.BBone:
+            {
+                float w = MathF.Max(length * 0.075f, OverlayPixelRadius(tail, 4.5f));
+                Vector3 side = Vector3.Cross(dir, _camera.Forward);
+                if (side.LengthSquared() < 1e-8f) side = u;
+                side = Vector3.Normalize(side);
+                var ribbon = new Vector4(color.X, color.Y, color.Z, 0.55f);
+                AddOverlayRibbon(head, tail, side, w, ribbon);
+                break;
+            }
+            case BoneDisplayStyle.Envelope:
+            {
+                float radius = MathF.Max(length * 0.13f, OverlayPixelRadius(tail, 3.5f));
+                AddOverlaySphere((head + tail) * 0.5f, radius, new Vector4(color.X, color.Y, color.Z, 0.10f));
+                break;
+            }
         }
     }
 

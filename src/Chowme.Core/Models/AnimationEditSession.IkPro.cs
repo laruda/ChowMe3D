@@ -425,14 +425,35 @@ public sealed partial class AnimationEditSession
         return true;
     }
 
+    private ModelScene? _splineRigScene;
+    private readonly HashSet<int> _splineRigTips = new();
+
+    private bool IsHumanoidLimbTip(int endNode)
+    {
+        if (_scene == null) return false;
+        if (!ReferenceEquals(_splineRigScene, _scene))
+        {
+            _splineRigScene = _scene;
+            _splineRigTips.Clear();
+            foreach (var pair in HumanoidRigDetector.Detect(_scene))
+                if (pair.Key is HumanBoneId.LeftFoot or HumanBoneId.RightFoot or HumanBoneId.LeftHand or HumanBoneId.RightHand)
+                    _splineRigTips.Add(pair.Value);
+        }
+        return _splineRigTips.Contains(endNode);
+    }
+
     private List<int> CollectSplineBones(int endNode, int maxBones)
     {
         var ordered = new List<int>();
         if (_scene == null || endNode < 0 || endNode >= _scene.Nodes.Count) return ordered;
+        // A humanoid foot or hand spline uses the limb only (upper leg/arm, lower leg/arm and foot/hand):
+        // climbing further would rotate the hips or chest and deform the whole body.
+        int limit = Math.Clamp(maxBones, 2, 8);
+        if (IsHumanoidLimbTip(endNode)) limit = Math.Min(limit, 3);
         var up = new List<int>();
         int cur = _scene.Nodes[endNode].Parent;
         int guard = 0;
-        while (cur >= 0 && cur < _scene.Nodes.Count && up.Count < Math.Clamp(maxBones, 2, 8) && guard++ < _scene.Nodes.Count)
+        while (cur >= 0 && cur < _scene.Nodes.Count && up.Count < limit - 1 && guard++ < _scene.Nodes.Count)
         {
             var node = _scene.Nodes[cur];
             if (!IsTransformHelperNode(node) && node.Parent >= 0) up.Add(cur);
@@ -492,6 +513,7 @@ public sealed partial class AnimationEditSession
         int count = nodes.Count;
         if (count < 2) return false;
         if (nodes.Any(n => IsLockedForEdit(n, AnimationPropertyKind.Rotation))) return false;
+        if (IsHumanoidLimbTip(endNode)) return SolveHumanoidSplineIkLimb(endNode, setup, blend);
         var world = ComputeWorkingWorld();
         var lengths = new float[count - 1];
         float totalLen = 0f;
@@ -583,6 +605,75 @@ public sealed partial class AnimationEditSession
         }
         if (any) MarkAnimationChangedFromPose();
         return any;
+    }
+
+    /// <summary>Spline IK for a humanoid hand or foot: the limb follows the Bezier curve end while the knee or
+    /// elbow bends toward the middle of the curve, preserving the bone lengths. The curves handles shape the bend
+    /// and the end of the curve is where the hand or foot is placed.</summary>
+    private bool SolveHumanoidSplineIkLimb(int endNode, IkLimbSetup setup, float blend)
+    {
+        if (!_hasPose || _scene == null || setup.SplinePoints.Length != 4) return false;
+        var world = ComputeWorkingWorld();
+        var chain = CollectIkChain(endNode, IkChainLength);
+        if (chain.Count == 0 || world == null) return false;
+        int top = chain[^1];
+        if (top < 0 || top >= world.Length) return false;
+        Vector3 root = world[top].Translation;
+        Vector3 target = setup.SplinePoints[3];
+        Vector3 midCurve = BezierPoint(setup.SplinePoints[0], setup.SplinePoints[1], setup.SplinePoints[2], setup.SplinePoints[3], 0.5f);
+        Vector3 chord = target - root;
+        bool curveBent = false;
+        if (chord.LengthSquared() > 1e-10f && IsFinite(midCurve))
+        {
+            Vector3 rel = midCurve - root;
+            Vector3 perp = rel - chord * (Vector3.Dot(rel, chord) / chord.LengthSquared());
+            curveBent = perp.LengthSquared() > MathF.Max(1e-6f, chord.LengthSquared() * 0.04f);
+        }
+        if (!curveBent && chord.LengthSquared() > 1e-10f)
+        {
+            // Straight curve: bend the knee or the elbow in its natural direction so the limb can reach the
+            // curve end without fighting the joint limits.
+            bool isHand = false;
+            Vector3 forward = Vector3.UnitZ;
+            foreach (var pair in HumanoidRigDetector.Detect(_scene))
+                if (pair.Value == endNode) isHand = pair.Key is HumanBoneId.LeftHand or HumanBoneId.RightHand;
+            int footNode = -1, toeNode = -1;
+            foreach (var pair in HumanoidRigDetector.Detect(_scene))
+            {
+                if (pair.Key is HumanBoneId.LeftFoot or HumanBoneId.RightFoot) footNode = pair.Value;
+                if (pair.Key is HumanBoneId.LeftToes or HumanBoneId.RightToes) toeNode = pair.Value;
+            }
+            if (footNode >= 0 && toeNode >= 0 && footNode != toeNode && TryGetRestWorldPosition(footNode, out var fp) && TryGetRestWorldPosition(toeNode, out var tp))
+            {
+                Vector3 f = tp - fp;
+                f.Y = 0f;
+                if (f.LengthSquared() > 1e-8f) forward = Vector3.Normalize(f);
+            }
+            Vector3 chordDir = Vector3.Normalize(chord);
+            Vector3 wanted = isHand ? -forward : forward;
+            Vector3 bend = wanted - chordDir * Vector3.Dot(wanted, chordDir);
+            if (bend.LengthSquared() < 1e-6f) bend = Vector3.Cross(chordDir, Vector3.UnitX);
+            if (bend.LengthSquared() < 1e-6f) bend = Vector3.Cross(chordDir, Vector3.UnitY);
+            if (bend.LengthSquared() > 1e-8f)
+                midCurve = (root + target) * 0.5f + Vector3.Normalize(bend) * (chord.Length() * 0.35f);
+            else midCurve = (root + target) * 0.5f;
+        }
+        float savedBlend = IkBlend;
+        Vector3? savedPole = IkPoleWorld;
+        bool savedBypass = _bypassSplineSolver;
+        IkBlend = blend;
+        IkPoleWorld = midCurve;
+        _bypassSplineSolver = true;
+        try
+        {
+            return SolveIk(endNode, target);
+        }
+        finally
+        {
+            IkBlend = savedBlend;
+            IkPoleWorld = savedPole;
+            _bypassSplineSolver = savedBypass;
+        }
     }
 
     // ------------------------------------------------------------------ Pole with numeric angle and distance
@@ -1177,6 +1268,45 @@ public sealed partial class AnimationEditSession
 
     /// <summary>Snaps FK to IK: places the target at the hand or foot, the pole at the current bend and turns IK
     /// on with blend 1 at the current frame (Blender-style snap FK to IK).</summary>
+    /// <summary>Places the saved IK handles of a limb on the current pose without moving any bone: target at the
+    /// limb end, pole at the current bend and spline control points rebuilt from the limb. Used when a rig is
+    /// loaded so handles match the animation instead of keeping world positions from another pose or frame.</summary>
+    public bool AlignIkHandlesToPose(int endNode)
+    {
+        if (!_hasPose || _scene == null || endNode < 0 || endNode >= _scene.Nodes.Count ||
+            !_ikLimbs.TryGetValue(endNode, out var setup) || !setup.Enabled) return false;
+        var world = ComputeWorkingWorld();
+        if (world == null || endNode >= world.Length) return false;
+        Vector3 endPos = world[endNode].Translation;
+        if (!IsFinite(endPos)) return false;
+        bool any = false;
+        if (Vector3.DistanceSquared(setup.Target, endPos) > 1e-12f) any = true;
+        bool hasTargetKey = TryGetIkTargetKeyAtFrame(endNode, CurrentFrame, out var keyedTarget) && IsFinite(keyedTarget);
+        Vector3 handleTarget = hasTargetKey ? keyedTarget : endPos;
+        if (Vector3.DistanceSquared(setup.Target, handleTarget) > 1e-12f) any = true;
+        SetIkLimbTarget(endNode, handleTarget);
+        if (setup.UseSpline && CreateIkSplineFromPose(endNode)) any = true;
+        if (setup.HasPole && !setup.UsePoleNumeric && setup.PoleNode < 0)
+        {
+            int savedChain = _ikChainLength;
+            _ikChainLength = setup.ChainLengthOverride > 0 ? Math.Clamp(setup.ChainLengthOverride, 1, 4) : savedChain;
+            List<int> chain;
+            try { chain = CollectIkChain(endNode, _ikChainLength); }
+            finally { _ikChainLength = savedChain; }
+            if (chain.Count > 0)
+            {
+                Vector3 pole = world[chain[0]].Translation;
+                if (IsFinite(pole))
+                {
+                    if (Vector3.DistanceSquared(setup.Pole, pole) > 1e-12f) any = true;
+                    setup.Pole = pole;
+                    if (setup.PoleFollowsBody) TryStoreIkPoleLocal(endNode, setup, pole);
+                }
+            }
+        }
+        return any;
+    }
+
     public bool SnapFkToIk(int endNode)
     {
         if (!_hasPose || _scene == null || endNode < 0 || endNode >= _scene.Nodes.Count || !_ikLimbs.TryGetValue(endNode, out var setup)) return false;
@@ -1352,6 +1482,9 @@ public sealed partial class AnimationEditSession
         public bool FootPlant { get; set; }
         public SortedDictionary<int, IkCurveKey> BlendCurve { get; } = new();
         public SortedDictionary<int, float> StretchKeys { get; } = new();
+        /// <summary>Keyed world targets per frame. Between the first and last key the limb is driven to the
+        /// interpolated target; outside that span the target handle follows the animation pose.</summary>
+        public SortedDictionary<int, Vector3> TargetKeys { get; } = new();
         /// <summary>Axis that aim mode tracks: 0 bone direction to child, 1 local X, 2 local Y, 3 local Z.</summary>
         public int AimAxisMode { get; set; }
     }
@@ -1384,5 +1517,7 @@ public sealed partial class AnimationEditSession
             copy.BlendCurve[pair.Key] = new IkCurveKey { Value = pair.Value.Value, Mode = pair.Value.Mode, InTangent = pair.Value.InTangent, OutTangent = pair.Value.OutTangent };
         copy.StretchKeys.Clear();
         foreach (var pair in source.StretchKeys) copy.StretchKeys[pair.Key] = pair.Value;
+        copy.TargetKeys.Clear();
+        foreach (var pair in source.TargetKeys) copy.TargetKeys[pair.Key] = pair.Value;
     }
 }

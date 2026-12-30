@@ -360,6 +360,70 @@ public sealed class DockingHost : Grid
         window.Show();
     }
 
+    /// <summary>Brings a panel into view without moving it: activates its tab when it shares a pane with other
+    /// panels, restores the editor when another panel is maximized, and raises its floating window if it has one.</summary>
+    public void BringPanelToFront(string panelId)
+    {
+        if (!_panels.ContainsKey(panelId)) return;
+        if (_floating.TryGetValue(panelId, out var floating))
+        {
+            if (floating.WindowState == WindowState.Minimized) floating.WindowState = WindowState.Normal;
+            floating.Activate();
+            return;
+        }
+        if (_maxPanel != null && _maxPanel != panelId) RestoreMaximized();
+        var tabs = _layout.FindTabs(panelId);
+        if (tabs == null || tabs.Active == panelId) return;
+        _layout.SetActive(panelId);
+        Rebuild();
+        NotifyLayoutChanged();
+    }
+
+    /// <summary>Shows a panel in its own floating window. When the panel is not in the layout yet it is added
+    /// as a new pane and floated; when it is already docked or floating it becomes the active tab.</summary>
+    public bool ShowPanelFloating(string panelId)
+    {
+        if (!_panels.ContainsKey(panelId)) return false;
+        if (_layout.FindTabs(panelId) == null)
+        {
+            _layout.AddPanel(panelId);
+            var owner = Window.GetWindow(this);
+            double width = DefaultFloatWidth(panelId);
+            double height = DefaultFloatHeight(panelId);
+            double left = 200, top = 120;
+            if (owner != null && owner.IsLoaded)
+            {
+                left = owner.Left + Math.Max(80, owner.ActualWidth * 0.6);
+                top = owner.Top + 90;
+            }
+            double vx = SystemParameters.VirtualScreenLeft;
+            double vy = SystemParameters.VirtualScreenTop;
+            double vw = SystemParameters.VirtualScreenWidth;
+            double vh = SystemParameters.VirtualScreenHeight;
+            if (vw > 0 && vh > 0)
+            {
+                left = Math.Clamp(left, vx, Math.Max(vx, vx + vw - width));
+                top = Math.Clamp(top, vy, Math.Max(vy, vy + vh - height));
+            }
+            _layout.SetFloatingForDisplay(DisplayKey(owner), panelId, left, top, width, height);
+        }
+        else _layout.SetActive(panelId);
+        Rebuild();
+        NotifyLayoutChanged();
+        return true;
+    }
+
+    /// <summary>Closes a panel (its floating window when it has one) and removes it from the layout tree.</summary>
+    public bool ClosePanel(string panelId)
+    {
+        if (_layout.FindTabs(panelId) == null) return false;
+        RemoveFloatingWindow(panelId, true);
+        if (!_layout.RemovePanel(panelId)) return false;
+        Rebuild();
+        NotifyLayoutChanged();
+        return true;
+    }
+
     /// <summary>Closes every floating window and detaches its panel (used when another layout is applied).</summary>
     public void CloseFloatingWindows()
     {
@@ -479,6 +543,7 @@ public sealed class DockingHost : Grid
         DockLayout.Preview => 560,
         DockLayout.Curves => 560,
         DockLayout.Assistant => 460,
+        DockLayout.Ik => 620,
         _ => 480
     };
 
@@ -488,6 +553,7 @@ public sealed class DockingHost : Grid
         DockLayout.Preview => 400,
         DockLayout.Curves => 360,
         DockLayout.Assistant => 520,
+        DockLayout.Ik => 600,
         _ => 360
     };
 

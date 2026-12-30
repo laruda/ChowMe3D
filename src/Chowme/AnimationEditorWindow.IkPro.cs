@@ -209,6 +209,8 @@ public sealed partial class AnimationEditorWindow
             IkSnapToIkButton.IsEnabled = has;
             IkKeyFkButton.IsEnabled = has;
             IkKeyIkButton.IsEnabled = has;
+            IkTargetKeyButton.IsEnabled = has;
+            IkTargetKeyDeleteButton.IsEnabled = has;
             IkBlendCurveKeyButton.IsEnabled = has;
             IkStretchKeyButton.IsEnabled = has;
             IkGrabButton.IsEnabled = has;
@@ -320,7 +322,7 @@ public sealed partial class AnimationEditorWindow
             renderer.SetIkTrail(trail);
         else renderer.SetIkTrail(null);
 
-        if (IkOnionIkToggle?.IsChecked == true && _session.TryGetIkOnionKeyPoints(endNode, 2, out var onion))
+        if ((IkOnionIkToggle?.IsChecked == true || IkTrailToggle?.IsChecked == true) && _session.TryGetIkOnionKeyPoints(endNode, 2, out var onion))
             renderer.SetIkOnion(onion.Select(i => i.World).ToList());
         else renderer.SetIkOnion(null);
 
@@ -349,12 +351,16 @@ public sealed partial class AnimationEditorWindow
 
     private void OnIkProChanged(object sender, RoutedEventArgs e)
     {
+        if (_updatingIk) return;
         if (ReferenceEquals(sender, IkTrailToggle)) UpdateGhosts();
         UpdatePreviewHandles();
     }
 
     private void OnIkProConfigChanged(object sender, RoutedEventArgs e)
     {
+        // UpdateIkProUi sets the toggle states while refreshing the panel. Those events are not user edits:
+        // do not solve, write keys or touch the rig from them.
+        if (_updatingIk) return;
         ReadIkControls();
         ResolveIkTarget(out int endNode, out _);
         if (endNode >= 0 && _session.TryGetIkLimb(endNode, out _) &&
@@ -557,6 +563,77 @@ public sealed partial class AnimationEditorWindow
         SolveAndRefreshIk(Loc.T("yoink.editor.ik.status.grabbed"));
     }
 
+    private int _lastIkFrameSync = int.MinValue;
+
+    /// <summary>On a frame change, attaches the IK handles to the animation: unkeyed targets, poles and splines
+    /// follow the current bone pose without solving or writing keys; limbs with a keyed target at this frame
+    /// are solved display-only toward the interpolated target.</summary>
+    private void SyncIkHandlesToFrame()
+    {
+        if (_session == null || _previewScene == null) return;
+        int frame = _session.CurrentFrame;
+        if (frame == _lastIkFrameSync) return;
+        _lastIkFrameSync = frame;
+        if (!_session.HasIkLimbs) return;
+        _ikPoleWorldSet = false;
+        _session.IkPoleWorld = null;
+        List<int>? keyedEnds = null;
+        bool aligned = false;
+        foreach (var pair in _session.IkLimbs.ToList())
+        {
+            if (pair.Value == null || !pair.Value.Enabled) continue;
+            _session.AlignIkHandlesToPose(pair.Key);
+            aligned = true;
+            if (_session.TryGetIkTargetKeyAtFrame(pair.Key, frame, out _))
+                (keyedEnds ??= new List<int>()).Add(pair.Key);
+        }
+        if (keyedEnds != null) _session.SolveIkLimbs(false, keyedEnds);
+        if (!aligned) return;
+        SetIkTargetBoxes(CurrentIkTargetWorld());
+        MarkPreviewDirty();
+        UpdatePreviewHandles();
+    }
+
+    private void OnIkTargetKeyClick(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        ResolveIkTarget(out int endNode, out _);
+        if (endNode < 0 || !_session.TryGetIkLimb(endNode, out _))
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.rigCopyNone"));
+            return;
+        }
+        int frame = _session.CurrentFrame;
+        Vector3 target = CurrentIkTargetWorld();
+        if (!_session.SetIkTargetKey(endNode, frame, target))
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.rigCopyNone"));
+            return;
+        }
+        SaveIkRigForCurrentClip();
+        SetIkStatus(Loc.F("yoink.editor.ik.status.targetKeyed", frame));
+        RefreshAll();
+        UpdatePreviewHandles();
+    }
+
+    private void OnIkTargetKeyDeleteClick(object sender, RoutedEventArgs e)
+    {
+        ReadIkControls();
+        ResolveIkTarget(out int endNode, out _);
+        int frame = _session.CurrentFrame;
+        if (endNode < 0 || !_session.RemoveIkTargetKey(endNode, frame))
+        {
+            SetIkStatus(Loc.T("yoink.editor.ik.status.targetKeyNone"));
+            return;
+        }
+        _lastIkFrameSync = int.MinValue;
+        SyncIkHandlesToFrame();
+        SaveIkRigForCurrentClip();
+        SetIkStatus(Loc.F("yoink.editor.ik.status.targetKeyDeleted", frame));
+        RefreshAll();
+        UpdatePreviewHandles();
+    }
+
     private void OnIkSplineCreateClick(object sender, RoutedEventArgs e)
     {
         ReadIkControls();
@@ -724,6 +801,7 @@ public sealed partial class AnimationEditorWindow
                 Target = target,
                 Blend = Math.Clamp(limb.Blend, 0f, 1f),
                 StretchMax = Math.Clamp(limb.StretchMax, 0f, 1f),
+                CompressMax = Math.Clamp(limb.CompressMax, 0f, 0.6f),
                 TwistShare = Math.Clamp(limb.TwistShare, 0f, 0.5f),
                 FootRoll = limb.FootRoll,
                 FollowRootMotion = limb.FollowRootMotion,
@@ -785,6 +863,9 @@ public sealed partial class AnimationEditorWindow
             }
             if (limb.BlendKeys != null)
                 foreach (var key in limb.BlendKeys) setup.BlendKeys[key.Key] = Math.Clamp(key.Value, 0f, 1f);
+            if (limb.TargetKeys != null)
+                foreach (var key in limb.TargetKeys)
+                    if (IkRigStore.TryToVector(key.Value, out var keyTarget)) setup.TargetKeys[key.Key] = keyTarget;
             if (limb.BlendCurve != null)
                 foreach (var key in limb.BlendCurve)
                     setup.BlendCurve[key.Frame] = new IkCurveKey { Value = Math.Clamp(key.Value, 0f, 1f), Mode = Math.Clamp(key.Mode, 0, 3), InTangent = key.InTangent, OutTangent = key.OutTangent };
@@ -804,6 +885,11 @@ public sealed partial class AnimationEditorWindow
             report.Limbs++;
         }
         _session.ReplaceIkLimbs(setups);
+        // Saved handles are world positions from another pose or frame. Put every target, pole and spline
+        // control point on the current animation pose without moving bones, so handles match the limbs.
+        foreach (var pair in _session.IkLimbs)
+            if (pair.Value.Enabled) _session.AlignIkHandlesToPose(pair.Key);
+        _lastIkFrameSync = int.MinValue;
         foreach (var limit in record.Limits)
         {
             if (limit == null) continue;

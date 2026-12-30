@@ -36,8 +36,18 @@ public sealed class AppSettings
     public bool AnimationEditorKeySnap { get; set; } = true;
     /// <summary>Snap distance in screen pixels.</summary>
     public double AnimationEditorKeySnapPixels { get; set; } = 6;
+    /// <summary>Keep root, hips, leg, foot and toe keys when simplifying curves, so feet do not slide.</summary>
+    public bool AnimationEditorSimplifyProtectFeet { get; set; } = true;
     /// <summary>Hide the rows of FBX transform helper bones ($AssimpFbx$) in the property list.</summary>
     public bool AnimationEditorHideAuxBones { get; set; } = true;
+    public bool AnimationEditorShowBones { get; set; } = true;
+    public int AnimationEditorBoneStyle { get; set; }
+    /// <summary>Property list quick hide toggles: true hides that group of rows.</summary>
+    public bool AnimationEditorHideToeRows { get; set; }
+    public bool AnimationEditorHideHandRows { get; set; }
+    public bool AnimationEditorHideRotationRows { get; set; }
+    public bool AnimationEditorHidePositionRows { get; set; }
+    public bool AnimationEditorHideScaleRows { get; set; }
     /// <summary>JSON map of Animation Editor command to shortcut text (empty = defaults).</summary>
     public string AnimationEditorShortcutsJson { get; set; } = "";
     /// <summary>JSON list of Animation Editor commands pinned to the favorites bar.</summary>

@@ -256,6 +256,22 @@ public partial class YoinkWindow : Window
 
         SourceInitialized += OnSourceInitialized;
         StateChanged += (_, _) => UpdateWindowButtons();
+        Activated += (_, _) =>
+        {
+            _preview.ResumeRendering();
+            _sourcePreview.ResumeRendering();
+        };
+        Deactivated += (_, _) =>
+        {
+            // The Animation Editor (or another window) is in front: stop playing and keep only the last frame.
+            _preview.PauseAnimation();
+            _sourcePreview.PauseAnimation();
+            _preview.ResetInputState();
+            _sourcePreview.ResetInputState();
+            _preview.SuspendRendering();
+            _sourcePreview.SuspendRendering();
+            UpdatePlayButton();
+        };
         PreviewKeyDown += OnWindowPreviewKeyDown;
         AnimList.PreviewMouseLeftButtonDown += OnAnimListMouseDown;
         AnimList.PreviewMouseMove += OnAnimListMouseMove;

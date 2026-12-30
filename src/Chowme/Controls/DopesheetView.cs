@@ -178,6 +178,13 @@ public sealed class DopesheetView : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>Repaints the sheet without a new layout pass. Frame stepping and playback use it so a long
+    /// property list in the same scroll viewer is not measured on every frame.</summary>
+    public void RefreshVisual()
+    {
+        InvalidateVisual();
+    }
+
     /// <summary>Waveform peaks (0..1) and duration of one loaded audio track drawn behind the keys.</summary>
     public void SetAudioWaveform(float[]? peaks, double durationSeconds)
     {

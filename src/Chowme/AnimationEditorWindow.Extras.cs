@@ -651,6 +651,7 @@ public partial class AnimationEditorWindow
                 Target = target,
                 Blend = Math.Clamp(limb.Blend, 0f, 1f),
                 StretchMax = Math.Clamp(limb.StretchMax, 0f, 1f),
+                CompressMax = Math.Clamp(limb.CompressMax, 0f, 0.6f),
                 TwistShare = Math.Clamp(limb.TwistShare, 0f, 0.5f),
                 FootRoll = limb.FootRoll,
                 FollowRootMotion = limb.FollowRootMotion

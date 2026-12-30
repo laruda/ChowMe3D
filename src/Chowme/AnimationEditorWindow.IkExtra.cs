@@ -125,6 +125,8 @@ public sealed partial class AnimationEditorWindow
             foreach (string code in diag.Warnings) parts.Add(Loc.T("yoink.editor.ik.diag.warn." + code));
             text += " " + Loc.F("yoink.editor.ik.diag.warnings", string.Join(", ", parts));
         }
+        text += " " + Loc.F("yoink.editor.ik.diag.solver", _session.LastIkIterations,
+            _session.LastIkSolveMs, _session.IkCacheHits, _session.IkCacheMisses, _session.LastIkResidual);
         IkDiagText.Text = text;
     }
 

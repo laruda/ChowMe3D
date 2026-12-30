@@ -18,7 +18,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="FrameLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
-                <TextBox x:Name="FrameBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBox x:Name="FrameBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" MinHeight="32"/>
             </Grid>
             <Grid Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
@@ -26,7 +26,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="ValueLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
-                <TextBox x:Name="ValueBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBox x:Name="ValueBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" MinHeight="32"/>
             </Grid>
             <TextBlock x:Name="TangentInfo" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
             <Grid Margin="0,0,0,8">
@@ -38,9 +38,9 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="InTangentLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
-                <TextBox x:Name="InTangentBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBox x:Name="InTangentBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" MinHeight="32"/>
                 <TextBlock x:Name="OutTangentLabel" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
-                <TextBox x:Name="OutTangentBox" Grid.Column="4" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBox x:Name="OutTangentBox" Grid.Column="4" Style="{StaticResource DarkTextBox}" MinHeight="32"/>
             </Grid>
             <Grid Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
@@ -51,9 +51,9 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="InWeightLabel" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
-                <TextBox x:Name="InWeightBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBox x:Name="InWeightBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" MinHeight="32"/>
                 <TextBlock x:Name="OutWeightLabel" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}"/>
-                <TextBox x:Name="OutWeightBox" Grid.Column="4" Style="{StaticResource DarkTextBox}" Height="30"/>
+                <TextBox x:Name="OutWeightBox" Grid.Column="4" Style="{StaticResource DarkTextBox}" MinHeight="32"/>
             </Grid>
             <TextBlock x:Name="ErrorText" Foreground="#FFFF6B6B" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
             <UniformGrid Columns="2">

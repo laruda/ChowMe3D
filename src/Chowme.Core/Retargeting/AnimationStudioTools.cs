@@ -448,12 +448,22 @@ public static class AnimationStudio
         return (keep.ToArray(), removed);
     }
 
+    /// <summary>Largest tolerance multiplier applied to rotation curves of bones driven by active IK.</summary>
+    public const float IkToleranceBoostMax = 2f;
+
+    /// <summary>Minimum share of keys kept on an IK-driven rotation curve, so the FK pose can still work when IK
+    /// is turned off or the rig changes.</summary>
+    public const float IkMinKeyShare = 0.5f;
+
     /// <summary>Simplifies every channel with the Ramer–Douglas–Peucker algorithm on the curve sampled at every
-    /// frame and every existing key. Strength goes from 0 (light cleanup) to 1 (strong simplification). Channels
-    /// of nodes driven by an active IK limb get up to four times the tolerance, because IK overrides their stored
-    /// rotation. Channels with Step keys or where the result would not use fewer keys stay unchanged.
-    /// Returns the number of removed keys.</summary>
-    public static int SimplifyCurvesSmart(AnimationData anim, float strength, IReadOnlyDictionary<int, float>? ikBlendByNode = null)
+    /// frame and every existing key. Strength goes from 0 (light cleanup) to 1 (strong simplification). Rotation
+    /// curves of bones driven by an active IK limb use up to twice the tolerance, and they keep at least half of
+    /// their keys so the FK curve still works when IK is turned off or the rig changes. Other curves and the
+    /// curves of bones without IK keep the normal tolerance. Channels of bones in <paramref name="protectedNodes"/>
+    /// (root, hips, legs, feet and toes) keep all their keys so feet do not slide. Channels with Step keys or
+    /// where the result would not use fewer keys stay unchanged. Returns the number of removed keys.</summary>
+    public static int SimplifyCurvesSmart(AnimationData anim, float strength, IReadOnlyDictionary<int, float>? ikBlendByNode = null,
+        IReadOnlySet<int>? protectedNodes = null)
     {
         if (anim == null) return 0;
         strength = float.IsFinite(strength) ? Math.Clamp(strength, 0f, 1f) : 0.4f;
@@ -464,42 +474,54 @@ public static class AnimationStudio
         int removed = 0;
         foreach (var ch in anim.Channels)
         {
+            if (protectedNodes != null && protectedNodes.Contains(ch.NodeIndex)) continue;
             float ikBlend = 0f;
             if (ikBlendByNode != null) ikBlendByNode.TryGetValue(ch.NodeIndex, out ikBlend);
-            float boost = 1f + 3f * Math.Clamp(ikBlend, 0f, 1f);
+            // IK overrides stored rotation, never position or scale: only rotation curves get the boost.
+            float rotationBoost = 1f + (IkToleranceBoostMax - 1f) * Math.Clamp(ikBlend, 0f, 1f);
             if (ch.PositionKeys.Length > 2)
             {
-                var simplified = SimplifyVectorSmart(ch.PositionKeys, relative, boost, ticksPerFrame);
+                var simplified = SimplifyVectorSmart(ch.PositionKeys, relative, 1f, ticksPerFrame, 2);
                 if (simplified != null) { removed += ch.PositionKeys.Length - simplified.Length; ch.PositionKeys = simplified; }
             }
             if (ch.ScalingKeys.Length > 2)
             {
-                var simplified = SimplifyVectorSmart(ch.ScalingKeys, relative, boost, ticksPerFrame);
+                var simplified = SimplifyVectorSmart(ch.ScalingKeys, relative, 1f, ticksPerFrame, 2);
                 if (simplified != null) { removed += ch.ScalingKeys.Length - simplified.Length; ch.ScalingKeys = simplified; }
             }
             if (ch.EulerKeys.Length > 2)
             {
-                var simplified = SimplifyVectorSmart(ch.EulerKeys, relative, boost, ticksPerFrame);
+                int minKeys = MinKeysForRotation(ch.EulerKeys.Length, ikBlend);
+                var simplified = SimplifyVectorSmart(ch.EulerKeys, relative, rotationBoost, ticksPerFrame, minKeys);
                 if (simplified != null) { removed += ch.EulerKeys.Length - simplified.Length; ch.EulerKeys = simplified; }
             }
             if (ch.RotationKeys.Length > 2)
             {
-                var simplified = SimplifyQuatSmart(ch.RotationKeys, relative, boost, ticksPerFrame);
+                int minKeys = MinKeysForRotation(ch.RotationKeys.Length, ikBlend);
+                var simplified = SimplifyQuatSmart(ch.RotationKeys, relative, rotationBoost, ticksPerFrame, minKeys);
                 if (simplified != null) { removed += ch.RotationKeys.Length - simplified.Length; ch.RotationKeys = simplified; }
             }
             if (ch.ProgressionKeys.Length > 2)
             {
-                var simplified = SimplifyScalarSmart(ch.ProgressionKeys, relative, boost, ticksPerFrame);
+                int minKeys = MinKeysForRotation(ch.ProgressionKeys.Length, ikBlend);
+                var simplified = SimplifyScalarSmart(ch.ProgressionKeys, relative, rotationBoost, ticksPerFrame, minKeys);
                 if (simplified != null) { removed += ch.ProgressionKeys.Length - simplified.Length; ch.ProgressionKeys = simplified; }
             }
         }
         foreach (var mc in anim.MorphChannels)
         {
             if (mc.Keys.Length <= 2) continue;
-            var simplified = SimplifyMorphSmart(mc.Keys, relative, 1f, ticksPerFrame);
+            var simplified = SimplifyMorphSmart(mc.Keys, relative, 1f, ticksPerFrame, 2);
             if (simplified != null) { removed += mc.Keys.Length - simplified.Length; mc.Keys = simplified; }
         }
         return removed;
+    }
+
+    private static int MinKeysForRotation(int keyCount, float ikBlend)
+    {
+        if (ikBlend <= 1e-4f) return 2;
+        int floor = (int)Math.Ceiling(keyCount * Math.Clamp(IkMinKeyShare, 0f, 1f));
+        return Math.Clamp(floor, 2, keyCount);
     }
 
     private static List<double> SmartSampleTimes(IReadOnlyList<double> keyTimes, double ticksPerFrame)
@@ -520,7 +542,7 @@ public static class AnimationStudio
         return set.ToList();
     }
 
-    private static VectorKeyData[]? SimplifyVectorSmart(VectorKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    private static VectorKeyData[]? SimplifyVectorSmart(VectorKeyData[] keys, float relative, float boost, double ticksPerFrame, int minKeys)
     {
         if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
         if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
@@ -539,6 +561,12 @@ public static class AnimationStudio
         float tolerance = (max - min).Length() * relative * boost;
         if (!(tolerance > 1e-7f)) tolerance = 1e-6f;
         var keep = RdpVector(times, samples, tolerance);
+        // Never go below minKeys: shrink the tolerance again until enough keys stay.
+        for (int attempt = 0; attempt < 8 && keep.Count < minKeys && tolerance > 1e-9f; attempt++)
+        {
+            tolerance *= 0.5f;
+            keep = RdpVector(times, samples, tolerance);
+        }
         if (keep.Count >= keys.Length) return null;
         var result = new VectorKeyData[keep.Count];
         for (int j = 0; j < keep.Count; j++)
@@ -587,7 +615,7 @@ public static class AnimationStudio
         return result;
     }
 
-    private static QuaternionKeyData[]? SimplifyQuatSmart(QuaternionKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    private static QuaternionKeyData[]? SimplifyQuatSmart(QuaternionKeyData[] keys, float relative, float boost, double ticksPerFrame, int minKeys)
     {
         if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
         if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
@@ -603,6 +631,30 @@ public static class AnimationStudio
         }
         float tolerance = maxAngle * relative * boost;
         if (!(tolerance > 1e-3f)) tolerance = 1e-3f;
+        var keep = RdpQuaternion(times, samples, tolerance);
+        // Never go below minKeys: shrink the tolerance again until enough keys stay.
+        for (int attempt = 0; attempt < 8 && keep.Count < minKeys && tolerance > 1e-6f; attempt++)
+        {
+            tolerance *= 0.5f;
+            keep = RdpQuaternion(times, samples, tolerance);
+        }
+        if (keep.Count >= keys.Length) return null;
+        var result = new QuaternionKeyData[keep.Count];
+        for (int j = 0; j < keep.Count; j++)
+        {
+            int index = keep[j];
+            result[j] = new QuaternionKeyData
+            {
+                Time = times[index],
+                Value = samples[index],
+                Interpolation = KeyInterpolation.Linear
+            };
+        }
+        return result;
+    }
+
+    private static List<int> RdpQuaternion(IReadOnlyList<double> times, Quaternion[] samples, float tolerance)
+    {
         int n = samples.Length;
         var keep = new bool[n];
         keep[0] = keep[n - 1] = true;
@@ -629,21 +681,8 @@ public static class AnimationStudio
                 stack.Push((worstIndex, b));
             }
         }
-        int kept = 0;
-        for (int i = 0; i < n; i++) if (keep[i]) kept++;
-        if (kept >= keys.Length) return null;
-        var result = new QuaternionKeyData[kept];
-        int w = 0;
-        for (int i = 0; i < n; i++)
-        {
-            if (!keep[i]) continue;
-            result[w++] = new QuaternionKeyData
-            {
-                Time = times[i],
-                Value = samples[i],
-                Interpolation = KeyInterpolation.Linear
-            };
-        }
+        var result = new List<int>();
+        for (int i = 0; i < n; i++) if (keep[i]) result.Add(i);
         return result;
     }
 
@@ -653,7 +692,7 @@ public static class AnimationStudio
         return (float)(2.0 * Math.Acos(dot) * 180.0 / Math.PI);
     }
 
-    private static ScalarKeyData[]? SimplifyScalarSmart(ScalarKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    private static ScalarKeyData[]? SimplifyScalarSmart(ScalarKeyData[] keys, float relative, float boost, double ticksPerFrame, int minKeys)
     {
         if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
         if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
@@ -671,6 +710,11 @@ public static class AnimationStudio
         float tolerance = (max - min) * relative * boost;
         if (!(tolerance > 1e-7f)) tolerance = 1e-6f;
         var keep = RdpScalar(times, samples, tolerance);
+        for (int attempt = 0; attempt < 8 && keep.Count < minKeys && tolerance > 1e-9f; attempt++)
+        {
+            tolerance *= 0.5f;
+            keep = RdpScalar(times, samples, tolerance);
+        }
         if (keep.Count >= keys.Length) return null;
         var result = new ScalarKeyData[keep.Count];
         for (int j = 0; j < keep.Count; j++)
@@ -686,7 +730,7 @@ public static class AnimationStudio
         return result;
     }
 
-    private static MorphKeyData[]? SimplifyMorphSmart(MorphKeyData[] keys, float relative, float boost, double ticksPerFrame)
+    private static MorphKeyData[]? SimplifyMorphSmart(MorphKeyData[] keys, float relative, float boost, double ticksPerFrame, int minKeys)
     {
         if (keys.Length <= 2 || !(keys[^1].Time > keys[0].Time + 1e-9)) return null;
         if (keys.Any(k => k.Interpolation == KeyInterpolation.Step)) return null;
@@ -704,6 +748,11 @@ public static class AnimationStudio
         float tolerance = (max - min) * relative * boost;
         if (!(tolerance > 1e-7f)) tolerance = 1e-6f;
         var keep = RdpScalar(times, samples, tolerance);
+        for (int attempt = 0; attempt < 8 && keep.Count < minKeys && tolerance > 1e-9f; attempt++)
+        {
+            tolerance *= 0.5f;
+            keep = RdpScalar(times, samples, tolerance);
+        }
         if (keep.Count >= keys.Length) return null;
         var result = new MorphKeyData[keep.Count];
         for (int j = 0; j < keep.Count; j++)
